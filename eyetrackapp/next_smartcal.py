@@ -734,6 +734,7 @@ def _heldout_errors_deg(medians: dict, tangents, layout, saturation=(0.0, 0.0)) 
 
 
 SMARTCAL_APPLIED = "applied"
+SMARTCAL_APPLIED_BASIC = "applied_basic"
 SMARTCAL_KEPT = "kept"
 SMARTCAL_NOT_BETTER = "not_better"
 SMARTCAL_REJECTED = "rejected"
@@ -743,14 +744,17 @@ SMARTCAL_REJECTED = "rejected"
 class SmartCalEyeResult:
     """How one eye's gaze fit went, for the calibration report.
 
-    ``outcome`` is SMARTCAL_APPLIED, SMARTCAL_KEPT (the current calibration was
-    more accurate), SMARTCAL_NOT_BETTER (there was none, and the uncalibrated
-    gaze was more accurate) or SMARTCAL_REJECTED, with ``reason`` one of "too_few_dots",
-    "no_spread", "inconsistent" or "degenerate". Errors are in degrees:
-    ``heldout_*`` from fits that did not see the dot, ``current_mean`` for the
-    calibration used before. ``dropped`` lists the dots left out of the fit as
-    (dot, held-out error), ``unrested`` the dots in it that the gaze did not
-    rest on (see show_dot_and_capture)."""
+    ``outcome`` is SMARTCAL_APPLIED, SMARTCAL_APPLIED_BASIC (the full fit could
+    not be used, the basic fallback was, see _fit_basic), SMARTCAL_KEPT (the
+    current calibration was more accurate), SMARTCAL_NOT_BETTER (there was
+    none, and the uncalibrated gaze was more accurate) or SMARTCAL_REJECTED,
+    with ``reason`` one of "too_few_dots", "no_spread", "one_sided",
+    "inconsistent" or "degenerate". Errors are in degrees: ``heldout_*`` from
+    fits that did not see the dot, ``current_mean`` for the calibration used
+    before. ``dropped`` lists the dots left out of the fit as (dot, held-out
+    error), ``unrested`` the dots in it that the gaze did not rest on (see
+    show_dot_and_capture). ``full_fit`` says why a basic fit was used: the
+    full fit's reason, or "not_better"."""
 
     eye: object
     dots_total: int
@@ -763,6 +767,7 @@ class SmartCalEyeResult:
     heldout_mean: float | None = None
     heldout_worst: float | None = None
     current_mean: float | None = None
+    full_fit: str | None = None
 
 
 def _choose_saturation(medians: dict, tangents, layout, quiet: bool = False) -> tuple:
@@ -841,11 +846,537 @@ def _drop_inconsistent_dots(medians: dict, tangents, layout, saturation=(0.0, 0.
     return kept, dropped
 
 
+# ── Basic fit: the fallback when the full fit can't be used ─────────────────
+#
+# A camera that sits far off axis, sees the pupil at a steep angle or loses it
+# looking down gives captures the full fit can't use: an axis so compressed
+# that the gain it needs is past the clamp, too much noise for its own
+# residual limit, too few dots, or no dots on one side of the centre. The last
+# one used to fit anyway and carry the gain measured upward over to downward
+# gaze, which it never saw: on a real capture with its lower dots held back
+# that read them 8.1 deg off, against 5.5 deg uncalibrated.
+#
+# The basic fit keeps the shape of the uncalibrated mapping (raw gaze as a
+# fraction of the configured limits, smartcal_gaze_to_tangents) and fits only
+#     tan_yaw   = sx * uncalibrated tan_yaw   + bx
+#     tan_pitch = sy * uncalibrated tan_pitch + by
+# per axis either the scale and the offset, or the offset alone where the
+# scale does not predict held-out dots better (by BASIC_SCALE_MARGIN). That is
+# a recentring plus an overall range per axis: a few unknowns that a noisy or
+# partial capture still pins down. The vertical scale only applies on a side
+# of the centre with _SMARTCAL_MIN_SIDE_DOTS dots; a side without them keeps
+# the uncalibrated range and is only recentred (4.5 deg on those held-back
+# dots). It is stored as an ordinary angle fit (no cross terms, hinge at raw
+# 0 with the two vertical limits as its gains), so the outputs, the range
+# check and the sanity check on load treat it like any.
+#
+# Gains and offsets are clamped to the bounds a saved fit must keep, inside
+# every held-out fold too so that the score is the clamped fit's. More dots
+# may be dropped than in the full fit (a third), down to BASIC_MIN_DOTS. The
+# fit must then predict held-out dots clearly better than no gaze at all (the
+# mean of the other dots, BASIC_SIGNAL_RATIO; captures without gaze score
+# 0.96 or more): tracking frozen off the centre is recentred onto the dots
+# better than the uncalibrated gaze reads them, and must not be saved. Then,
+# like the full fit, it replaces the current calibration only when it is
+# more accurate on the same dots, here by a margin (BASIC_BETTER_BY).
+_SMARTCAL_BASIC_MIN_DOTS = 4
+_SMARTCAL_BASIC_SCALE_MARGIN = 0.9
+_SMARTCAL_BASIC_SIGNAL_RATIO = 0.7
+_SMARTCAL_BASIC_MAX_HELDOUT_DEG = 15.0
+# The basic fit may drop a third of the dots, each judged by itself, which
+# flatters its score against the current mapping on the rest. So unlike the
+# full fit it has to be clearly better: by this factor.
+_SMARTCAL_BASIC_BETTER_BY = 0.9
+# A scale below this (of the uncalibrated range) is not a gain but a lost
+# signal; the clamp keeps it from pinning the gaze to the middle.
+_SMARTCAL_BASIC_MIN_SCALE = 0.25
+_SMARTCAL_BASIC_BACKOFF_STEPS = 12
+# The full fit needs this many dots above and below the centre: with fewer it
+# can't measure the gain on that side (see above), and the basic fit is used.
+_SMARTCAL_MIN_SIDE_DOTS = 2
+
+
+def _basic_limits(settings) -> tuple:
+    """(yaw, up, down) limit tangents of the uncalibrated mapping."""
+    return (
+        _gaze_limit_tan(settings, "gui_gaze_yaw_max_deg", 40.0),
+        _gaze_limit_tan(settings, "gui_gaze_pitch_up_deg", 15.0),
+        _gaze_limit_tan(settings, "gui_gaze_pitch_down_deg", 40.0),
+    )
+
+
+def _basic_weights(dots, layout) -> np.ndarray:
+    """The centre visits share as much weight as all the other dots together
+    (at least the full fit's centre weight). The offset is the recentring,
+    and a scale held at its bound must not shift it to make up for the gain
+    it lacks on the dots that happen to be captured: that shift carries over
+    to the directions without dots."""
+    centres = set(_centre_dots(layout))
+    count = sum(d in centres for d in dots)
+    weight = max(_SMARTCAL_CENTER_WEIGHT, len(dots) - count)
+    return np.asarray([weight / max(1, count) if d in centres else 1.0 for d in dots])
+
+
+def _basic_axis(u, t, wts, centre, scaled, scale: bool, max_scale: float, max_bias: float) -> tuple:
+    """(scale, offset) of one axis, t ~ scale * u + offset where ``scaled``
+    (a mask of the rows on a side the scale applies to) and t ~ u + offset
+    elsewhere. Weighted least squares, clamped. ``scale`` False keeps the
+    uncalibrated scale and only recentres: on the centre visits (mask
+    ``centre``) when there are any, since the other dots then also carry the
+    scale error that is not fit."""
+    s = 1.0
+    if scale and scaled.sum() >= 2:
+        f = np.where(scaled, u, 0.0)
+        t = t - np.where(scaled, 0.0, u)
+        mf, mt = np.average(f, weights=wts), np.average(t, weights=wts)
+        var = float(np.sum(wts * (f - mf) ** 2))
+        if var > 1e-12:
+            s = float(np.sum(wts * (f - mf) * (t - mt)) / var)
+        s = min(max_scale, max(_SMARTCAL_BASIC_MIN_SCALE, s))
+        b = float(np.average(t - s * f, weights=wts))
+    else:
+        if centre.any():
+            wts = wts * centre
+        b = float(np.average(t - u, weights=wts))
+    return s, min(max_bias, max(-max_bias, b))
+
+
+def _basic_sides(dots, layout) -> tuple:
+    """Whether the vertical scale applies (up, down): only on a side with
+    _SMARTCAL_MIN_SIDE_DOTS dots, since a scale carried over to a side
+    without them is a guess at the model's up/down ratio there, and was
+    found to read that side worse than leaving it uncalibrated."""
+    return (
+        sum(layout[d][1] > 0.0 for d in dots) >= _SMARTCAL_MIN_SIDE_DOTS,
+        sum(layout[d][1] < 0.0 for d in dots) >= _SMARTCAL_MIN_SIDE_DOTS,
+    )
+
+
+def _basic_vertical_scales(params) -> tuple:
+    """(up, down) vertical scale of a basic fit."""
+    _, _, sy, _, (up, down) = params
+    return (sy if up else 1.0), (sy if down else 1.0)
+
+
+def _basic_solve(U, T, dots, layout, mode, limits) -> tuple:
+    """(sx, bx, sy, by, sides) for the uncalibrated tangents U (N x 2) and
+    dot tangents T of ``dots``, with ``mode`` (scale sideways, scale
+    vertically); sy applies on the vertical ``sides`` (see _basic_sides)."""
+    wts = _basic_weights(dots, layout)
+    centre = np.isin(dots, _centre_dots(layout))
+    sides = _basic_sides(dots, layout)
+    everywhere = np.ones(len(dots), dtype=bool)
+    on_side = np.where(U[:, 1] >= 0.0, sides[0], sides[1])
+    yaw, up, down = limits
+    max_gain = _SMARTCAL_MAX_GAIN * _SMARTCAL_ANGLE_REF
+    max_sx, max_sy = max_gain / yaw, max_gain / max(up, down)
+    max_bias = _SMARTCAL_MAX_BIAS * _SMARTCAL_ANGLE_REF
+    # A gain at its bound plus an offset can still carry a modest gaze to the
+    # edge (the ring check of _affine_is_sane). Back the gains off, then the
+    # offsets, until it doesn't.
+    for _ in range(_SMARTCAL_BASIC_BACKOFF_STEPS):
+        sx, bx = _basic_axis(U[:, 0], T[:, 0], wts, centre, everywhere, mode[0], max_sx, max_bias)
+        sy, by = _basic_axis(U[:, 1], T[:, 1], wts, centre, on_side, mode[1], max_sy, max_bias)
+        params = sx, bx, sy, by, sides
+        if next_smartcal_transform_is_sane(*_basic_transform(params, limits), SMARTCAL_SPACE_ANGLE):
+            break
+        if max(sx, sy) > 1.0:
+            max_sx, max_sy = min(max_sx, 0.9 * sx), min(max_sy, 0.9 * sy)
+        else:
+            max_bias *= 0.8
+    return params
+
+
+def _basic_errors(params, U, T) -> np.ndarray:
+    """(yaw, pitch) error in degrees of a basic fit at each row."""
+    sx, bx, _, by, _ = params
+    up, down = _basic_vertical_scales(params)
+    fitted = np.column_stack([sx * U[:, 0] + bx, np.where(U[:, 1] >= 0.0, up, down) * U[:, 1] + by])
+    return np.degrees(np.arctan(fitted) - np.arctan(T))
+
+
+def _basic_loo(U, T, dots, layout, limits, mode=None) -> np.ndarray:
+    """Held-out (yaw, pitch) errors in degrees at each row: each from a fit of
+    the others, with ``mode``, or with the mode chosen on the others (None),
+    so the score is not the pick of the modes tried. NaN where too few dots
+    are left."""
+    n = len(dots)
+    errors = np.full((n, 2), np.nan)
+    for i in range(n):
+        keep = np.arange(n) != i
+        others = [d for j, d in enumerate(dots) if j != i]
+        if len(others) < 2:
+            continue
+        m = mode if mode is not None else _basic_choose(U[keep], T[keep], others, layout, limits)
+        params = _basic_solve(U[keep], T[keep], others, layout, m, limits)
+        errors[i] = _basic_errors(params, U[i : i + 1], T[i : i + 1])[0]
+    return errors
+
+
+def _basic_choose(U, T, dots, layout, limits) -> tuple:
+    """Per axis, whether fitting the scale predicts held-out dots better than
+    the offset alone (by _SMARTCAL_BASIC_SCALE_MARGIN)."""
+
+    # By the median, so that the dots a bad setup gets wrong do not decide.
+    def median_error(mode):
+        errors = np.abs(_basic_loo(U, T, dots, layout, limits, mode))
+        return [float(np.median(e[np.isfinite(e)])) if np.isfinite(e).any() else math.inf for e in errors.T]
+
+    off, scaled = median_error((False, False)), median_error((True, True))
+    return tuple(bool(scaled[a] < _SMARTCAL_BASIC_SCALE_MARGIN * off[a]) for a in (0, 1))
+
+
+def _basic_drop_outliers(U, T, dots, layout, limits) -> tuple:
+    """The rows to keep and the dropped dots as (dot, held-out error), like
+    _drop_inconsistent_dots, up to a third of the dots."""
+    keep = list(range(len(dots)))
+    dropped = []
+    centres = set(_centre_dots(layout))
+    max_dropped = max(_SMARTCAL_MAX_DROPPED, len(dots) // 3)
+    while len(keep) > _SMARTCAL_BASIC_MIN_DOTS and len(dropped) < max_dropped:
+        kept = [dots[i] for i in keep]
+        mode = _basic_choose(U[keep], T[keep], kept, layout, limits)
+        errors = np.hypot(*_basic_loo(U[keep], T[keep], kept, layout, limits, mode).T)
+        spare_centre = sum(d in centres for d in kept) > 1
+        candidates = [i for i, d in enumerate(kept) if (spare_centre or d not in centres) and np.isfinite(errors[i])]
+        if not candidates:
+            break
+        worst = max(candidates, key=lambda i: errors[i])
+        rest = np.delete(errors, worst)
+        rest = rest[np.isfinite(rest)]
+        if not rest.size:
+            break
+        limit = max(_SMARTCAL_OUTLIER_MIN_DEG, _SMARTCAL_OUTLIER_RATIO * float(np.median(rest)))
+        if errors[worst] <= limit:
+            break
+        dropped.append((kept[worst], float(errors[worst])))
+        del keep[worst]
+    return keep, dropped
+
+
+def _basic_transform(params, limits) -> tuple:
+    """A basic fit as a stored angle fit (w, b), see the module header."""
+    sx, bx, _, by, _ = params
+    s_up, s_down = _basic_vertical_scales(params)
+    yaw, up, down = limits
+    return [sx * yaw, 0.0, 0.0, s_down * down, 0.0, s_up * up], [bx, by]
+
+
+def _null_heldout_deg(T, dots, layout) -> float:
+    """Mean held-out error in degrees of no gaze at all: each dot predicted
+    as the weighted mean of the others."""
+    errors = []
+    for i in range(len(dots)):
+        keep = np.arange(len(dots)) != i
+        others = [d for j, d in enumerate(dots) if j != i]
+        guess = np.average(T[keep], axis=0, weights=_basic_weights(others, layout))
+        errors.append(np.hypot(*np.degrees(np.arctan(guess) - np.arctan(T[i]))))
+    return float(np.mean(errors))
+
+
+def _fit_basic(medians: dict, tangents, layout, settings, result) -> tuple | None:
+    """The basic fit (see above) of the captured dots as (w, b, medians it
+    kept), filling ``result``, or None with ``result.reason`` set."""
+    eye = result.eye
+    dots = sorted(medians)
+    result.dots_used = len(dots)
+    if len(dots) < _SMARTCAL_BASIC_MIN_DOTS:
+        result.reason = "too_few_dots"
+        return None
+    limits = _basic_limits(settings)
+    U = np.asarray([smartcal_gaze_to_tangents(*medians[d], settings) for d in dots], dtype=np.float64)
+    T = np.asarray([tangents[d] for d in dots], dtype=np.float64)
+    keep, dropped = _basic_drop_outliers(U, T, dots, layout, limits)
+    dots = [dots[i] for i in keep]
+    U, T = U[keep], T[keep]
+    result.dropped, result.dots_used = dropped, len(dots)
+    mode = _basic_choose(U, T, dots, layout, limits)
+    params = _basic_solve(U, T, dots, layout, mode, limits)
+    heldout = np.hypot(*_basic_loo(U, T, dots, layout, limits).T)
+    if not np.isfinite(heldout).any():
+        result.reason = "degenerate"
+        return None
+    result.heldout_mean = float(np.nanmean(heldout))
+    result.heldout_worst = float(np.nanmax(heldout))
+    result.fit_error = float(np.mean(np.hypot(*_basic_errors(params, U, T).T)))
+    null = _null_heldout_deg(T, dots, layout)
+    logger.info(
+        "NEXT smart cal (eye %s): basic fit from %d dots (scale %.2f sideways%s, %.2f up / %.2f down%s, "
+        "offset %+.1f/%+.1f deg): held-out %.1f deg (worst %.1f), no gaze %.1f deg%s",
+        eye,
+        len(dots),
+        params[0],
+        "" if mode[0] else " fixed",
+        *_basic_vertical_scales(params),
+        "" if mode[1] else " fixed",
+        math.degrees(math.atan(params[1])),
+        math.degrees(math.atan(params[3])),
+        result.heldout_mean,
+        result.heldout_worst,
+        null,
+        f"; dropped {', '.join(f'{dot} ({error:.1f} deg)' for dot, error in dropped)}" if dropped else "",
+    )
+    if result.heldout_mean > min(_SMARTCAL_BASIC_MAX_HELDOUT_DEG, _SMARTCAL_BASIC_SIGNAL_RATIO * null):
+        logger.warning(
+            "NEXT smart cal (eye %s): the basic fit misses by %.1f deg held out, against %.1f deg for no "
+            "gaze at all: the captures carry too little gaze to calibrate on.",
+            eye,
+            result.heldout_mean,
+            null,
+        )
+        result.reason = "inconsistent"
+        return None
+    w, b = _basic_transform(params, limits)
+    if not _new_fit_is_sane(w, b):
+        logger.warning("NEXT smart cal (eye %s): rejected basic transform W=%s B=%s.", eye, w, b)
+        result.reason = "degenerate"
+        return None
+    return w, b, {d: medians[d] for d in dots}
+
+
+def _full_fit(ep, medians: dict, tangents, layout, result) -> tuple | None:
+    """The full fit (see the module header) of one eye's captures as (w, b,
+    medians it kept), filling ``result``, or None with ``result.reason`` set."""
+    eye = result.eye
+    dots = sorted(medians)
+    if len(dots) < _SMARTCAL_MIN_DOTS:
+        result.reason = "too_few_dots"
+        logger.warning(
+            "NEXT smart cal (eye %s): only %d/%d dots captured (<%d); skipping the full fit.",
+            eye,
+            len(dots),
+            len(layout),
+            _SMARTCAL_MIN_DOTS,
+        )
+        return None
+
+    R = np.asarray([medians[d] for d in dots], dtype=np.float64)  # N x 2 raw gaze
+
+    # Degenerate-input guard: the dots span most of the gaze range, so the
+    # raw medians must show real movement in both axes. A near-constant
+    # cluster (frozen tracking, eye not following the dot) makes lstsq
+    # amplify noise into gains of 100+.
+    spread = R.max(axis=0) - R.min(axis=0)
+    if float(spread.min()) < _SMARTCAL_MIN_RAW_SPREAD:
+        logger.warning(
+            "NEXT smart cal (eye %s): raw gaze spread %.3f/%.3f (x/y) is too "
+            "small for the full fit - was the eye following the dots?",
+            eye,
+            float(spread[0]),
+            float(spread[1]),
+        )
+        result.reason = "no_spread"
+        return None
+
+    # A bad dot can sway the choice of curve, so choose again on the dots
+    # that are left, and drop under that choice.
+    saturation = _choose_saturation(medians, tangents, layout)
+    kept, dropped = _drop_inconsistent_dots(medians, tangents, layout, saturation)
+    if dropped:
+        saturation = _choose_saturation(kept, tangents, layout)
+        medians, dropped = _drop_inconsistent_dots(medians, tangents, layout, saturation)
+    else:
+        medians = kept
+    result.dropped, result.dots_used = dropped, len(medians)
+    # Captured from a gaze that did not rest: the same held-out check as
+    # any dot has just decided which of them stay.
+    result.unrested = [dot for dot in getattr(ep, "_next_smartcal_unrested", None) or () if dot in medians]
+    if result.unrested:
+        logger.warning(
+            "NEXT smart cal (eye %s): the gaze did not rest on %d of the %d dots used (%s); "
+            "they are taken from its steadiest moment on each. A noisy camera image does this.",
+            eye,
+            len(result.unrested),
+            len(medians),
+            ", ".join(str(dot) for dot in result.unrested),
+        )
+    if dropped:
+        logger.warning(
+            "NEXT smart cal (eye %s): dropped %d dot(s) that do not fit with the others: %s",
+            eye,
+            len(dropped),
+            ", ".join(f"{dot} ({error:.1f} deg held out)" for dot, error in dropped),
+        )
+    dots = sorted(medians)
+    R = np.asarray([medians[d] for d in dots], dtype=np.float64)
+    T = np.asarray([tangents[d] for d in dots], dtype=np.float64)
+
+    # Without dots on both sides of the centre the gain on the missing side
+    # is never measured, and the fit would carry the other side's over to it.
+    above = sum(layout[d][1] > 0.0 for d in dots)
+    below = sum(layout[d][1] < 0.0 for d in dots)
+    if min(above, below) < _SMARTCAL_MIN_SIDE_DOTS:
+        logger.warning(
+            "NEXT smart cal (eye %s): %d dot(s) above and %d below the centre: the full fit needs %d on each side.",
+            eye,
+            above,
+            below,
+            _SMARTCAL_MIN_SIDE_DOTS,
+        )
+        result.reason = "one_sided"
+        return None
+
+    solved = _solve_angle_fit(medians, tangents, layout, saturation=saturation)
+    if solved is None:
+        result.reason = "degenerate"
+        return None
+    w, b = solved
+
+    # Diagnostic dump (INFO so it shows without debug config): each held
+    # dot's raw median, where the dot really is, and how far the fit lands
+    # from it. Rings that do not separate in raw mean the model output is
+    # plateauing; a sign inverted against the dot means the capture is
+    # flipped; wide scatter means a noisy follow.
+    errors = _fit_errors_deg(w, b, medians, tangents)
+    # Held out from the choice of curve too, so that the score below is
+    # not the pick of the curves tried (see _heldout_errors_deg).
+    heldout = _heldout_errors_deg(medians, tangents, layout, None)
+    heldout_deg = np.hypot(heldout[:, 0], heldout[:, 1])
+    if np.isfinite(heldout_deg).any():
+        result.heldout_mean = float(np.nanmean(heldout_deg))
+        result.heldout_worst = float(np.nanmax(heldout_deg))
+    truth = np.degrees(np.arctan(T))
+    logger.info(
+        "NEXT smart cal (eye %s) captures: dot raw -> dot angle (yaw, pitch deg), fit error and "
+        "held-out error (deg):\n%s",
+        eye,
+        "\n".join(
+            f"  {d:2d} ({R[i, 0]:+.3f}, {R[i, 1]:+.3f}) -> ({truth[i, 0]:+5.1f}, {truth[i, 1]:+5.1f})"
+            f"  err ({errors[i, 0]:+.1f}, {errors[i, 1]:+.1f})"
+            f"  held-out ({heldout[i, 0]:+.1f}, {heldout[i, 1]:+.1f})"
+            for i, d in enumerate(dots)
+        ),
+    )
+
+    # A usable fit must land close to its own fitting points AND look like
+    # a gentle polish. Otherwise keep whatever the user had before.
+    residual = float(np.mean(np.hypot(errors[:, 0], errors[:, 1])))
+    result.fit_error = residual
+    if residual > _SMARTCAL_MAX_RESIDUAL_DEG:
+        logger.warning(
+            "NEXT smart cal (eye %s): the full fit misses its own dots by %.1f deg "
+            "on average (limit %.0f; attempted W=%s B=%s): captures look inconsistent.",
+            eye,
+            residual,
+            _SMARTCAL_MAX_RESIDUAL_DEG,
+            [round(v, 4) for v in w],
+            [round(v, 4) for v in b],
+        )
+        result.reason = "inconsistent"
+        return None
+    w_fit, b_fit = w, b
+    w, b, clamped = _clamp_angle_transform(w, b)
+    if clamped:
+        logger.info(
+            "NEXT smart cal (eye %s): fit W=%s B=%s exceeds gain %.1f / bias %.2f; "
+            "clamped to W=%s B=%s (model under-reads this user).",
+            eye,
+            [round(v, 4) for v in w_fit],
+            [round(v, 4) for v in b_fit],
+            _SMARTCAL_MAX_GAIN,
+            _SMARTCAL_MAX_BIAS,
+            [round(v, 4) for v in w],
+            [round(v, 4) for v in b],
+        )
+    if not _new_fit_is_sane(w, b):
+        logger.warning(
+            "NEXT smart cal (eye %s): rejected degenerate transform W=%s B=%s (gain/bias/monotonicity out of bounds).",
+            eye,
+            [round(v, 4) for v in w],
+            [round(v, 4) for v in b],
+        )
+        result.reason = "degenerate"
+        return None
+    new_mean = result.heldout_mean
+    if new_mean is None or not math.isfinite(new_mean):
+        # No dot could be held out, so nothing says this fit is any good.
+        logger.warning("NEXT smart cal (eye %s): the full fit could not be scored.", eye)
+        result.reason = "degenerate"
+        return None
+    return w, b, medians
+
+
+def _replace_if_better(ep, targets, w, b, medians: dict, tangents, settings, result, outcome, by=1.0) -> bool:
+    """Save the fit (w, b) to every eye processor in ``targets`` when it is
+    more accurate than the mapping ``ep`` uses now (its error at most ``by``
+    times the current one), and set ``result.outcome`` to ``outcome``, or to
+    SMARTCAL_KEPT / SMARTCAL_NOT_BETTER when it is not.
+
+    The current mapping was not fit on these captures, so its error on them
+    is held out too, as is the new fit's (result.heldout_mean). Neither side
+    is given a margin: what is left is small and pulls both ways (each
+    held-out fit has one dot fewer than the saved one, which counts against
+    the new fit; the dots dropped as outliers were judged by it, which counts
+    for it), and a near tie is two calibrations of the same accuracy."""
+    eye = result.eye
+    kind = "basic fit" if outcome == SMARTCAL_APPLIED_BASIC else "new fit"
+    new_mean = result.heldout_mean
+    current_mean = float(np.mean(np.hypot(*_current_mapping_errors_deg(ep, medians, tangents, settings).T)))
+    # A current mapping that reads no gaze at all (a broken saved fit) is
+    # worse than any fit that got this far.
+    if not math.isfinite(current_mean):
+        current_mean = math.inf
+    else:
+        result.current_mean = current_mean
+    logger.info(
+        "NEXT smart cal (eye %s): %s %.1f deg held out, current calibration %.1f deg on the same dots.",
+        eye,
+        kind,
+        new_mean,
+        current_mean,
+    )
+    if new_mean > by * current_mean or (by < 1.0 and new_mean >= current_mean):
+        # Without a saved fit the current mapping is the uncalibrated
+        # gaze: there is no previous calibration to say was kept.
+        calibrated = getattr(ep, "_next_smartcal_w", None) is not None and (
+            getattr(ep, "_next_smartcal_b", None) is not None
+        )
+        logger.warning(
+            "NEXT smart cal (eye %s): the %s is less accurate than the %s. Not applying it.",
+            eye,
+            kind,
+            "current calibration" if calibrated else "uncalibrated gaze",
+        )
+        result.outcome = SMARTCAL_KEPT if calibrated else SMARTCAL_NOT_BETTER
+        return False
+
+    for dst in targets:
+        dst.config.next_smartcal_w = list(w)
+        dst.config.next_smartcal_b = list(b)
+        dst.config.next_smartcal_warp = SMARTCAL_SPACE_ANGLE
+        dst.config.next_smartcal_gaze_space = getattr(dst, "_next_gaze_space", "norm")
+        dst._next_smartcal_gaze_space = dst.config.next_smartcal_gaze_space
+        dst._next_fit_mismatch_logged = False
+        dst._next_smartcal_w = list(w)
+        dst._next_smartcal_b = list(b)
+        dst._next_smartcal_warp = SMARTCAL_SPACE_ANGLE
+    result.outcome = outcome
+    errors = np.hypot(*_fit_errors_deg(w, b, medians, tangents).T)
+    logger.info(
+        "NEXT smart cal (eye %s%s): %s from %d dots: W=%s B=%s, mean error %.1f deg "
+        "(worst %.1f), held-out %.1f deg (worst %.1f), vertical gain up/down %.2f",
+        eye,
+        ", dominant: applied to both eyes" if len(targets) > 1 else "",
+        kind,
+        len(medians),
+        [round(v, 4) for v in w],
+        [round(v, 4) for v in b],
+        float(np.mean(errors)),
+        float(np.max(errors)),
+        new_mean,
+        result.heldout_worst,
+        w[5] / w[3],
+    )
+    return True
+
+
 def _fit_next_smartcal(
     eye_processors: list, baseconfig, settings, gaze_range=None, layout=NEXT_SMARTCAL_DOTS, results=None
 ) -> bool:
     """Least-squares fit the per-eye transform from raw gaze to true gaze angle
-    (see the module header) on the per-dot raw medians.
+    (see the module header) on the per-dot raw medians. When that full fit
+    can't be used, or is less accurate than the current mapping, the basic
+    fit (see _fit_basic) is tried on the same captures.
 
     ``gaze_range`` is the range the overlay really placed its dots in
     (parse_overlay_gaze_range); None assumes the overlay defaults. ``layout``
@@ -872,216 +1403,28 @@ def _fit_next_smartcal(
             sources, shared_fit = source, True
     for ep in sources:
         eye = getattr(ep, "eye_id", "?")
-        medians = _dot_medians(ep, len(layout))
-        dots = sorted(medians)
-        result = SmartCalEyeResult(eye=eye, dots_total=len(layout), dots_used=len(dots))
+        targets = eye_processors if shared_fit else [ep]
+        captured = _dot_medians(ep, len(layout))
+        result = SmartCalEyeResult(eye=eye, dots_total=len(layout), dots_used=len(captured))
+        full = _full_fit(ep, dict(captured), tangents, layout, result)
+        applied = full is not None and _replace_if_better(
+            ep, targets, *full, tangents, settings, result, SMARTCAL_APPLIED
+        )
+        if not applied and result.outcome in (SMARTCAL_REJECTED, SMARTCAL_NOT_BETTER):
+            basic = SmartCalEyeResult(eye=eye, dots_total=len(layout), full_fit=result.reason or result.outcome)
+            basic.unrested = [dot for dot in getattr(ep, "_next_smartcal_unrested", None) or () if dot in captured]
+            fit = _fit_basic(captured, tangents, layout, settings, basic)
+            if fit is not None and _replace_if_better(
+                ep, targets, *fit, tangents, settings, basic, SMARTCAL_APPLIED_BASIC, _SMARTCAL_BASIC_BETTER_BY
+            ):
+                basic.unrested = [dot for dot in basic.unrested if dot in fit[2]]
+                result, applied = basic, True
         if results is not None:
             results.append(result)
-        if len(dots) < _SMARTCAL_MIN_DOTS:
-            result.reason = "too_few_dots"
-            logger.warning(
-                "NEXT smart cal (eye %s): only %d/%d dots captured (<%d); skipping fit.",
-                eye,
-                len(dots),
-                len(layout),
-                _SMARTCAL_MIN_DOTS,
-            )
+        if not applied:
             continue
-
-        R = np.asarray([medians[d] for d in dots], dtype=np.float64)  # N x 2 raw gaze
-        T = np.asarray([tangents[d] for d in dots], dtype=np.float64)  # N x 2 dot tangents
-
-        # Degenerate-input guard: the dots span most of the gaze range, so the
-        # raw medians must show real movement in both axes. A near-constant
-        # cluster (frozen tracking, eye not following the dot) makes lstsq
-        # amplify noise into gains of 100+.
-        spread = R.max(axis=0) - R.min(axis=0)
-        if float(spread.min()) < _SMARTCAL_MIN_RAW_SPREAD:
-            logger.warning(
-                "NEXT smart cal (eye %s): raw gaze spread %.3f/%.3f (x/y) is too "
-                "small to fit - was the eye following the dots? Keeping previous "
-                "calibration.",
-                eye,
-                float(spread[0]),
-                float(spread[1]),
-            )
-            result.reason = "no_spread"
-            continue
-
-        # A bad dot can sway the choice of curve, so choose again on the dots
-        # that are left, and drop under that choice.
-        saturation = _choose_saturation(medians, tangents, layout)
-        kept, dropped = _drop_inconsistent_dots(medians, tangents, layout, saturation)
-        if dropped:
-            saturation = _choose_saturation(kept, tangents, layout)
-            medians, dropped = _drop_inconsistent_dots(medians, tangents, layout, saturation)
-        else:
-            medians = kept
-        result.dropped, result.dots_used = dropped, len(medians)
-        # Captured from a gaze that did not rest: the same held-out check as
-        # any dot has just decided which of them stay.
-        result.unrested = [dot for dot in getattr(ep, "_next_smartcal_unrested", None) or () if dot in medians]
-        if result.unrested:
-            logger.warning(
-                "NEXT smart cal (eye %s): the gaze did not rest on %d of the %d dots used (%s); "
-                "they are taken from its steadiest moment on each. A noisy camera image does this.",
-                eye,
-                len(result.unrested),
-                len(medians),
-                ", ".join(str(dot) for dot in result.unrested),
-            )
-        if dropped:
-            logger.warning(
-                "NEXT smart cal (eye %s): dropped %d dot(s) that do not fit with the others: %s",
-                eye,
-                len(dropped),
-                ", ".join(f"{dot} ({error:.1f} deg held out)" for dot, error in dropped),
-            )
-            dots = sorted(medians)
-            R = np.asarray([medians[d] for d in dots], dtype=np.float64)
-            T = np.asarray([tangents[d] for d in dots], dtype=np.float64)
-
-        solved = _solve_angle_fit(medians, tangents, layout, saturation=saturation)
-        if solved is None:
-            result.reason = "degenerate"
-            continue
-        w, b = solved
-
-        # Diagnostic dump (INFO so it shows without debug config): each held
-        # dot's raw median, where the dot really is, and how far the fit lands
-        # from it. Rings that do not separate in raw mean the model output is
-        # plateauing; a sign inverted against the dot means the capture is
-        # flipped; wide scatter means a noisy follow.
-        errors = _fit_errors_deg(w, b, medians, tangents)
-        # Held out from the choice of curve too, so that the score below is
-        # not the pick of the curves tried (see _heldout_errors_deg).
-        heldout = _heldout_errors_deg(medians, tangents, layout, None)
-        heldout_deg = np.hypot(heldout[:, 0], heldout[:, 1])
-        if np.isfinite(heldout_deg).any():
-            result.heldout_mean = float(np.nanmean(heldout_deg))
-            result.heldout_worst = float(np.nanmax(heldout_deg))
-        truth = np.degrees(np.arctan(T))
-        logger.info(
-            "NEXT smart cal (eye %s) captures: dot raw -> dot angle (yaw, pitch deg), fit error and "
-            "held-out error (deg):\n%s",
-            eye,
-            "\n".join(
-                f"  {d:2d} ({R[i, 0]:+.3f}, {R[i, 1]:+.3f}) -> ({truth[i, 0]:+5.1f}, {truth[i, 1]:+5.1f})"
-                f"  err ({errors[i, 0]:+.1f}, {errors[i, 1]:+.1f})"
-                f"  held-out ({heldout[i, 0]:+.1f}, {heldout[i, 1]:+.1f})"
-                for i, d in enumerate(dots)
-            ),
-        )
-
-        # A usable fit must land close to its own fitting points AND look like
-        # a gentle polish. Otherwise keep whatever the user had before.
-        residual = float(np.mean(np.hypot(errors[:, 0], errors[:, 1])))
-        result.fit_error = residual
-        if residual > _SMARTCAL_MAX_RESIDUAL_DEG:
-            logger.warning(
-                "NEXT smart cal (eye %s): the fit misses its own dots by %.1f deg "
-                "on average (limit %.0f; attempted W=%s B=%s): captures look "
-                "inconsistent. Keeping previous calibration.",
-                eye,
-                residual,
-                _SMARTCAL_MAX_RESIDUAL_DEG,
-                [round(v, 4) for v in w],
-                [round(v, 4) for v in b],
-            )
-            result.reason = "inconsistent"
-            continue
-        w_fit, b_fit = w, b
-        w, b, clamped = _clamp_angle_transform(w, b)
-        if clamped:
-            logger.info(
-                "NEXT smart cal (eye %s): fit W=%s B=%s exceeds gain %.1f / bias %.2f; "
-                "clamped to W=%s B=%s (model under-reads this user).",
-                eye,
-                [round(v, 4) for v in w_fit],
-                [round(v, 4) for v in b_fit],
-                _SMARTCAL_MAX_GAIN,
-                _SMARTCAL_MAX_BIAS,
-                [round(v, 4) for v in w],
-                [round(v, 4) for v in b],
-            )
-        if not _new_fit_is_sane(w, b):
-            logger.warning(
-                "NEXT smart cal (eye %s): rejected degenerate transform W=%s B=%s "
-                "(gain/bias/monotonicity out of bounds). Keeping previous "
-                "calibration.",
-                eye,
-                [round(v, 4) for v in w],
-                [round(v, 4) for v in b],
-            )
-            result.reason = "degenerate"
-            continue
-
-        # Replace the calibration only with a better one. The current mapping
-        # was not fit on these captures, so its error on them is held out too,
-        # as is the new fit's, curve choice included. Neither side is given a
-        # margin: what is left is small and pulls both ways (each held-out fit
-        # has one dot fewer than the saved one, which counts against the new
-        # fit; the dots dropped as outliers were judged by it, which counts
-        # for it), and a near tie is two calibrations of the same accuracy.
-        new_mean = result.heldout_mean
-        if new_mean is None or not math.isfinite(new_mean):
-            # No dot could be held out, so nothing says this fit is any good.
-            logger.warning("NEXT smart cal (eye %s): the fit could not be scored. Keeping previous calibration.", eye)
-            result.reason = "degenerate"
-            continue
-        current_mean = float(np.mean(np.hypot(*_current_mapping_errors_deg(ep, medians, tangents, settings).T)))
-        # A current mapping that reads no gaze at all (a broken saved fit) is
-        # worse than any fit that got this far.
-        if not math.isfinite(current_mean):
-            current_mean = math.inf
-        else:
-            result.current_mean = current_mean
-        logger.info(
-            "NEXT smart cal (eye %s): new fit %.1f deg held out, current calibration %.1f deg on the same dots.",
-            eye,
-            new_mean,
-            current_mean,
-        )
-        if new_mean > current_mean:
-            # Without a saved fit the current mapping is the uncalibrated
-            # gaze: there is no previous calibration to say was kept.
-            calibrated = getattr(ep, "_next_smartcal_w", None) is not None and (
-                getattr(ep, "_next_smartcal_b", None) is not None
-            )
-            logger.warning(
-                "NEXT smart cal (eye %s): the new fit is less accurate than the %s. Not applying it.",
-                eye,
-                "current calibration" if calibrated else "uncalibrated gaze",
-            )
-            result.outcome = SMARTCAL_KEPT if calibrated else SMARTCAL_NOT_BETTER
-            continue
-
-        for dst in eye_processors if shared_fit else (ep,):
-            dst.config.next_smartcal_w = list(w)
-            dst.config.next_smartcal_b = list(b)
-            dst.config.next_smartcal_warp = SMARTCAL_SPACE_ANGLE
-            dst.config.next_smartcal_gaze_space = getattr(dst, "_next_gaze_space", "norm")
-            dst._next_smartcal_gaze_space = dst.config.next_smartcal_gaze_space
-            dst._next_fit_mismatch_logged = False
-            dst._next_smartcal_w = list(w)
-            dst._next_smartcal_b = list(b)
-            dst._next_smartcal_warp = SMARTCAL_SPACE_ANGLE
-        result.outcome = SMARTCAL_APPLIED
         saved_any = True
-        logger.info(
-            "NEXT smart cal (eye %s%s): fit from %d dots: W=%s B=%s, mean error %.1f deg "
-            "(worst %.1f), held-out %.1f deg (worst %.1f), vertical gain up/down %.2f",
-            eye,
-            ", dominant: applied to both eyes" if shared_fit else "",
-            len(dots),
-            [round(v, 4) for v in w],
-            [round(v, 4) for v in b],
-            residual,
-            float(np.max(np.hypot(errors[:, 0], errors[:, 1]))),
-            float(np.nanmean(heldout_deg)),
-            float(np.nanmax(heldout_deg)),
-            w[5] / w[3],
-        )
+        w, b = ep._next_smartcal_w, ep._next_smartcal_b
         # How the other eye's own captures land under the fit it was handed: a
         # real deviation between the eyes shows here, and so does a model that
         # simply reads this eye differently, which the shared fit can't correct.
@@ -1114,7 +1457,7 @@ def _fit_next_smartcal(
 def gaze_fit_applied(results) -> bool:
     """Whether a run replaced the gaze calibration of any eye. A run that only
     saved the lid/brow anchors kept the gaze calibration the user had."""
-    return any(result.outcome == SMARTCAL_APPLIED for result in results)
+    return any(result.outcome in (SMARTCAL_APPLIED, SMARTCAL_APPLIED_BASIC) for result in results)
 
 
 # Before the first dot is captured, the instruction and the centre dot stay up

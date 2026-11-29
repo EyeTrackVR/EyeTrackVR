@@ -10,6 +10,7 @@ from eye import EyeId
 from next_smartcal import (
     NEXT_SMARTCAL_DOTS,
     SMARTCAL_APPLIED,
+    SMARTCAL_APPLIED_BASIC,
     SMARTCAL_KEPT,
     SMARTCAL_NOT_BETTER,
     SmartCalEyeResult,
@@ -44,6 +45,13 @@ def _applied(**changes):
 def test_the_headset_shows_the_outcome_and_accuracy():
     assert headset_report([_applied()]).splitlines() == [
         "Calibration saved.",
+        "Average error 1.8°, worst 3.9°, on 10 of 11 dots.",
+    ]
+    assert headset_report([_applied(outcome=SMARTCAL_APPLIED_BASIC)]).splitlines() == [
+        (
+            "Basic calibration saved: tracking was too rough for a full one, so only the centre and range were "
+            "corrected. Aim the cameras more directly at your pupils for a full calibration."
+        ),
         "Average error 1.8°, worst 3.9°, on 10 of 11 dots.",
     ]
     assert headset_report([_applied(outcome=SMARTCAL_KEPT)]).startswith("Kept your previous calibration")

@@ -11,6 +11,7 @@ import pytest
 from eye import EyeId
 from next_smartcal import (
     NEXT_SMARTCAL_DOTS,
+    SMARTCAL_APPLIED_BASIC,
     SMARTCAL_KEPT,
     SMARTCAL_NOT_BETTER,
     SMARTCAL_REJECTED,
@@ -24,6 +25,7 @@ from next_smartcal import (
     _drop_inconsistent_dots,
     _heldout_errors_deg,
     _fit_next_smartcal,
+    current_gaze_tangents,
     gaze_fit_applied,
     next_smartcal_apply,
     next_smartcal_dot_tangents,
@@ -310,7 +312,7 @@ def test_a_dot_without_a_gaze_reading_is_left_out_instead_of_sinking_the_fit():
     assert 9 not in _dot_medians(ep) and results[0].dots_used == len(NEXT_SMARTCAL_DOTS) - 1
     assert _angles(ep, _model(0.3, -0.2)) == pytest.approx(np.degrees(np.arctan([0.3, -0.2])), abs=1e-6)
     # Such dots count as not captured: too few of the rest is no fit.
-    few = {dot: (math.nan, math.nan) if dot > 4 else raw[dot] for dot in raw}
+    few = {dot: (math.nan, math.nan) if dot > 2 else raw[dot] for dot in raw}
     results = []
     assert not _fit_next_smartcal([_processor(few)], Mock(), SETTINGS, None, NEXT_SMARTCAL_DOTS, results)
     assert results[0].reason == "too_few_dots"
@@ -398,6 +400,8 @@ def test_a_fit_that_cannot_be_scored_is_not_applied(monkeypatch):
     tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
     exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
     monkeypatch.setattr(next_smartcal, "_heldout_errors_deg", lambda medians, *args: np.full((len(medians), 2), np.nan))
+    # The basic fallback is scored on its own and must not get in either.
+    monkeypatch.setattr(next_smartcal, "_basic_loo", lambda U, *args, **kwargs: np.full((len(U), 2), np.nan))
     for fitted in (False, True):
         ep = _processor(exact)
         if fitted:
@@ -566,6 +570,88 @@ def test_inconsistent_captures_are_rejected():
     ep = _processor({dot: tuple(rng.uniform(-0.6, 0.6, 2)) for dot in range(len(FINETUNE_DOTS))})
     assert not _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS)
     assert ep._next_smartcal_w is None
+
+
+# ── basic fallback for poor camera setups ────────────────────────────────────
+
+
+def _bad_camera(tan_x, tan_y, gain=(1.0, 1.0), roll=0.0, offset=(0.0, 0.0)):
+    """A model that reads the uncalibrated gaze right, seen through a badly
+    placed camera: each axis compressed, rolled and offset."""
+    x, y = smartcal_tangents_to_gaze(tan_x, tan_y, SETTINGS)
+    x, y = gain[0] * x, gain[1] * y
+    c, s = math.cos(roll), math.sin(roll)
+    return c * x - s * y + offset[0], s * x + c * y + offset[1]
+
+
+def _grid_error_deg(ep, **camera):
+    """Mean gaze error over the whole range the outputs use, beyond the dots
+    that happened to be captured."""
+    errors = []
+    for yaw in np.linspace(-28.0, 28.0, 8):
+        for pitch in np.linspace(-36.0, 14.0, 8):
+            true = np.tan(np.radians([yaw, pitch]))
+            read = current_gaze_tangents(ep, *_bad_camera(*true, **camera), SETTINGS)
+            errors.append(np.hypot(*np.degrees(np.arctan(read) - np.arctan(true))))
+    return float(np.mean(errors))
+
+
+@pytest.mark.parametrize(
+    "camera, noise, lost, full_fit",
+    [
+        # The vertical gain it needs is past what the full fit may clamp.
+        ({"gain": (1.0, 0.15)}, 0.0, (), "degenerate"),
+        # Compressed, rolled and noisy beyond the full fit's residual limit.
+        ({"gain": (0.4, 0.2), "roll": 0.3}, 0.1, (), "inconsistent"),
+    ],
+)
+def test_a_poor_camera_setup_still_gets_a_basic_calibration_that_helps(camera, noise, lost, full_fit):
+    tangents = next_smartcal_dot_tangents()
+    rng = np.random.default_rng(0)
+    raw = {
+        dot: tuple(np.add(_bad_camera(*tangents[dot], **camera), rng.normal(0.0, noise, 2) if noise else 0.0))
+        for dot in range(len(NEXT_SMARTCAL_DOTS))
+        if dot not in lost
+    }
+    ep = _processor(raw)
+    uncalibrated = _grid_error_deg(ep, **camera)
+    results = []
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, None, NEXT_SMARTCAL_DOTS, results)
+    assert (results[0].outcome, results[0].full_fit) == (SMARTCAL_APPLIED_BASIC, full_fit)
+    assert gaze_fit_applied(results)
+    # Kept on the next start, where saved fits are checked again.
+    assert next_smartcal_transform_is_sane(ep._next_smartcal_w, ep._next_smartcal_b, ep._next_smartcal_warp)
+    assert _grid_error_deg(ep, **camera) < 0.75 * uncalibrated
+
+
+def test_without_dots_below_the_centre_downward_gaze_is_not_guessed_from_upward():
+    # The real capture with every dot below the centre lost, as when the lids
+    # hide the pupil looking down. Scored on those lost dots.
+    lost = [dot for dot, (_, y) in enumerate(FINETUNE_DOTS) if y < 0.0]
+    tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
+    ep = _processor({dot: raw for dot, raw in enumerate(FUSED_CAPTURE) if dot not in lost})
+
+    def error_on_lost_dots():
+        read = np.array([current_gaze_tangents(ep, *FUSED_CAPTURE[dot], SETTINGS) for dot in lost])
+        truth = np.array([tangents[dot] for dot in lost])
+        return float(np.mean(np.hypot(*np.degrees(np.arctan(read) - np.arctan(truth)).T)))
+
+    uncalibrated = error_on_lost_dots()
+    results = []
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, None, FINETUNE_DOTS, results)
+    assert (results[0].outcome, results[0].full_fit) == (SMARTCAL_APPLIED_BASIC, "one_sided")
+    # The full fit carried the upward gain down and missed them by 8.1 deg.
+    assert error_on_lost_dots() < uncalibrated
+
+
+def test_a_capture_without_gaze_gets_no_basic_calibration_either():
+    # Tracking frozen on one spot off the centre: recentring on it beats the
+    # uncalibrated gaze on these dots, but would pin the gaze to the middle.
+    rng = np.random.default_rng(0)
+    ep = _processor({dot: tuple(rng.normal((0.3, -0.3), 0.05)) for dot in range(len(NEXT_SMARTCAL_DOTS))})
+    results = []
+    assert not _fit_next_smartcal([ep], Mock(), SETTINGS, None, NEXT_SMARTCAL_DOTS, results)
+    assert ep._next_smartcal_w is None and not gaze_fit_applied(results)
 
 
 # ── stored transforms ────────────────────────────────────────────────────────

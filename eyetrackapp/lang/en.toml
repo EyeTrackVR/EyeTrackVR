@@ -901,10 +901,12 @@ gaze_marker = "Gaze marker"
 # Smart Calib result, shown in the headset after a calibration and logged.
 # Errors are in degrees.
 applied = "Calibration saved."
+applied_basic = "Basic calibration saved: tracking was too rough for a full one, so only the centre and range were corrected. Aim the cameras more directly at your pupils for a full calibration."
 kept = "Kept your previous calibration: it was more accurate than this run."
 not_better = "Calibration not saved: this run was less accurate than the uncalibrated tracking. Try again."
 too_few_dots = "Calibration failed: only {used} of {total} dots were tracked. Check that the cameras see your pupils when you look towards the edges."
 no_spread = "Calibration failed: your tracked gaze barely moved between the dots. Check that tracking works, then follow the dots with your eyes."
+one_sided = "Calibration failed: too few dots were tracked above or below the centre. Check that the cameras see your pupils when you look up and down."
 inconsistent = "Calibration failed: the dots did not fit together ({error}° average). Keep your head still and try again."
 degenerate = "Calibration failed: the result was implausible."
 stopped = "Calibration stopped before it finished. Nothing was changed."
