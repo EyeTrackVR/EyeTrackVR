@@ -137,8 +137,12 @@ class VRCFTClient:
         # (None = nothing new). _wake starts a tick early; see _send_loop.
         self._pending_tracking: UnifiedTrackingData | None = None
         self._wake = threading.Event()
-        # start() sets this when the receive port could not be bound.
+        # start() sets this when nothing receives /avatar/change here: the
+        # port could not be bound, or recv_port 0 (another receiver owns it).
         self._poll_avatar = False
+        # Avatar id a forwarded /avatar/change is resolving right now; polling
+        # leaves it alone so one switch is not fetched twice.
+        self._pending_change_id: str | None = None
 
         self._oscquery_endpoint = None  # (host, port) of VRChat's HTTP server
         self._running = False
@@ -280,8 +284,11 @@ class VRCFTClient:
                 self.recv_port,
             )
             self._recv_sock = None
-        # The discovery thread polls for avatar changes in this case.
-        self._poll_avatar = self._recv_sock is None
+        # The discovery thread polls for avatar changes in these cases. Port 0
+        # binds fine but nobody sends to it: EyeTrackVR's own receiver owns the
+        # real port and forwards /avatar/change (notify_avatar_change), and
+        # polling covers any switch that forwarding misses.
+        self._poll_avatar = self._recv_sock is None or self.recv_port == 0
 
         self._threads = [threading.Thread(target=self._send_loop, daemon=True, name="pyvrcft-send")]
         if self._recv_sock is not None:
@@ -329,8 +336,16 @@ class VRCFTClient:
 
     # ---------------------------------------------------------- avatar config
 
-    def _resolve_avatar(self, avatar_id: str = "") -> None:
-        """Fetch the current avatar's parameter list and rebuild all slots."""
+    def _avatar_incomplete(self) -> bool:
+        """No avatar yet, or one resolved without any parameters."""
+        avatar = self.avatar
+        return avatar is None or not avatar.parameters
+
+    def _resolve_avatar(self, avatar_id: str = "", retry: bool = False) -> None:
+        """Fetch the current avatar's parameter list and rebuild all slots.
+
+        retry: a periodic re-fetch for an incomplete avatar; when it still finds
+        the same avatar without parameters nothing is rebuilt or logged."""
         info = None
         endpoint = self._oscquery_endpoint
         if endpoint is not None:
@@ -339,8 +354,16 @@ class VRCFTClient:
                 # VRChat quit or restarted on a new port: let discovery find it again.
                 logger.info("VRChat OSCQuery at http://%s:%d stopped answering", *endpoint)
                 self._oscquery_endpoint = None
-        if (info is None or not info.parameters) and avatar_id:
-            info = load_avatar_config(avatar_id)
+        # The OSCQuery tree names the avatar even when it lists no parameters
+        # (e.g. VRChat still loading it), so the disk config is tried for that
+        # id too, not only for an id from /avatar/change.
+        lookup_id = avatar_id or (info.id if info is not None else "")
+        if (info is None or not info.parameters) and lookup_id:
+            disk = load_avatar_config(lookup_id)
+            if disk is not None:
+                if info is not None and disk.full_face_tracking is None:
+                    disk.full_face_tracking = info.full_face_tracking
+                info = disk
         if info is None:
             logger.warning(
                 "Could not resolve avatar config for %r (no OSCQuery endpoint "
@@ -350,6 +373,10 @@ class VRCFTClient:
             return
         if avatar_id and not info.id:
             info.id = avatar_id
+        if retry and not info.parameters:
+            current = self.avatar
+            if current is not None and current.id == info.id:
+                return  # still nothing to resolve; the next retry looks again
 
         with self._lock:
             self.avatar = info
@@ -525,13 +552,21 @@ class VRCFTClient:
         # avatarfullfacetracking right after /avatar/change, and it may be
         # notified before the thread gets to run.
         self._reset_full_face()
+        # Set before the thread starts, so a poll that sees the new id now skips it.
+        self._pending_change_id = avatar_id
         threading.Thread(
-            target=self._dispatch,
-            args=("/avatar/change", [avatar_id]),
-            kwargs={"reset_face": False},
+            target=self._forwarded_avatar_change,
+            args=(avatar_id,),
             daemon=True,
             name="pyvrcft-avatar",
         ).start()
+
+    def _forwarded_avatar_change(self, avatar_id: str) -> None:
+        try:
+            self._dispatch("/avatar/change", [avatar_id], reset_face=False)
+        finally:
+            if self._pending_change_id == avatar_id:
+                self._pending_change_id = None
 
     def notify_full_face_tracking(self, value: bool) -> None:
         """/avatar/avatarfullfacetracking caught by EyeTrackVR's own receiver."""
@@ -576,10 +611,17 @@ class VRCFTClient:
         Without a receive socket (port taken by another app) it also polls the
         endpoint for avatar changes, which would otherwise go unnoticed."""
         polled_id = None  # last avatar id seen by polling
+        reported_missing = False  # the "not found" warning goes out once per start
         while not stop.is_set():
             endpoint = self._oscquery_endpoint
             if endpoint is not None:
-                if self._poll_avatar:
+                if self._avatar_incomplete():
+                    # Nothing resolved yet, or VRChat listed the avatar without
+                    # parameters: fetch again instead of latching an empty avatar.
+                    # This also picks up an avatar switch, so no poll is needed.
+                    self._resolve_avatar(retry=True)
+                    stop.wait(AVATAR_POLL_S)
+                elif self._poll_avatar:
                     polled_id = self._poll_avatar_change(endpoint, polled_id, stop)
                     stop.wait(AVATAR_POLL_S)
                 else:
@@ -594,7 +636,18 @@ class VRCFTClient:
                 if self.avatar is None:
                     self._resolve_avatar()
             if self._oscquery_endpoint is None:
-                # VRChat may not be running yet; retry quietly.
+                if not reported_missing and self.avatar is None:
+                    # Without an avatar no Unified Expressions param resolves, so
+                    # only the native /tracking/eye/* endpoints reach VRChat. Say
+                    # so once: this state used to be silent in the log.
+                    reported_missing = True
+                    logger.warning(
+                        "VRChat OSCQuery not found over mDNS (VRChat not running yet, OSC off, "
+                        "or mDNS blocked). Avatar parameters stay unknown until it is found or "
+                        "VRChat reports an avatar change; until then only VRChat native eye "
+                        "tracking (/tracking/eye/*) is sent, no face tracking parameters."
+                    )
+                # VRChat may not be running yet; keep retrying.
                 stop.wait(10.0)
 
     def _poll_avatar_change(self, endpoint, polled_id, stop: threading.Event):
@@ -610,6 +663,10 @@ class VRCFTClient:
                 self._oscquery_endpoint = None
             return None
         if not avatar_id or avatar_id == polled_id:
+            return polled_id
+        if avatar_id == self._pending_change_id:
+            # A forwarded /avatar/change is resolving this one; look again next
+            # poll in case that fails.
             return polled_id
         current = self.avatar
         if current is None or getattr(current, "id", None) != avatar_id:

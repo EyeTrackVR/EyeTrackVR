@@ -23,6 +23,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
+from pyvrcft.mdns import candidate_interfaces
+
 logger = logging.getLogger(__name__)
 
 MDNS_GROUP = "224.0.0.251"
@@ -173,13 +175,8 @@ class MDNSResponder:
     # Socket I/O ---------------------------------------------------------
     @staticmethod
     def _candidate_interfaces() -> list[str]:
-        found = [LOOPBACK, "0.0.0.0"]
-        try:
-            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-                found.append(info[4][0])
-        except OSError:
-            pass
-        return list(dict.fromkeys(found))
+        # Shared with pyVRCFT's VRChat lookup, which must listen where we answer.
+        return candidate_interfaces()
 
     def start(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)

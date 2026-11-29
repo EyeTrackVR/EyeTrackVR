@@ -20,6 +20,51 @@ def _eyelid_transformer(config, eye_blink):
         return float(eye_blink)
 
 
+# EyeTrackVR's eyelid output is on the v2/EyeLid scale: 0 closed, 0.75 normally
+# open, up to ~0.95 wide (remap_leap_lid_openness, Smart Calib's lid target).
+# Unified Expressions splits that into Openness (1 = normally open) plus the
+# EyeWide shape, and VRCFT recombines them as v2/EyeLid = Openness*0.75 +
+# EyeWide*0.25. Passing the lid value straight through as Openness left every
+# eye ~25% too closed and EyeWide stuck at 0.
+LID_NORMAL_OPEN = 0.75
+# Lid value treated as fully wide. EyeTrackVR caps at 0.95, so map that to a
+# full EyeWide rather than stopping at 0.8.
+LID_FULL_WIDE = 0.95
+
+
+def lid_to_unified(lid: float) -> tuple[float, float]:
+    """(openness, eye_wide) in Unified Expressions terms for an EyeTrackVR lid value."""
+    openness = min(max(lid / LID_NORMAL_OPEN, 0.0), 1.0)
+    wide = min(max((lid - LID_NORMAL_OPEN) / (LID_FULL_WIDE - LID_NORMAL_OPEN), 0.0), 1.0)
+    return openness, wide
+
+
+def native_eyes_closed(lid) -> float:
+    """VRChat /tracking/eye/EyesClosedAmount (0 = open, 1 = closed) for a lid value.
+
+    The lid is on the v2/EyeLid scale (0.75 = normally open), so a plain
+    ``1 - lid`` left a relaxed open eye 25% closed and a widened one negative.
+    Same conversion as the pyVRCFT native endpoint (lid_to_unified's openness).
+    """
+    return float(1.0 - lid_to_unified(float(lid))[0])
+
+
+def module_brow(brow_val) -> float | None:
+    """Tracker brow (0..1, 0.5 = neutral) for the ETVR VRCFT module's BrowExpression inputs.
+
+    The module (0.0.6 alpha, V2Mapper.MapBrowExpression) reads them on the
+    tracker's own 0..1 scale with 0.5 = neutral: below 0.5 drives BrowLowerer +
+    BrowPinch, above drives the up shapes. The avatar-side -1..+1 value from
+    brow_expression() put a resting brow (0) at a full lower there.
+
+    None for NaN/inf, as brow_expression().
+    """
+    brow_val = float(brow_val)
+    if not math.isfinite(brow_val):
+        return None
+    return max(0.0, min(1.0, brow_val))
+
+
 def brow_expression(brow_val) -> float | None:
     """Tracker brow (0..1, 0.5 = neutral) -> VRCFT BrowExpression (-1..+1, 0 = neutral).
 
@@ -413,13 +458,13 @@ class VRChatOSCSender:
             if not self._blink_burst_due(side_name):
                 return False
             for _ in range(5):
-                client.send_message(address, float(1 - blink_value))
+                client.send_message(address, native_eyes_closed(blink_value))
             return True
 
         if single_eye_mode:
             # Between bursts a closed eye still goes out once per frame.
             if active_eye_blink != 0.0 or not send_native_binary_blink(blink_address, active_eye_blink):
-                client.send_message(blink_address, float(1 - active_eye_blink))
+                client.send_message(blink_address, native_eyes_closed(active_eye_blink))
 
         if eye_id in [EyeId.RIGHT, EyeId.LEFT] and not single_eye_mode:
             # in dual eye mode we need to average the blink to prevent flickering.
@@ -432,24 +477,28 @@ class VRChatOSCSender:
             # EyesClosedAmount has a fixed meaning in VRChat (1 = closed), so the
             # avatar-param invert setting does not apply. Inverting only this
             # send made a held blink alternate with the raw burst below.
-            client.send_message(blink_address, float(1 - averaged_eye_blink))
+            client.send_message(blink_address, native_eyes_closed(averaged_eye_blink))
 
             if averaged_eye_blink == 0.0:
                 send_native_binary_blink(blink_address, averaged_eye_blink)
                 if config.gui_outer_side_falloff:
                     if falloff_blink == 0.0:
-                        client.send_message(blink_address, float(1 - averaged_eye_blink))
+                        client.send_message(blink_address, native_eyes_closed(averaged_eye_blink))
 
         if eye_id == EyeId.BOTH and self.r_eye_blink != 621 and self.l_eye_blink != 621:
             if self.r_eye_blink == 0.0 or self.l_eye_blink == 0.0:
                 send_native_binary_blink(blink_address, active_eye_blink)
             # FIXME: This path can stick in a squint state after a full blink.
             averaged_eye_blink = (self.r_eye_blink + self.l_eye_blink) / 2
-            client.send_message(blink_address, float(1 - averaged_eye_blink))
+            client.send_message(blink_address, native_eyes_closed(averaged_eye_blink))
 
-    def output_eyebrow_info(self, eye_id, brow_val: float, client, main_config):
+    def output_eyebrow_info(self, eye_id, brow_val: float, client, main_config, to_module: bool | None = None):
+        """``to_module``: the client is the ETVR VRCFT module, not VRChat (None =
+        read gui_use_module). The two read BrowExpression on different scales."""
         self.is_single_eye = self.get_is_single_eye(main_config.eye_display_id)
-        expr = brow_expression(brow_val)
+        if to_module is None:
+            to_module = bool(getattr(main_config.settings, "gui_use_module", False))
+        expr = module_brow(brow_val) if to_module else brow_expression(brow_val)
         if expr is None:
             return  # NaN/inf: hold the last sent brow
 

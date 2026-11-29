@@ -282,3 +282,102 @@ def test_vrchat_lookup_returns_none_when_multicast_is_refused(monkeypatch):
     proxy.socket = Refused
     monkeypatch.setattr(mdns, "socket", proxy)
     assert mdns.discover_vrchat_oscquery(timeout=0.2) is None
+
+
+# ------------------------------------------- pyVRCFT lookup on every interface
+
+
+class _FakeMulticastSocket:
+    """Stands in for the lookup's UDP socket: records joins and sends per
+    interface, refuses the ones in ``refuse``, and hands back ``replies``."""
+
+    def __init__(self, refuse_join=(), refuse_if=(), replies=()):
+        self.refuse_join, self.refuse_if = set(refuse_join), set(refuse_if)
+        self.replies = list(replies)
+        self.joined, self.sent_on = [], []
+        self._iface = None
+        self.closed = False
+
+    def setsockopt(self, level, option, value):
+        if option == socket.IP_ADD_MEMBERSHIP:
+            iface = socket.inet_ntoa(value[4:])
+            if iface in self.refuse_join:
+                raise OSError(errno.EADDRNOTAVAIL, "refused")
+            self.joined.append(iface)
+        elif option == socket.IP_MULTICAST_IF:
+            iface = socket.inet_ntoa(value)
+            if iface in self.refuse_if:
+                raise OSError(errno.EADDRNOTAVAIL, "refused")
+            self._iface = iface
+
+    def bind(self, address):
+        pass
+
+    def settimeout(self, timeout):
+        pass
+
+    def sendto(self, data, address):
+        assert address == (mdns.MDNS_GROUP, mdns.MDNS_PORT)
+        self.sent_on.append(self._iface)
+
+    def recvfrom(self, size):
+        if self.replies:
+            return self.replies.pop(0), ("192.168.1.20", mdns.MDNS_PORT)
+        raise socket.timeout()
+
+    def close(self):
+        self.closed = True
+
+
+def _use_fake_socket(monkeypatch, fake, interfaces):
+    proxy = types.ModuleType("socket")
+    proxy.__dict__.update(socket.__dict__)
+    proxy.socket = lambda *args: fake
+    monkeypatch.setattr(mdns, "socket", proxy)
+    monkeypatch.setattr(mdns, "candidate_interfaces", lambda: list(interfaces))
+
+
+def _vrchat_reply(port=4321):
+    responder = MDNSResponder("VRChat-Client-ABC123", {oscquery.OSCJSON_SERVICE: port})
+    _, questions = parse_query(mdns._build_query(mdns.SERVICE))
+    return oscquery.build_packet(*responder.answer(questions)[:2])
+
+
+def test_vrchat_lookup_joins_and_asks_on_every_interface(monkeypatch):
+    fake = _FakeMulticastSocket(replies=[_vrchat_reply()])
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST, "0.0.0.0", "192.168.1.5", "10.8.0.2"])
+    assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 4321)
+    assert fake.joined == [LOCALHOST, "0.0.0.0", "192.168.1.5", "10.8.0.2"]
+    assert fake.sent_on == [LOCALHOST, "0.0.0.0", "192.168.1.5", "10.8.0.2"]
+    assert fake.closed
+
+
+def test_vrchat_lookup_survives_an_interface_that_refuses_multicast(monkeypatch):
+    """A VPN or virtual adapter refusing the join or IP_MULTICAST_IF only costs that adapter."""
+    fake = _FakeMulticastSocket(refuse_join={"10.8.0.2"}, refuse_if={"192.168.1.5"}, replies=[_vrchat_reply()])
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST, "0.0.0.0", "192.168.1.5", "10.8.0.2"])
+    assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 4321)
+    assert fake.joined == [LOCALHOST, "0.0.0.0", "192.168.1.5"]
+    assert fake.sent_on == [LOCALHOST, "0.0.0.0"]  # 192.168.1.5 refused, 10.8.0.2 never joined
+
+
+def test_vrchat_lookup_with_no_joinable_interface_still_asks_on_the_default_route(monkeypatch):
+    fake = _FakeMulticastSocket(refuse_join={LOCALHOST, "0.0.0.0"}, replies=[_vrchat_reply(5555)])
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST, "0.0.0.0"])
+    assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 5555)
+    assert fake.sent_on == [None]  # no IP_MULTICAST_IF: the OS default, as before
+
+
+def test_vrchat_lookup_ignores_other_apps_and_times_out(monkeypatch):
+    other = oscquery.build_packet(*_responder().answer(parse_query(mdns._build_query(mdns.SERVICE))[1])[:2])
+    fake = _FakeMulticastSocket(replies=[other])
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST])
+    assert mdns.discover_vrchat_oscquery(timeout=0.2) is None
+    assert fake.closed
+
+
+def test_responder_and_lookup_share_one_interface_list(monkeypatch):
+    monkeypatch.setattr(oscquery, "candidate_interfaces", lambda: ["127.0.0.1", "0.0.0.0", "10.1.2.3"])
+    assert MDNSResponder._candidate_interfaces() == ["127.0.0.1", "0.0.0.0", "10.1.2.3"]
+    found = mdns.candidate_interfaces()
+    assert found[:2] == [LOCALHOST, "0.0.0.0"] and len(found) == len(set(found))

@@ -236,7 +236,7 @@ def test_osc_flag_beats_stale_oscquery_snapshot(client, monkeypatch):
         client.notify_full_face_tracking(False)
         # Now let the deferred resolve run.
         kwargs = thread.call_args.kwargs
-        kwargs["target"](*kwargs["args"], **kwargs["kwargs"])
+        kwargs["target"](*kwargs["args"], **kwargs.get("kwargs", {}))
     assert resolved == ["avtr_plain"]
     client.update_tracking(_frame())
     assert FACE not in wire(client)
@@ -455,6 +455,50 @@ def test_stop_returns_promptly_during_discovery_backoff(monkeypatch):
     assert time.monotonic() - started < 0.5
 
 
+def test_unknown_avatar_sends_only_native_eye_endpoints(client):
+    """What a user sees when VRChat's OSCQuery is never found and no /avatar/change
+    arrives: native /tracking/eye/* only, no Unified Expressions params at all."""
+    client.update_tracking(_frame())
+    assert set(wire(client)) == {CLOSED, "/tracking/eye/LeftRightPitchYaw"}
+
+
+def test_vrchat_not_found_is_logged_once_per_start(monkeypatch, caplog):
+    queries = []
+
+    def not_found(timeout=3.0, **_):
+        queries.append(1)
+        return None
+
+    monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", not_found)
+    client = VRCFTClient(recv_port=0, use_oscquery=False)
+    stop = threading.Event()
+    waits = []
+
+    def fake_wait(timeout=None):
+        waits.append(timeout)
+        if len(waits) >= 3:
+            stop.set()
+        return stop.is_set()
+
+    monkeypatch.setattr(stop, "wait", fake_wait)
+    with caplog.at_level(logging.WARNING, logger="pyvrcft"):
+        client._discover_loop(stop)
+    assert len(queries) == 3  # three failed rounds
+    assert caplog.text.count("VRChat OSCQuery not found") == 1
+
+
+def test_vrchat_not_found_is_not_logged_once_an_avatar_is_known(monkeypatch, caplog):
+    """A forwarded /avatar/change resolved from disk: params are known, nothing to warn about."""
+    monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", lambda timeout=3.0, **_: None)
+    client = VRCFTClient(recv_port=0, use_oscquery=False)
+    client.avatar = AvatarInfo("avtr_loaded")
+    stop = threading.Event()
+    monkeypatch.setattr(stop, "wait", lambda timeout=None: stop.set() or True)
+    with caplog.at_level(logging.WARNING, logger="pyvrcft"):
+        client._discover_loop(stop)
+    assert "VRChat OSCQuery not found" not in caplog.text
+
+
 def test_stop_does_not_wait_for_an_mdns_query_in_flight(monkeypatch):
     release = threading.Event()
     in_query = threading.Event()
@@ -489,7 +533,8 @@ def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monke
     monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", found)
     client = VRCFTClient(recv_port=0, use_oscquery=False)
     client._oscquery_endpoint = (LOCALHOST, 9100)
-    client.avatar = AvatarInfo("avtr_loaded")  # an avatar is loaded: discovery does not fetch on its own
+    # A loaded avatar with parameters: discovery does not fetch on its own.
+    client.avatar = _avatar("avtr_loaded", JawOpen=float)
 
     stop = threading.Event()
     thread = threading.Thread(target=client._discover_loop, args=(stop,), daemon=True)
@@ -503,3 +548,102 @@ def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monke
         stop.set()
         thread.join(2.0)
     assert not thread.is_alive()
+
+
+# ------------------------------------------- avatar detection with ROSC on
+
+
+def test_receive_port_zero_polls_oscquery_for_avatar_switches(monkeypatch):
+    """recv :0 (EyeTrackVR's receiver owns the port): the socket binds but nobody
+    sends to it, so avatar switches come from OSCQuery polling."""
+    monkeypatch.setattr(pyclient, "AVATAR_POLL_S", 0.02)
+    from pyvrcft import avatar as pyavatar
+
+    monkeypatch.setattr(pyavatar, "load_avatar_name", lambda avatar_id: "")
+    with vrchat_oscquery(avatar_tree("avtr_old", {"v2/JawOpen": "f"})) as vrchat:
+        monkeypatch.setattr(
+            pyclient.mdns, "discover_vrchat_oscquery", lambda timeout=3.0, **_: (LOCALHOST, vrchat.server_address[1])
+        )
+        with VRCFTClient(send_port=free_udp_port(), recv_port=0) as client:
+            assert client._recv_sock is not None and client._poll_avatar
+            assert wait_for(lambda: client.avatar is not None and client.avatar.id == "avtr_old")
+            vrchat.body = avatar_tree("avtr_new", {"v2/JawOpen": "f"})
+            assert wait_for(lambda: client.avatar.id == "avtr_new")
+
+
+def test_fixed_receive_port_does_not_poll():
+    with VRCFTClient(send_port=free_udp_port(), recv_port=free_udp_port(), use_oscquery=False) as client:
+        assert client._recv_sock is not None and not client._poll_avatar
+
+
+def test_poll_skips_an_avatar_a_forwarded_change_is_resolving(client, monkeypatch):
+    monkeypatch.setattr(pyclient, "fetch_avatar_id_oscquery", lambda host, port: "avtr_new")
+    dispatched = []
+    monkeypatch.setattr(client, "_dispatch", lambda address, args, **_: dispatched.append(args[0]))
+    stop = threading.Event()
+    client._pending_change_id = "avtr_new"  # notify_avatar_change's thread is on it
+    assert client._poll_avatar_change((LOCALHOST, 1), "avtr_old", stop) == "avtr_old"
+    assert dispatched == []
+    client._pending_change_id = None  # that resolve failed: the next poll takes over
+    assert client._poll_avatar_change((LOCALHOST, 1), "avtr_old", stop) == "avtr_new"
+    assert dispatched == ["avtr_new"]
+
+
+def test_forwarded_change_resolves_once_and_clears_pending(avatars, monkeypatch):
+    avatars["avtr_fw"] = _avatar("avtr_fw", JawOpen=float)
+    client = VRCFTClient(use_oscquery=False)
+    resolved = []
+    real = client._resolve_avatar
+    monkeypatch.setattr(client, "_resolve_avatar", lambda *a, **k: (resolved.append(a), real(*a, **k)))
+    client.notify_avatar_change("avtr_fw")
+    assert client._pending_change_id in ("avtr_fw", None)  # set before the thread runs
+    assert wait_for(lambda: client.avatar is not None and client.avatar.id == "avtr_fw")
+    assert wait_for(lambda: client._pending_change_id is None)
+    assert resolved == [("avtr_fw",)]
+
+
+# --------------------------------------------- avatars listed without params
+
+
+def test_oscquery_id_without_parameters_falls_back_to_the_disk_config(monkeypatch):
+    monkeypatch.setattr(
+        pyclient, "fetch_avatar_oscquery", lambda host, port: AvatarInfo("avtr_loading", full_face_tracking=True)
+    )
+    looked_up = []
+
+    def disk(avatar_id):
+        looked_up.append(avatar_id)
+        return _avatar(avatar_id, EyeLeftX=float)
+
+    monkeypatch.setattr(pyclient, "load_avatar_config", disk)
+    client = VRCFTClient(use_oscquery=False)
+    client._oscquery_endpoint = (LOCALHOST, 9100)
+    client._resolve_avatar()  # startup fetch: no id from /avatar/change
+    assert looked_up == ["avtr_loading"]
+    assert client.avatar.id == "avtr_loading" and client.avatar.parameters
+    assert client.avatar.full_face_tracking is True  # carried over from OSCQuery
+    assert not client._native_gaze_ok  # the avatar's own FT gaze params take over
+
+
+def test_avatar_listed_without_parameters_is_fetched_again(monkeypatch, caplog):
+    """No disk config either: the empty avatar is used, but discovery keeps fetching
+    until VRChat lists its parameters, logging the empty one only once."""
+    monkeypatch.setattr(pyclient, "AVATAR_POLL_S", 0.02)
+    monkeypatch.setattr(pyclient, "load_avatar_config", lambda avatar_id: None)
+    from pyvrcft import avatar as pyavatar
+
+    monkeypatch.setattr(pyavatar, "load_avatar_name", lambda avatar_id: "")
+    with vrchat_oscquery(avatar_tree("avtr_slow", {})) as vrchat:
+        monkeypatch.setattr(
+            pyclient.mdns, "discover_vrchat_oscquery", lambda timeout=3.0, **_: (LOCALHOST, vrchat.server_address[1])
+        )
+        with caplog.at_level(logging.INFO, logger="pyvrcft"):
+            with VRCFTClient(send_port=free_udp_port(), recv_port=free_udp_port()) as client:
+                assert wait_for(lambda: client.avatar is not None and client.avatar.id == "avtr_slow")
+                assert wait_for(lambda: len(vrchat.requests) >= 3)  # still fetching
+                assert caplog.text.count("Avatar avtr_slow") == 1
+                vrchat.body = avatar_tree("avtr_slow", {"v2/JawOpen": "f"})
+                assert wait_for(lambda: client.avatar.parameters)
+                fetched = len(vrchat.requests)
+                time.sleep(0.15)
+                assert len(vrchat.requests) <= fetched + 1  # complete now: no more re-fetching

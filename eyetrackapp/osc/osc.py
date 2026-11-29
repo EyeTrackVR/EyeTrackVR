@@ -560,6 +560,7 @@ class OSCSender:
                                     brow_val=brow_val,
                                     client=vrc_osc_output_client,
                                     main_config=self.main_config,
+                                    to_module=vrc_osc_output_client is safe_vrcft,
                                 )
                         case _:
                             logger.warning("Encountered OSC message without a handler: %s", osc_message.type)

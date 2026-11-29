@@ -84,28 +84,86 @@ def _parse_srv_records(data: bytes):
         return
 
 
-def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRChat-Client"):
-    """Return (host, port) of VRChat's OSCQuery HTTP server, or None.
+def candidate_interfaces() -> list[str]:
+    """IPv4 interfaces to join the mDNS group on and send queries from: loopback,
+    the OS default (0.0.0.0) and each address of this host. Some may be refused
+    by the OS (an adapter without multicast, the default already joined);
+    callers skip those one by one."""
+    found = ["127.0.0.1", "0.0.0.0"]
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    return list(dict.fromkeys(found))
 
-    VRChat advertises 127.0.0.1 in its A record, so we return loopback
-    directly (matching VRCFT's local-client behavior).
-    """
+
+def _open_query_socket():
+    """(socket, joined interfaces) for one discovery round, or None.
+
+    Joins the group on every candidate interface rather than only the default
+    one: with a VPN or virtual adapter as the default route, VRChat's answer
+    arrives on loopback or the real NIC and a default-only join never sees it."""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return None
+    try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("", MDNS_PORT))
         except OSError:
             # Port busy without reuse working is rare, so fall back to an
-            # ephemeral port; many responders unicast-reply to the source.
+            # ephemeral port; responders unicast-reply to such a legacy querier.
             sock.bind(("", 0))
-        membership = socket.inet_aton(MDNS_GROUP) + socket.inet_aton("0.0.0.0")
-        try:
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
-        except OSError:
-            pass
     except OSError:
+        sock.close()
         return None
+    joined = []
+    for iface in candidate_interfaces():
+        try:
+            membership = socket.inet_aton(MDNS_GROUP) + socket.inet_aton(iface)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            joined.append(iface)
+        except OSError:
+            continue  # this adapter refuses it; the others still work
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+    except OSError:
+        pass
+    return sock, joined
+
+
+def _send_query(sock, interfaces) -> bool:
+    """Send the PTR query out of each interface; True if any send succeeded.
+
+    One adapter refusing IP_MULTICAST_IF or the send must not cost the others.
+    With no joined interface the OS default route is used, as before."""
+    query = _build_query(SERVICE)
+    sent = False
+    for iface in interfaces or [None]:
+        try:
+            if iface is not None:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(iface))
+            sock.sendto(query, (MDNS_GROUP, MDNS_PORT))
+            sent = True
+        except OSError:
+            continue
+    return sent
+
+
+def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRChat-Client"):
+    """Return (host, port) of VRChat's OSCQuery HTTP server, or None.
+
+    VRChat advertises 127.0.0.1 in its A record and binds its OSCQuery HTTP
+    server to loopback only, so we return loopback directly (matching VRCFT's
+    local-client behavior). An answer from another machine is still loopback:
+    that VRChat's OSCQuery cannot be reached from here at all.
+    """
+    opened = _open_query_socket()
+    if opened is None:
+        return None
+    sock, interfaces = opened
 
     try:
         # Responders answer the same multicast question at most once a second
@@ -121,11 +179,10 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
                 return None
             while resend_at and resend_at[0] <= now:
                 resend_at.pop(0)
-                try:
-                    sock.sendto(_build_query(SERVICE), (MDNS_GROUP, MDNS_PORT))
-                except OSError:
-                    # Multicast refused (firewall, sandbox, no route): not found,
-                    # rather than an exception that ends the caller's discovery thread.
+                if not _send_query(sock, interfaces):
+                    # Multicast refused everywhere (firewall, sandbox, no route):
+                    # not found, rather than an exception that ends the caller's
+                    # discovery thread.
                     return None
             sock.settimeout(min(remaining, (resend_at[0] - now) if resend_at else remaining))
             try:

@@ -21,7 +21,16 @@ import math
 
 from eye import EyeId
 from osc.osc_message import OSCMessage
-from osc.vrchat_osc_sender import VRChatOSCSender, brow_expression
+
+# The lid scale (0.75 = normally open) and its split into openness + EyeWide
+# live with the classic sender, whose native EyesClosedAmount uses them too.
+from osc.vrchat_osc_sender import (  # noqa: F401 (LID_* re-exported)
+    LID_FULL_WIDE,
+    LID_NORMAL_OPEN,
+    VRChatOSCSender,
+    brow_expression,
+    lid_to_unified,
+)
 
 from pyvrcft import UnifiedTrackingData, VRCFTClient
 
@@ -39,25 +48,6 @@ def _finite(value, fallback: float) -> float:
     except (TypeError, ValueError):
         return fallback
     return value if math.isfinite(value) else fallback
-
-
-# EyeTrackVR's eyelid output is on the v2/EyeLid scale: 0 closed, 0.75 normally
-# open, up to ~0.95 wide (remap_leap_lid_openness). Unified Expressions splits
-# that into Openness (1 = normally open) plus the EyeWide shape, and VRCFT
-# recombines them as v2/EyeLid = Openness*0.75 + EyeWide*0.25. Passing the lid
-# value straight through as Openness left every eye ~25% too closed and EyeWide
-# stuck at 0.
-LID_NORMAL_OPEN = 0.75
-# Lid value treated as fully wide. EyeTrackVR caps at 0.95, so map that to a
-# full EyeWide rather than stopping at 0.8.
-LID_FULL_WIDE = 0.95
-
-
-def lid_to_unified(lid: float) -> tuple[float, float]:
-    """(openness, eye_wide) in Unified Expressions terms for an EyeTrackVR lid value."""
-    openness = min(max(lid / LID_NORMAL_OPEN, 0.0), 1.0)
-    wide = min(max((lid - LID_NORMAL_OPEN) / (LID_FULL_WIDE - LID_NORMAL_OPEN), 0.0), 1.0)
-    return openness, wide
 
 
 class PyVRCFTSender:

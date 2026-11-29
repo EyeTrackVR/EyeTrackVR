@@ -11,7 +11,13 @@ import pytest
 from eye import EyeId
 from osc import vrchat_osc_sender
 from osc.osc_message import OSCMessage, OSCMessageType
-from osc.vrchat_osc_sender import BLINK_BURST_INTERVAL_S, VRChatOSCSender, brow_expression
+from osc.vrchat_osc_sender import (
+    BLINK_BURST_INTERVAL_S,
+    VRChatOSCSender,
+    brow_expression,
+    module_brow,
+    native_eyes_closed,
+)
 from tests import SimpleUDPClientMock
 from tests.osc_helpers import (
     collect_stray_garbage,
@@ -121,8 +127,8 @@ def _mirrored(mode, lid):
             (V2 + "EyeLidLeft", lid),
             (V2 + "EyeLidRight", lid),
         ]
-    # native: a closed eye goes out as its 5x burst.
-    closed = [(CLOSED, 1.0)] * 5 if lid == 0.0 else [(CLOSED, 1.0 - lid)]
+    # native: a closed eye goes out as its 5x burst. 0.75 is normally open (0 closed).
+    closed = [(CLOSED, 1.0)] * 5 if lid == 0.0 else [(CLOSED, max(0.0, 1.0 - lid / 0.75))]
     return closed + [(VEC, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0])]
 
 
@@ -150,8 +156,9 @@ DUAL = {
         (V2 + "PupilDilation", 1.0),
         (V2 + "EyeSquint", 0.0),
     ],
-    # Dual-eye native blink is the average of both eyes: 1 - (1.0 + 0.5) / 2.
-    "native": _mirrored("native", 1.0) + [(CLOSED, 0.25), (VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
+    # Dual-eye native blink is the average of both eyes: (1.0 + 0.5) / 2 = 0.75,
+    # normally open on the lid scale, so nothing closed.
+    "native": _mirrored("native", 1.0) + [(CLOSED, 0.0), (VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
 }
 
 # Dual-eye, both closed (binary blink): once both eyes report, a closed eye goes
@@ -240,6 +247,32 @@ def test_native_dual_eye_held_blink_ignores_invert(main_config_native_params):
     amounts = [v for a, v in client.messages if a == CLOSED]
     assert len(amounts) > 2
     assert set(amounts) == {1.0}
+
+
+@pytest.mark.parametrize(
+    "lid, closed",
+    [(0.0, 1.0), (0.375, 0.5), (0.75, 0.0), (0.95, 0.0), (1.0, 0.0), (-0.1, 1.0)],
+)
+def test_native_eyes_closed_reads_the_lid_scale(lid, closed):
+    """The lid is 0.75 when normally open (v2/EyeLid scale); 1 - lid left a
+    relaxed eye 25% closed in VRChat and a widened one negative."""
+    assert native_eyes_closed(lid) == pytest.approx(closed)
+
+
+@pytest.mark.parametrize(
+    "display, messages, closed",
+    [
+        (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.75)], 0.0),
+        (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.95)], 0.0),  # widened: still fully open
+        (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.375)], 0.5),
+        # Dual eye: the average of both lids, (0.75 + 0.375) / 2, on the same scale.
+        (EyeId.BOTH, [eye_msg(EyeId.RIGHT, blink=0.75), eye_msg(EyeId.LEFT, blink=0.375)], 0.25),
+    ],
+    ids=["single-open", "single-wide", "single-half", "dual-average"],
+)
+def test_native_normally_open_eye_is_not_closed(main_config, display, messages, closed):
+    sent = _sent(main_config, "native", display, messages)
+    assert [v for a, v in sent if a == CLOSED][-1] == pytest.approx(closed)
 
 
 # ------------------------------------------------------------ closed-eye burst
@@ -344,6 +377,42 @@ def test_brow_output(main_config_v2_params, display, messages, expected):
     main_config_v2_params.eye_display_id = display
     sent = run_messages(main_config_v2_params, messages).osc_sender.vrc_client.messages
     assert [m for m in sent if "Brow" in m[0]] == expected
+
+
+@pytest.mark.parametrize(
+    "brow, expected",
+    [(0.0, 0.0), (0.5, 0.5), (0.75, 0.75), (1.0, 1.0), (-0.2, 0.0), (1.3, 1.0), (float("nan"), None)],
+)
+def test_module_brow_keeps_the_tracker_scale(brow, expected):
+    assert module_brow(brow) == (expected if expected is None else pytest.approx(expected))
+
+
+@pytest.mark.parametrize(
+    "display, messages, expected",
+    [
+        # A resting brow is 0.5 to the module (its neutral), not 0 (a full lower there).
+        (EyeId.RIGHT, [_brow(EyeId.RIGHT, 0.5)], [(V2 + "BrowExpression", 0.5)]),
+        (
+            EyeId.BOTH,
+            [_brow(EyeId.LEFT, 0.5), _brow(EyeId.RIGHT, 0.0), _brow(EyeId.RIGHT, 1.0)],
+            [
+                (V2 + "BrowExpressionLeft", 0.5),
+                (V2 + "BrowExpressionRight", 0.0),
+                (V2 + "BrowExpressionRight", 1.0),
+            ],
+        ),
+        (EyeId.BOTH, [_brow(EyeId.LEFT, float("nan"))], []),
+    ],
+    ids=["single-eye-neutral", "dual-eye", "non-finite"],
+)
+def test_vrcft_module_brow_output(main_config_v2_params, display, messages, expected):
+    """VRCFT (v2) mode sends to the ETVR VRCFT module, whose V2Mapper reads
+    BrowExpression* as 0..1 with 0.5 = neutral (module 0.0.6 alpha)."""
+    main_config_v2_params.settings.gui_use_module = True
+    main_config_v2_params.eye_display_id = display
+    sender = run_messages(main_config_v2_params, messages).osc_sender
+    assert sender.vrc_client.messages == []
+    assert [m for m in sender.vrcft_client.messages if "Brow" in m[0]] == expected
 
 
 # ------------------------------------------------- every mode on the real wire
