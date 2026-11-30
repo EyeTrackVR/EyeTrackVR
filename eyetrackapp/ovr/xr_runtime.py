@@ -112,7 +112,7 @@ def linux_candidates(env=None, arch: str | None = None) -> list[str]:
     """active_runtime manifest paths in the loader's order."""
     env = os.environ if env is None else env
     arch = arch or platform.machine() or "x86_64"
-    home = env.get("XDG_CONFIG_HOME") or (os.path.join(env["HOME"], ".config") if env.get("HOME") else "")
+    home = env.get("XDG_CONFIG_HOME") or (posixpath.join(env["HOME"], ".config") if env.get("HOME") else "")
     dirs = [home] if home else []
     dirs += [d for d in (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if d]
     dirs.append("/etc")
