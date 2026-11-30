@@ -4,6 +4,9 @@
     setting -> gaze shared memory (+ named mutex) -> SteamVR driver registered
     -> (OpenXR layer) -> SteamVR running -> driver attached (vrserver.txt) -> what OpenVR apps see
 
+and the OpenXR side, for any runtime: the active runtime, Quad-Views-Foveated (Windows), and
+what the OpenXR layer reports for each running OpenXR game (ovr/xr_apps.py).
+
 Run `eyetrackapp.py --gaze-selftest` while EyeTrackVR is open and tracking. It prints one line per
 check, then what to do about the first failure, and writes the same text to gaze_selftest.txt in
 the logs folder (the frozen Windows build has no console). Everything here only reads state.
@@ -214,6 +217,27 @@ def layer_state() -> LayerState:
         installed=bundled is not None and xr.is_installed(bundled),
         entries=xr.installed_entries(),
     )
+
+
+def xr_runtime_info():
+    from ovr import xr_runtime
+
+    return xr_runtime.active_runtime()
+
+
+def xr_app_list() -> list:
+    from ovr import xr_apps
+
+    return xr_apps.read_apps()
+
+
+def quad_views_installed() -> bool | None:
+    """None where Quad-Views-Foveated doesn't exist (not Windows)."""
+    if sys.platform != "win32":
+        return None
+    from ovr import quad_views
+
+    return quad_views.installed()
 
 
 def steamvr_running() -> bool:
@@ -523,6 +547,9 @@ class Probes:
     steamvr_running: Callable[[], bool] = field(default_factory=lambda: _default_probe("steamvr_running"))
     vrserver_log: Callable[[], LogTail] = field(default_factory=lambda: _default_probe("find_vrserver_log"))
     openvr_probe: Callable[[], dict] = field(default_factory=lambda: _default_probe("run_openvr_probe"))
+    xr_runtime: Callable[[], object] = field(default_factory=lambda: _default_probe("xr_runtime_info"))
+    xr_apps: Callable[[], list] = field(default_factory=lambda: _default_probe("xr_app_list"))
+    quad_views: Callable[[], bool | None] = field(default_factory=lambda: _default_probe("quad_views_installed"))
     frozen: bool = field(default_factory=lambda: bool(getattr(sys, "frozen", False)))
 
 
@@ -931,6 +958,99 @@ def check_openvr_foveation(result: dict) -> Check:
     )
 
 
+def check_xr_runtime(p: Probes) -> Check:
+    from ovr import xr_runtime
+
+    title = "OpenXR runtime"
+    runtime = p.xr_runtime()
+    if runtime is None:
+        return Check(
+            "openxr_runtime",
+            title,
+            SKIP,
+            "no active OpenXR runtime",
+            hint="Only OpenXR games need one. Set one active in your VR software (SteamVR, Virtual Desktop, "
+            "Monado, WiVRn...).",
+        )
+    if not runtime.exists:
+        return Check(
+            "openxr_runtime",
+            title,
+            WARN,
+            f"{runtime.name}: its manifest is missing",
+            runtime.manifest,
+            hint="Reinstall or re-select your OpenXR runtime; OpenXR games can't start without it.",
+        )
+    route = (
+        "gaze reaches OpenXR games through EyeTrackVR's SteamVR driver"
+        if runtime.kind == xr_runtime.STEAMVR
+        else "gaze reaches OpenXR games through EyeTrackVR's OpenXR layer"
+    )
+    return Check("openxr_runtime", title, PASS, f"{runtime.name}: {route}", runtime.manifest)
+
+
+def check_quad_views(p: Probes) -> Check:
+    title = "Quad-Views-Foveated"
+    installed = p.quad_views()
+    if installed is None:
+        return Check("quad_views", title, SKIP, "Windows only")
+    if installed:
+        return Check("quad_views", title, PASS, "installed: quad views games follow your eyes")
+    return Check(
+        "quad_views",
+        title,
+        WARN,
+        "not installed: quad views games (DCS World, Pavlov VR...) get no eye-tracked foveation",
+        hint="Press Set up under Foveated rendering in EyeTrackVR's settings.",
+    )
+
+
+_XR_TEXT = {
+    "xr_quad_views": (PASS, "quad views, following your eyes (Quad-Views-Foveated reads gaze)"),
+    "xr_quad_views_no_gaze": (WARN, "Quad-Views-Foveated is set up, but no gaze is arriving"),
+    "xr_game_gaze": (PASS, "the game reads EyeTrackVR's gaze itself"),
+    "xr_runtime_gaze": (PASS, "uses the headset's own eye tracking (from the runtime)"),
+    "xr_restart": (WARN, "started before gaze was on: restart the game"),
+    "xr_no_eye_tracking": (PASS, "isn't reading EyeTrackVR's gaze"),
+    "needs_quad_views": (WARN, "quad views game, but Quad-Views-Foveated is not installed"),
+}
+
+
+def check_xr_apps(p: Probes, gaze_ready: bool) -> Check:
+    from ovr import dfr
+
+    title = "OpenXR games"
+    apps = p.xr_apps()
+    if not apps:
+        return Check(
+            "openxr_apps",
+            title,
+            SKIP,
+            "no OpenXR game is running",
+            hint="Start an OpenXR game, then run this check again to see what it gets.",
+        )
+    quad_views = p.quad_views()
+    rows, worst = [], PASS
+    for app in apps:
+        state = dfr.xr_state(app, quad_views is not False, gaze_ready)
+        status, text = _XR_TEXT.get(state, (PASS, state))
+        if status == WARN:
+            worst = WARN
+        reads = f", gaze reads: QVF {app.qvf_gaze_reads}, game {app.app_gaze_reads}"
+        where = ", ".join(x for x in (app.runtime, app.system, app.graphics) if x)
+        rows.append(f"{app.name} (pid {app.pid}; {where}): {text}{reads}")
+    first = rows[0].split(" (pid", 1)[0] + ": " + _XR_TEXT.get(
+        dfr.xr_state(apps[0], quad_views is not False, gaze_ready), (PASS, "")
+    )[1]
+    hint = ""
+    if worst == WARN:
+        hint = (
+            "Keep EyeTrackVR tracking with \"Foveated rendering support\" on, then restart the game: OpenXR games "
+            "and Quad-Views-Foveated check for eye tracking once, when they start."
+        )
+    return Check("openxr_apps", title, worst, first, "\n".join(rows), hint=hint)
+
+
 def run_checks(config, probes: Probes | None = None) -> list[Check]:
     """All checks in dependency order; a check whose prerequisite failed is skipped."""
     p = probes or Probes()
@@ -970,6 +1090,11 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
 
     run("openvr_hmd", "OpenVR HMD", ("steamvr",), lambda: check_openvr_hmd(openvr_result()))
     run("openvr_foveation", "Foveation centre", ("steamvr",), lambda: check_openvr_foveation(openvr_result()))
+    # The OpenXR side, any runtime. Last, so SteamVR problems stay the first thing to fix.
+    run("openxr_runtime", "OpenXR runtime", (), lambda: check_xr_runtime(p))
+    run("quad_views", "Quad-Views-Foveated", (), lambda: check_quad_views(p))
+    gaze_ready = done["publisher"].status == PASS
+    run("openxr_apps", "OpenXR games", ("setting",), lambda: check_xr_apps(p, gaze_ready))
     return out
 
 

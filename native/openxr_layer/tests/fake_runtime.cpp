@@ -4,6 +4,9 @@
 // The head (VIEW in LOCAL) sits at (0, 1.6, 0) turned 30 degrees left.
 //
 // FAKE_RUNTIME_EYE_GAZE=1 makes it offer the extension itself (the layer must then stay out).
+// FAKE_RUNTIME_EYE_GAZE=unsupported offers the extension but reports supportsEyeGazeInteraction =
+// false, like VDXR on a headset without eye tracking (the layer must then provide gaze).
+// With working eye gaze, every action space is located straight ahead from the head.
 
 #include <atomic>
 #include <chrono>
@@ -38,6 +41,7 @@
 namespace {
 
     const bool g_hasEyeGaze = std::getenv("FAKE_RUNTIME_EYE_GAZE") != nullptr;
+    const bool g_eyeGazeWorks = g_hasEyeGaze && std::strcmp(std::getenv("FAKE_RUNTIME_EYE_GAZE"), "unsupported") != 0;
 #ifdef _WIN32
     const char* kTimeExt = XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME;
 #else
@@ -174,7 +178,7 @@ namespace {
                 std::lock_guard lock(g_mutex);
                 if (!g_enabled.count(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME))
                     return XR_ERROR_VALIDATION_FAILURE; // strict: struct of an extension not enabled
-                reinterpret_cast<XrSystemEyeGazeInteractionPropertiesEXT*>(s)->supportsEyeGazeInteraction = XR_TRUE;
+                reinterpret_cast<XrSystemEyeGazeInteractionPropertiesEXT*>(s)->supportsEyeGazeInteraction = g_eyeGazeWorks ? XR_TRUE : XR_FALSE;
             }
         }
         p->systemId = 1;
@@ -328,9 +332,11 @@ namespace {
                 return XR_ERROR_VALIDATION_FAILURE; // strict: XrEyeGazeSampleTimeEXT without the extension
         loc->locationFlags = 0;
         loc->pose = {{0, 0, 0, 1}, {0, 0, 0}};
-        if (a->second.action || b->second.action)
+        // With working eye gaze, an action space is the runtime's gaze: straight ahead from the head.
+        auto resolve = [](const Space& s) { return s.action ? Space{XR_REFERENCE_SPACE_TYPE_VIEW, false, s.pose} : s; };
+        if ((a->second.action || b->second.action) && !g_eyeGazeWorks)
             return XR_SUCCESS; // nothing bound in this runtime
-        loc->pose = compose(inv(inLocal(b->second)), inLocal(a->second));
+        loc->pose = compose(inv(inLocal(resolve(b->second))), inLocal(resolve(a->second)));
         loc->locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
                              XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
         return XR_SUCCESS;
@@ -341,7 +347,7 @@ namespace {
     XrResult XRAPI_CALL rt_xrGetActionStatePose(XrSession, const XrActionStateGetInfo* info, XrActionStatePose* st) {
         if (info->subactionPath != XR_NULL_PATH && !knownTopLevel(info->subactionPath))
             return XR_ERROR_PATH_UNSUPPORTED;
-        st->isActive = XR_FALSE;
+        st->isActive = g_eyeGazeWorks ? XR_TRUE : XR_FALSE;
         return XR_SUCCESS;
     }
     XrResult XRAPI_CALL rt_xrGetCurrentInteractionProfile(XrSession, XrPath top, XrInteractionProfileState* st) {

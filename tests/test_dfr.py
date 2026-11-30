@@ -95,17 +95,31 @@ def make(
         is_active=lambda pid: c.in_use,
         module_loaded=lambda pid, dll: dll in c.modules,
         quad_views_ok=lambda: c.quad_views,
+        xr_apps=lambda: c.xr,
+        xr_gaze_ready=lambda: c.gaze,
     )
     c.quad_views = quad_views
+    c.xr = []  # the OpenXR layer's reports (ovr/xr_apps.py)
     c.modules = {"d3d11.dll", "openvr_api.dll"}  # a Direct3D 11 OpenVR game
     c.gaze, c.tracker, c.injected, c.in_use = gaze, dfr.TRACKING_UNKNOWN, set(), True
     c._ensure_monitor = lambda running: None  # no real monitor process in tests
-    c.PROCESS_CHECK_S = c.TOOL_CHECK_S = c.SYSTEM_CHECK_S = c.LOG_READ_S = 0.0
+    c.PROCESS_CHECK_S = c.TOOL_CHECK_S = c.SYSTEM_CHECK_S = c.LOG_READ_S = c.XR_CHECK_S = 0.0
     return c, attaches
 
 
 def scene(c, pid, key=GAME, name="Half-Life: Alyx", exe=""):
     c.on_monitor_message({"type": "scene", "pid": pid, "key": key, "name": name, "exe": exe})
+
+
+def xr_app(pid=200, *, gaze_ago_ms=None, **fields):
+    """An OpenXR layer report; ``gaze_ago_ms``: gaze last located that long ago (None: never)."""
+    from ovr import xr_apps
+
+    values = dict(pid=pid, app="Some Game", runtime="VirtualDesktopXR", graphics="d3d11", gaze_source="etvr")
+    values.update(fields)
+    if gaze_ago_ms is not None:
+        values["last_gaze_unix_ms"] = int(time.time() * 1000) - gaze_ago_ms
+    return xr_apps.XrApp(**values)
 
 
 # ------------------------------------------------------------------ decisions
@@ -840,6 +854,7 @@ def test_monitor_exits_when_the_app_closes_the_socket(monkeypatch):
         dfr.NEEDS_QUAD_VIEWS,
         dfr.RENDERER,
         dfr.DISABLED,
+        *dfr.XR_STATES,
     ],
 )
 def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
@@ -879,3 +894,99 @@ def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
         status.tracking = tracking
         panel._refresh()
         assert panel.status_label.cget("text").strip()
+
+
+# ------------------------------------------------------------------ OpenXR games (layer reports)
+
+
+@pytest.mark.parametrize(
+    "report, quad_views, expected",
+    [
+        (dict(qvf=True, qvf_gaze_reads=50, gaze_ago_ms=100), True, dfr.XR_QUAD_VIEWS),
+        (dict(qvf=True, qvf_gaze_reads=50, gaze_ago_ms=60_000), True, dfr.XR_QUAD_VIEWS_NO_GAZE),
+        (dict(app_gaze_reads=9, gaze_ago_ms=100), True, dfr.XR_GAME_GAZE),
+        (dict(gaze_source="runtime"), True, dfr.XR_RUNTIME_GAZE),
+        # Told "no eye gaze" at start while gaze is on now: a quad views game must restart...
+        (dict(app="DCS World", eye_gaze_enabled=True, supports_reported=False), True, dfr.XR_RESTART),
+        # ...but any Direct3D 11 game has eye gaze enabled under QVF: no restart advice for those.
+        (dict(eye_gaze_enabled=True, supports_reported=False), True, dfr.XR_NO_EYE_TRACKING),
+        (dict(app="DCS World"), False, dfr.NEEDS_QUAD_VIEWS),
+        (dict(gaze_source="none"), True, dfr.XR_NO_EYE_TRACKING),
+    ],
+)
+def test_openxr_game_on_another_runtime(tool, report, quad_views, expected):
+    # No SteamVR game in front (VDXR, WMR...): the layer's report is all there is.
+    c, attaches = make(tool, steamvr=False, quad_views=quad_views)
+    c.xr = [xr_app(**report)]
+    st = c.tick()
+    assert (st.state, st.xr_only, st.runtime) == (expected, True, "VirtualDesktopXR")
+    assert st.game_name == c.xr[0].app and attaches == [] and c.registry.values == {}
+
+
+def test_openxr_game_shows_before_pimaxmagic4all_is_set_up(tmp_path):
+    # Someone on VDXR who never set up injection still sees their OpenXR game.
+    c, _ = make(tmp_path / "missing", steamvr=False)
+    assert c.tick().state == dfr.TOOL_MISSING
+    c.xr = [xr_app(qvf=True, qvf_gaze_reads=5, gaze_ago_ms=100)]
+    st = c.tick()
+    assert st.state == dfr.XR_QUAD_VIEWS and st.setup_needed  # Set up stays reachable
+
+
+def test_steamvr_openxr_game_is_never_injected_and_shows_its_report(tool):
+    # The module check would say "inject" (Direct3D 11 + openvr_api.dll); the layer is proof of OpenXR.
+    c, attaches = make(tool)
+    c.set_game(GAME, enabled=True)
+    c.xr = [xr_app(pid=100, runtime="SteamVR/OpenXR", app_gaze_reads=3, gaze_ago_ms=100)]
+    scene(c, 100)
+    st = c.tick()
+    assert (st.method, st.state, st.runtime, st.xr_only) == (dfr.METHOD_OPENXR, dfr.XR_GAME_GAZE, "SteamVR/OpenXR", False)
+    assert attaches == []
+
+
+def test_reports_of_other_processes_dont_change_the_steamvr_game(tool):
+    c, attaches = make(tool)
+    c.set_game(GAME, enabled=True)
+    c.xr = [xr_app(pid=999)]
+    scene(c, 100)
+    assert c.tick().state == dfr.ATTACHED and attaches == [100]
+
+
+def test_auto_enable_turns_on_new_games_only(tool, tmp_path):
+    c, attaches = make(tool)
+    c.config.settings.gui_dfr_auto_enable = True
+    (tmp_path / "Some Game").mkdir()
+    scene(c, 100, exe=str(tmp_path / "Some Game" / "game.exe"))  # a folder with no anti-cheat in it
+    assert c.tick().state == dfr.ATTACHED and attaches == [100]
+    # A choice saved for a game always wins over the automatic one.
+    c.set_game(GAME, enabled=False)
+    assert c.tick().state == dfr.OFF
+
+
+@pytest.mark.parametrize("folder", [None, "missing"])
+def test_auto_enable_never_attaches_where_anti_cheat_could_not_be_checked(tool, tmp_path, folder):
+    # Unknown executable, or a folder that can't be listed: anti-cheat was never looked for.
+    c, attaches = make(tool)
+    c.config.settings.gui_dfr_auto_enable = True
+    scene(c, 100, exe=str(tmp_path / folder / "game.exe") if folder else "")
+    st = c.tick()
+    assert (st.state, st.enabled) == (dfr.OFF, False) and attaches == []
+    c.set_game(GAME, enabled=True)  # the user's own switch still works, as before
+    assert c.tick().state == dfr.ATTACHED and attaches == [100]
+
+
+def test_quad_views_settings_ask_only_before_replacing_the_users_own(tmp_path):
+    from ovr import quad_views
+
+    path = tmp_path / "Quad-Views-Foveated" / "settings.cfg"
+    asked = []
+
+    def ask(answer):
+        return lambda: asked.append(answer) or answer
+
+    assert quad_views.apply_settings(ask(True), path) and asked == []  # none yet: just written
+    assert path.read_text(encoding="utf-8") == quad_views.SETTINGS
+    assert quad_views.apply_settings(ask(True), path) and asked == []  # ours: updated freely
+    path.write_text("peripheral_multiplier=0.3\n", encoding="utf-8")  # the user's own
+    assert not quad_views.apply_settings(ask(False), path) and asked == [False]
+    assert path.read_text(encoding="utf-8") == "peripheral_multiplier=0.3\n"
+    assert quad_views.apply_settings(ask(True), path) and path.read_text(encoding="utf-8") == quad_views.SETTINGS

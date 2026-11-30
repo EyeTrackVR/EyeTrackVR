@@ -21,6 +21,15 @@ The injected code picks its eye tracker once, when it loads. Nothing is attached
 EyeTrackVR's gaze output is up (the "Foveated rendering support" setting), or the game
 would stay on fixed foveation until it restarts.
 
+OpenXR games, on SteamVR or any other runtime (VDXR, WMR, Pimax, Monado, WiVRn), are seen
+through EyeTrackVR's OpenXR layer's reports (ovr/xr_apps.py): whether Quad-Views-Foveated
+or the game itself reads EyeTrackVR's gaze, or the headset's own eye tracking is in use.
+That part also runs on Linux, where injection doesn't exist.
+
+New games can be turned on automatically (gui_dfr_auto_enable). Only games whose
+executable is known, so the anti-cheat check really looked, and never over a choice the
+user saved for that game.
+
 Pimax's binaries are not shipped with EyeTrackVR: ovr/dfr_setup.py downloads a
 PimaxMagic4All release, or the user points the app at a copy. Its two system DLLs are
 copied into System32 once (UAC).
@@ -86,6 +95,7 @@ METHODS = (METHOD_AUTO, METHOD_INJECT, METHOD_NATIVE, METHOD_OPENXR, METHOD_NONE
 NATIVE_KEYS = {"steam.app.546560"}  # Half-Life: Alyx (its October 2026 foveated rendering update)
 QUAD_VIEWS_KEYS = {"steam.app.223750", "steam.app.555160"}  # DCS World, Pavlov VR
 QUAD_VIEWS_EXES = {"dcs.exe"}  # DCS World installed outside Steam
+QUAD_VIEWS_APP_NAMES = {"dcs", "dcs world"}  # XrApplicationInfo names, lower case
 # Renderers PimaxMagic4All can't hook, when the game has no Direct3D 11 loaded.
 OTHER_RENDERERS = (("vulkan-1.dll", "Vulkan"), ("d3d12.dll", "Direct3D 12"))
 
@@ -107,6 +117,15 @@ ATTACHED = "attached"  # DFR on and in use in this process
 IDLE = "idle"  # injected, but the game never started using it (attached too late, or it foveates itself)
 ATTACH_FAILED = "attach_failed"  # MagicAttach did not start, or the game never loaded the DLLs
 
+# OpenXR games, from the OpenXR layer's reports (ovr/xr_apps.py).
+XR_QUAD_VIEWS = "xr_quad_views"  # Quad-Views-Foveated is reading EyeTrackVR's gaze
+XR_QUAD_VIEWS_NO_GAZE = "xr_quad_views_no_gaze"  # QVF set up eye tracking, but no gaze is arriving
+XR_GAME_GAZE = "xr_game_gaze"  # the game reads EyeTrackVR's gaze itself
+XR_RUNTIME_GAZE = "xr_runtime_gaze"  # the headset's own eye tracking (the runtime's) is in use
+XR_RESTART = "xr_restart"  # started while gaze was off; it won't look again until restarted
+XR_NO_EYE_TRACKING = "xr_no_eye_tracking"  # OpenXR game not reading EyeTrackVR's gaze (as far as the layer sees)
+XR_STATES = (XR_QUAD_VIEWS, XR_QUAD_VIEWS_NO_GAZE, XR_GAME_GAZE, XR_RUNTIME_GAZE, XR_RESTART, XR_NO_EYE_TRACKING)
+
 NATIVE = "native"  # the game has its own eye-tracked foveated rendering
 OPENXR = "openxr"  # OpenXR game: quad views, not injection
 RENDERER = "renderer"  # not Direct3D 11: PimaxMagic4All can't work (detail: the renderer)
@@ -114,7 +133,7 @@ DISABLED = "disabled"  # the user set this game's method to none
 
 SETUP_STATES = (UNSUPPORTED, TOOL_MISSING, NEEDS_SYSTEM_FILES)
 # The game is handled another way, or not at all: there is no switch to use.
-NO_SWITCH_STATES = (BLOCKED, NATIVE, OPENXR, NEEDS_QUAD_VIEWS, RENDERER, DISABLED)
+NO_SWITCH_STATES = (BLOCKED, NATIVE, OPENXR, NEEDS_QUAD_VIEWS, RENDERER, DISABLED) + XR_STATES
 # Set up can be pressed: it installs whatever is missing (ovr/dfr_setup.py).
 SET_UP_STATES = (TOOL_MISSING, NEEDS_SYSTEM_FILES, NEEDS_QUAD_VIEWS)
 # A game is in front and its switch can be used.
@@ -140,6 +159,9 @@ class Status:
     method: str = METHOD_INJECT  # how this game gets foveated rendering
     method_choice: str = METHOD_AUTO  # the saved per-game setting
     quad_views: bool = True  # Quad-Views-Foveated installed (False: Set up still has it to add)
+    xr_only: bool = False  # an OpenXR game outside SteamVR's view: no per-game settings
+    setup_needed: bool = False  # PimaxMagic4All isn't set up (shown under an OpenXR game's state)
+    runtime: str = ""  # OpenXR runtime, for OpenXR games
 
 
 def status_text(status: Status) -> str:
@@ -297,6 +319,18 @@ def anti_cheat_reason(key: str, exe: str) -> str:
     return ""
 
 
+def anti_cheat_checked(exe: str) -> bool:
+    """Whether anti_cheat_reason could really look: the game's own folder can be listed.
+    Automatic turn-on needs this; "no anti-cheat found" in a folder never read means nothing."""
+    if not exe:
+        return False
+    try:
+        os.listdir(Path(exe).parent)
+    except OSError:
+        return False
+    return True
+
+
 def detect_method(key: str, exe: str, loaded) -> tuple[str, str]:
     """How this game gets foveated rendering, and for METHOD_NONE the renderer that rules
     injection out. ``loaded(dll)`` says whether the game process has a DLL loaded (None
@@ -314,6 +348,56 @@ def detect_method(key: str, exe: str, loaded) -> tuple[str, str]:
             if loaded(dll):
                 return METHOD_NONE, renderer
     return METHOD_INJECT, ""
+
+
+def is_quad_views_game(key: str = "", exe: str = "", app_name: str = "") -> bool:
+    """A game known to render quad views when it's offered (Quad-Views-Foveated offers it)."""
+    return (
+        key in QUAD_VIEWS_KEYS
+        or ntpath.basename(exe or "").lower() in QUAD_VIEWS_EXES
+        or (app_name or "").strip().lower() in QUAD_VIEWS_APP_NAMES
+    )
+
+
+def xr_state(app, quad_views: bool, gaze_ready: bool, key: str = "") -> str:
+    """What an OpenXR game's layer report (ovr/xr_apps.XrApp) says about its foveation.
+    ``quad_views``: Quad-Views-Foveated installed (always True where it can't be).
+    ``gaze_ready``: EyeTrackVR is publishing gaze now."""
+    from ovr import xr_apps
+
+    if app.gaze_source == xr_apps.GAZE_RUNTIME:
+        return XR_RUNTIME_GAZE
+    recent = app.gaze_recent()
+    if app.qvf:
+        return XR_QUAD_VIEWS if recent else XR_QUAD_VIEWS_NO_GAZE
+    if app.app_gaze_reads and recent:
+        return XR_GAME_GAZE
+    quad_game = app.quad_views_requested or is_quad_views_game(key, app.exe, app.app)
+    if not quad_views and quad_game:
+        return NEEDS_QUAD_VIEWS
+    # The support flag is read once, at start. With Quad-Views-Foveated installed every
+    # Direct3D 11 app enables eye gaze, so only say "restart" where it would change something.
+    told_no = app.eye_gaze_enabled and app.supports_reported is False
+    if told_no and gaze_ready and (quad_game or not quad_views or app.app_gaze_reads):
+        return XR_RESTART
+    if app.app_gaze_reads:
+        return XR_GAME_GAZE  # it reads gaze, just not this moment (a blink, a menu)
+    return XR_NO_EYE_TRACKING
+
+
+def _read_xr_apps() -> list:
+    from ovr import xr_apps
+
+    return xr_apps.read_apps()
+
+
+def _xr_gaze_published() -> bool:
+    """EyeTrackVR's gaze shared memory is there (what the OpenXR layer reads)."""
+    from osc import gaze_shared_memory as gsm
+
+    if sys.platform == "win32":
+        return gaze_output_ready()  # the sender holds the mutex while the block is up
+    return os.path.exists(gsm.POSIX_PATH)
 
 
 def is_game_key(key: str) -> bool:
@@ -502,6 +586,7 @@ class DfrController:
     MONITOR_RETRY_S = 5.0
     PROCESS_CHECK_S = 2.0
     TOOL_CHECK_S = 2.0
+    XR_CHECK_S = 1.0
     SYSTEM_CHECK_S = 5.0
     ATTACH_CONFIRM_S = 15.0  # MagicAttach to the DLLs showing up in the game
     LOG_READ_S = 1.0
@@ -521,6 +606,8 @@ class DfrController:
         is_active=None,
         module_loaded=None,
         quad_views_ok=None,
+        xr_apps=None,
+        xr_gaze_ready=None,
     ):
         self.config = config  # EyeTrackConfig
         self.registry = registry if registry is not None else (Registry() if sys.platform == "win32" else None)
@@ -535,6 +622,8 @@ class DfrController:
         self._is_active = is_active or (lambda pid: process_has_module(pid, ACTIVE_MODULES))
         self._module_loaded = module_loaded or (lambda pid, dll: process_has_module(pid, (dll,)))
         self._tracking = tracking or tracking_from_log
+        self._xr_apps = xr_apps or _read_xr_apps
+        self._xr_gaze_ready = xr_gaze_ready or _xr_gaze_published
         self._lock = threading.RLock()
         self._scene = _Scene()
         self._process = _Process()
@@ -575,12 +664,19 @@ class DfrController:
     def _games(self) -> dict:
         return dict(getattr(self.settings, "gui_dfr_games", None) or {})
 
+    def auto_enable(self) -> bool:
+        return bool(getattr(self.settings, "gui_dfr_auto_enable", False))
+
     def game_settings(self, key: str) -> dict:
-        entry = self._games().get(key) or {}
+        games = self._games()
+        entry = games.get(key) or {}
         mode = entry.get("mode", DEFAULT_MODE)
         method = entry.get("method", METHOD_AUTO)
+        # A game with no saved switch follows "turn on automatically"; a saved one never does.
+        auto = "enabled" not in entry and self.auto_enable()
         return {
-            "enabled": bool(entry.get("enabled", False)),
+            "enabled": bool(entry.get("enabled", auto)),
+            "auto": auto,
             "mode": mode if mode in user_modes() else DEFAULT_MODE,
             "invert_y": bool(entry.get("invert_y", False)),
             "method": method if method in METHODS else METHOD_AUTO,
@@ -819,8 +915,9 @@ class DfrController:
             "type": "state",
             "labels": labels,
             "game": game,
-            # Injection is Windows-only: elsewhere the panel has no foveated rendering part.
-            "dfr_supported": status.state != UNSUPPORTED,
+            # Injection is Windows-only: elsewhere the panel has no foveated rendering part
+            # (Linux shows OpenXR games in the app's own panel only).
+            "dfr_supported": status.state != UNSUPPORTED and self.registry is not None,
             "qualities": list(user_modes()),
             "note": {
                 NATIVE: tr("dfr.note_native"),
@@ -829,6 +926,12 @@ class DfrController:
                 BLOCKED: tr("dfr.note_none"),
                 RENDERER: tr("dfr.note_none"),
                 DISABLED: tr("dfr.note_none"),
+                XR_QUAD_VIEWS: tr("dfr.note_xr_quad_views"),
+                XR_QUAD_VIEWS_NO_GAZE: tr("dfr.note_xr_no_gaze"),
+                XR_GAME_GAZE: tr("dfr.note_native"),
+                XR_RUNTIME_GAZE: tr("dfr.note_xr_runtime_gaze"),
+                XR_RESTART: tr("dfr.note_xr_restart"),
+                XR_NO_EYE_TRACKING: tr("dfr.note_none"),
             }.get(status.state, ""),
             "dfr": {
                 "available": status.state in SWITCHABLE_STATES,
@@ -930,6 +1033,8 @@ class DfrController:
         while the game is still starting, then kept."""
         if game["method"] != METHOD_AUTO:
             return game["method"], ""
+        if self._xr_app_for(process.pid) is not None:
+            return METHOD_OPENXR, ""  # the OpenXR layer is in it: certain, unlike the module check
         if not process.method or time.monotonic() - process.first_seen < self.METHOD_SETTLE_S:
             process.method, process.method_reason = detect_method(
                 scene.key, scene.exe, lambda dll: self._module_loaded(process.pid, dll)
@@ -1007,9 +1112,49 @@ class DfrController:
         self._ensure_monitor(steamvr)
         return steamvr
 
+    # --------------------------------------------------------- OpenXR
+
+    def _xr_list(self) -> list:
+        try:
+            return list(self._cached("xr_apps", self.XR_CHECK_S, self._xr_apps) or [])
+        except Exception:
+            logger.debug("Could not read the OpenXR layer's reports", exc_info=True)
+            return []
+
+    def _xr_app_for(self, pid: int):
+        from ovr import xr_apps
+
+        return xr_apps.for_pid(self._xr_list(), pid) if pid else None
+
+    def _xr_status(self, app, quad_views: bool, **kwargs) -> Status:
+        """An OpenXR game seen only through the layer (no SteamVR game for it)."""
+        gaze = bool(self._cached("xr_gaze", self.PROCESS_CHECK_S, self._xr_gaze_ready))
+        return Status(
+            xr_state(app, quad_views, gaze),
+            game_key=f"openxr:{app.exe_name or app.name}",
+            game_name=app.name,
+            method=METHOD_OPENXR,
+            quad_views=quad_views,
+            xr_only=True,
+            runtime=app.runtime,
+            **kwargs,
+        )
+
+    def _foreground_xr(self):
+        from ovr import xr_apps
+
+        return xr_apps.foreground(self._xr_list())
+
     def _evaluate(self) -> Status:
         if sys.platform != "win32" and self.registry is None:
-            return Status(UNSUPPORTED, steamvr=self._companion_for_dashboard())
+            steamvr = self._companion_for_dashboard()
+            if not sys.platform.startswith("linux"):
+                return Status(UNSUPPORTED, steamvr=steamvr)
+            # Linux: OpenXR games only (no injection). Nothing to install, so quad_views=True.
+            app = self._foreground_xr()
+            if app is not None:
+                return self._xr_status(app, True, steamvr=steamvr)
+            return Status(NO_GAME if steamvr else STEAMVR_OFF, steamvr=steamvr)
         tool_dir, missing = self._cached("tool", self.TOOL_CHECK_S, self._tool_state)
         # One-time setup first. Until it is done nothing else runs: no SteamVR
         # polling and no monitor process for someone who doesn't use this.
@@ -1021,6 +1166,11 @@ class DfrController:
         if setup:
             steamvr = self._companion_for_dashboard()
             self._apply_off(None)
+            # OpenXR games need none of PimaxMagic4All: show them anyway.
+            app = self._foreground_xr()
+            if app is not None:
+                quad_views = bool(self._cached("quad_views", self.SYSTEM_CHECK_S, self._quad_views_ok))
+                return self._xr_status(app, quad_views, tool_dir=tool_dir, steamvr=steamvr, setup_needed=True)
             return Status(setup, tool_dir=tool_dir, steamvr=steamvr)
 
         # Checked with or without a game, so Set up can add it before the first OpenXR game.
@@ -1030,6 +1180,9 @@ class DfrController:
         scene = self._scene if steamvr else _Scene()
         if not (steamvr and is_game_key(scene.key)):
             self._apply_off(None)
+            app = self._foreground_xr()  # an OpenXR game on another runtime (VDXR, WMR...)
+            if app is not None:
+                return self._xr_status(app, quad_views, tool_dir=tool_dir, steamvr=steamvr)
             return Status(
                 NO_GAME if steamvr else STEAMVR_OFF, tool_dir=tool_dir, steamvr=steamvr, quad_views=quad_views
             )
@@ -1057,11 +1210,21 @@ class DfrController:
         elif status.method == METHOD_NATIVE:
             status.state = NATIVE
         elif status.method == METHOD_OPENXR:
-            status.state = OPENXR if quad_views else NEEDS_QUAD_VIEWS
+            app = self._xr_app_for(process.pid)
+            if app is not None:
+                gaze = bool(self._cached("xr_gaze", self.PROCESS_CHECK_S, self._xr_gaze_ready))
+                status.state, status.runtime = xr_state(app, quad_views, gaze, scene.key), app.runtime
+            else:
+                status.state = OPENXR if quad_views else NEEDS_QUAD_VIEWS
         elif status.method == METHOD_NONE:
             status.state, status.detail = (RENDERER, reason) if reason else (DISABLED, "")
         elif self._cached("dfr_ui", self.PROCESS_CHECK_S, self._dfr_ui_running):
             status.state = DFR_UI_RUNNING
+        elif game["enabled"] and game["auto"] and not self._cached(
+            f"anti_cheat_checked:{scene.exe}", self.SYSTEM_CHECK_S, lambda: anti_cheat_checked(scene.exe)
+        ):
+            # Automatic turn-on needs the anti-cheat check to have really looked.
+            status.state, status.enabled = OFF, False
         elif game["enabled"]:
             status.state = self._attach_state(process, tool_dir, game, status.game_name)
             # Keep the settings applied unless MagicAttach itself could not start: if

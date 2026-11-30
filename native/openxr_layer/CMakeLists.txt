@@ -20,6 +20,7 @@ endif()
 
 add_library(${ETVR_LAYER_NAME} SHARED
   src/layer.cpp
+  src/status.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/cpp/gaze_source.cpp
 )
 target_include_directories(${ETVR_LAYER_NAME} PRIVATE
@@ -27,6 +28,9 @@ target_include_directories(${ETVR_LAYER_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/cpp
 )
 target_include_directories(${ETVR_LAYER_NAME} SYSTEM PRIVATE third_party/openxr)
+# status.cpp writes status reports from a background thread.
+find_package(Threads REQUIRED)
+target_link_libraries(${ETVR_LAYER_NAME} PRIVATE Threads::Threads)
 # Everything is called through the next layer's function pointers, never the loader directly.
 target_compile_definitions(${ETVR_LAYER_NAME} PRIVATE XR_NO_PROTOTYPES _CRT_SECURE_NO_WARNINGS)
 set_target_properties(${ETVR_LAYER_NAME} PROPERTIES

@@ -7,9 +7,21 @@
 //       (negotiate, XrApiLayerCreateInfo, the layer's xrGetInstanceProcAddr)
 // Prints key=value lines. With EyeTrackVR (or a test writer) publishing gaze it should show
 // supports=1, active=1 and a gaze forward vector matching the published direction.
+//
+// ETVR_PROBE_QVF=1 uses eye gaze the way Quad-Views-Foveated does: it first creates a throwaway
+// instance without extensions and enumerates extensions through that instance's
+// xrGetInstanceProcAddr (the chain below, not the loader), then uses an action with no subaction
+// paths and locates it against VIEW at the predicted display time. Its action set has QVF's name,
+// so the layer reports it as QVF.
+//
+// With ETVR_XR_STATUS_DIR set (the layer writes its status reports there), it prints this
+// process's report as status=<json> before exiting.
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
@@ -22,8 +34,11 @@
 #include <windows.h>
 #include <unknwn.h>
 #define XR_USE_PLATFORM_WIN32
+#define PROBE_PID unsigned(GetCurrentProcessId())
 #else
 #include <dlfcn.h>
+#include <unistd.h>
+#define PROBE_PID unsigned(getpid())
 #include <time.h>
 #define XR_USE_TIMESPEC
 #endif
@@ -202,6 +217,30 @@ int main(int argc, char** argv) {
     const char* timeExt = XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME;
 #endif
 
+    const bool qvf = std::getenv("ETVR_PROBE_QVF") != nullptr;
+    if (qvf) {
+        XrInstanceCreateInfo dci{XR_TYPE_INSTANCE_CREATE_INFO};
+        std::snprintf(dci.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "EyeTrackVR QVF probe");
+        dci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+        XrInstance dummy;
+        CHECK(xrCreateInstance(&dci, &dummy));
+        PFN_xrEnumerateInstanceExtensionProperties chainEnumerate = nullptr;
+        PFN_xrDestroyInstance destroyDummy = nullptr;
+        CHECK(xrGetInstanceProcAddr(dummy, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction*)&chainEnumerate));
+        CHECK(xrGetInstanceProcAddr(dummy, "xrDestroyInstance", (PFN_xrVoidFunction*)&destroyDummy));
+        uint32_t n = 0;
+        CHECK(chainEnumerate(nullptr, 0, &n, nullptr));
+        std::vector<XrExtensionProperties> chain(n, {XR_TYPE_EXTENSION_PROPERTIES});
+        CHECK(chainEnumerate(nullptr, n, &n, chain.data()));
+        int listed = 0;
+        for (const auto& e : chain)
+            listed += !std::strcmp(e.extensionName, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+        std::printf("qvf_chain_ext_eye_gaze=%d\n", listed);
+        CHECK(destroyDummy(dummy));
+        if (listed != 1)
+            return 1;
+    }
+
     uint32_t count = 0;
     CHECK(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr));
     std::vector<XrExtensionProperties> exts(count, {XR_TYPE_EXTENSION_PROPERTIES});
@@ -332,7 +371,7 @@ int main(int argc, char** argv) {
     CHECK(xrStringToPath(instance, "/user/eyes_ext/input/gaze_ext/pose", &gazePose));
 
     XrActionSetCreateInfo asci{XR_TYPE_ACTION_SET_CREATE_INFO};
-    std::strcpy(asci.actionSetName, "gaze");
+    std::strcpy(asci.actionSetName, qvf ? "quad_views_foveated_eye_tracker" : "gaze");
     std::strcpy(asci.localizedActionSetName, "Gaze");
     XrActionSet set;
     CHECK(xrCreateActionSet(instance, &asci, &set));
@@ -340,8 +379,8 @@ int main(int argc, char** argv) {
     aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
     std::strcpy(aci.actionName, "gaze");
     std::strcpy(aci.localizedActionName, "Gaze");
-    aci.countSubactionPaths = 1; // as the spec's sample does
-    aci.subactionPaths = &eyes;
+    aci.countSubactionPaths = qvf ? 0 : 1; // the spec's sample uses /user/eyes_ext; QVF uses none
+    aci.subactionPaths = qvf ? nullptr : &eyes;
     XrAction gaze;
     CHECK(xrCreateAction(set, &aci, &gaze));
     XrActionSuggestedBinding binding{gaze, gazePose};
@@ -357,7 +396,7 @@ int main(int argc, char** argv) {
 
     XrActionSpaceCreateInfo aspci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
     aspci.action = gaze;
-    aspci.subactionPath = eyes;
+    aspci.subactionPath = qvf ? XR_NULL_PATH : eyes;
     aspci.poseInActionSpace.orientation.w = 1.f;
     XrSpace gazeSpace, viewSpace, localSpace;
     CHECK(xrCreateActionSpace(session, &aspci, &gazeSpace));
@@ -440,7 +479,7 @@ int main(int argc, char** argv) {
         const XrResult synced = xrSyncActions(session, &sync);
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = gaze;
-        gi.subactionPath = eyes;
+        gi.subactionPath = qvf ? XR_NULL_PATH : eyes;
         XrActionStatePose ps{XR_TYPE_ACTION_STATE_POSE};
         CHECK(xrGetActionStatePose(session, &gi, &ps));
 
@@ -470,6 +509,23 @@ int main(int argc, char** argv) {
                     unsigned(inLocal.locationFlags), fl.x, fl.y, fl.z, err, posErr,
                     sample.time ? double(t - sample.time) / 1e6 : -1.0);
         std::fflush(stdout);
+    }
+
+    if (const char* dir = std::getenv("ETVR_XR_STATUS_DIR")) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(600)); // the layer coalesces writes
+        // This process's first served instance: "<pid>-<n>.json" with the highest n.
+        std::string found;
+        for (int n = 1; n <= 8; n++) {
+            std::ifstream file(std::string(dir) + "/" + std::to_string(PROBE_PID) + "-" + std::to_string(n) + ".json");
+            if (file) {
+                std::stringstream text;
+                text << file.rdbuf();
+                found = text.str();
+            }
+        }
+        while (!found.empty() && (found.back() == '\n' || found.back() == '\r'))
+            found.pop_back();
+        std::printf("status=%s\n", found.c_str());
     }
 
     xrDestroySpace(gazeSpace);

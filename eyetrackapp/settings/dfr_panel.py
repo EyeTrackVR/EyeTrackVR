@@ -1,13 +1,16 @@
 """
-"Foveated rendering in SteamVR games" section of General settings (Windows).
+"Foveated rendering in games" section of General settings (Windows and Linux).
 
 Until PimaxMagic4All is set up it shows one "Set up" button (ovr/dfr_setup.py). After
 that: the SteamVR game in front and a per-game switch, quality and vertical flip,
-backed by ovr/dfr.py. Live: it polls the controller, and changes apply to the running
+backed by ovr/dfr.py, plus "turn on automatically in new games". OpenXR games on any
+runtime show what the OpenXR layer reports for them (ovr/xr_apps.py), with no per-game
+settings. On Linux only that part exists. Live: it polls the controller, and changes apply to the running
 game at once. Not a settings module, since its state is per game and changes are
 applied immediately rather than through the validate-and-save cycle.
 """
 
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -93,6 +96,13 @@ class DfrPanel:
 
         self.status_label = ttk.Label(self.frame, text="", wraplength=560, justify="left")
 
+        # Windows: injection is the only method with a switch to turn on by itself.
+        self.auto_var = tk.BooleanVar(value=self._auto_enabled())
+        self.auto_cb = ttk.Checkbutton(
+            self.frame, text=tr("dfr.auto_enable"), variable=self.auto_var, command=self._on_auto
+        )
+        attach_tooltip(self.auto_cb, tr("dfr.auto_enable_tip"))
+
         self.action_row = ttk.Frame(self.frame)
         self.setup_btn = ttk.Button(self.action_row, text=tr("dfr.set_up"), command=self._set_up)
         attach_tooltip(self.setup_btn, tr("dfr.set_up_tip"))
@@ -125,6 +135,15 @@ class DfrPanel:
             if self.enabled_var.get():
                 self._turn_on_gaze()  # the game needs the gaze before it is attached
             self.controller.set_game(status.game_key, enabled=self.enabled_var.get(), mode=self._quality_key())
+        self._refresh()
+
+    def _auto_enabled(self) -> bool:
+        auto = getattr(self.controller, "auto_enable", None)
+        return bool(auto()) if auto is not None and getattr(self.controller, "config", None) is not None else False
+
+    def _on_auto(self):
+        self.config.update({"gui_dfr_auto_enable": bool(self.auto_var.get())}, save=True)
+        self.controller.tick()
         self._refresh()
 
     def _on_change(self, _event=None):
@@ -174,6 +193,9 @@ class DfrPanel:
                 self._setup_step = None
                 if error is None:
                     dfr_setup.finish(self.controller, tool_dir)
+                    dfr_setup.apply_quad_views_settings(
+                        lambda: ui_dialog.ask_yes_no(self.frame, tr("dfr.section"), tr("dfr.qvf_settings_replace"))
+                    )
                     self._turn_on_gaze()
                     if not quad_views.installed():
                         # PimaxMagic4All is ready either way; only OpenXR games miss out.
@@ -230,8 +252,12 @@ class DfrPanel:
             (self.game_label, has_game),
             (self.switch_row, usable),
             (self.quality_row, usable),
-            (self.method_row, has_game and status.state != dfr.BLOCKED),
+            (self.method_row, has_game and status.state != dfr.BLOCKED and not status.xr_only),
         )
+        auto_shown = sys.platform == "win32" and status.state not in dfr.SETUP_STATES
+        _show(self.auto_cb, auto_shown, after=self.action_row, anchor="w", padx=8, pady=(0, 6))
+        if self.auto_var.get() != self._auto_enabled():
+            self.auto_var.set(self._auto_enabled())
         # Mirror the saved per-game choice. Clicks call set_game on this same Tk thread
         # before the next poll, so this never undoes what the user just did.
         if self.enabled_var.get() != status.enabled:
@@ -251,7 +277,7 @@ class DfrPanel:
 
         busy = self._setup_step is not None
         # Quad-Views-Foveated alone can be added any time, game running or not.
-        can_set_up = status.state in dfr.SET_UP_STATES or not status.quad_views
+        can_set_up = status.state in dfr.SET_UP_STATES or not status.quad_views or status.setup_needed
         self.setup_btn.configure(state="disabled" if busy else "normal")
         _show(self.setup_btn, can_set_up, side="left")
         _show(self.retry_btn, status.state == dfr.ATTACH_FAILED, side="left")

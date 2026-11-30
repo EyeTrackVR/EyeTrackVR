@@ -83,6 +83,32 @@ jobs:
           echo "::group::gaze_probe --direct"
           "$probe" 20 --direct "$layer" "$runtime"
           echo "::endgroup::"
+          # Quad-Views-Foveated's probe: the extension must show through the chain, not just the loader.
+          echo "::group::gaze_probe --direct (QVF-style)"
+          ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime"
+          echo "::endgroup::"
+          # VDXR on a headset without eye tracking: lists the extension, reports it unsupported.
+          echo "::group::gaze_probe --direct (runtime lists eye gaze, unsupported)"
+          FAKE_RUNTIME_EYE_GAZE=unsupported ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
+          grep -q "runtime eye gaze unavailable; serving EyeTrackVR gaze" probe.log
+          echo "::endgroup::"
+          echo "::group::gaze_probe --direct (runtime eye gaze works)"
+          FAKE_RUNTIME_EYE_GAZE=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
+          grep -q "runtime eye gaze works; passing it through" probe.log
+          echo "::endgroup::"
+          # Status reports for EyeTrackVR (native/openxr_layer/src/status.h).
+          echo "::group::gaze_probe --direct (status report)"
+          mkdir -p xr_status
+          status_dir="$PWD/xr_status"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then status_dir="$(cygpath -w "$status_dir")"; fi
+          ETVR_XR_STATUS_DIR="$status_dir" ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
+          grep -q '^status={.*"graphics":"headless".*"gaze_source":"etvr".*"qvf":true' probe.log
+          test -z "$(ls xr_status)"  # removed when the instance is destroyed
+          # The app's reader (eyetrackapp/ovr/xr_apps.py) must understand what the layer wrote.
+          sed -n 's/^status=//p' probe.log > status.json
+          py=python3; if [[ "$RUNNER_OS" == "Windows" ]]; then py=python; fi  # Windows' python3 can be the Store stub
+          "$py" -c "import sys; sys.path.insert(0, 'eyetrackapp'); from ovr import xr_apps; a = xr_apps.parse(open('status.json').read()); assert a and a.qvf and a.gaze_source == 'etvr' and a.graphics == 'headless', a"
+          echo "::endgroup::"
 
   build-windows:
     name: Windows installer

@@ -566,6 +566,22 @@ class FakeAdapter:
     def finish_dfr_install(self):
         self.calls.append(("finish_dfr_install",))
 
+    routes = None  # where gaze goes: None on macOS
+    auto_enable = True  # the first run ticks "turn on automatically"
+
+    def foveation_routes(self):
+        return self.routes
+
+    def dfr_auto_enable(self):
+        return self.auto_enable
+
+    def apply_quad_views_settings(self, ask):
+        self.calls.append(("apply_quad_views_settings",))
+
+    def set_dfr_auto_enable(self, on):
+        self.calls.append(("set_dfr_auto_enable", on))
+        self.auto_enable = on
+
 
 @pytest.fixture(scope="module")
 def themed_root(tk_module_root):  # noqa: F811
@@ -1163,7 +1179,7 @@ def test_foveation_step_installs_both_tools(tk_root, inline_thread):
 
     w.install_dfr()
     tk_root.update()
-    assert ("install_dfr",) in fake.calls and fake.calls[-1] == ("finish_dfr_install",)
+    assert ("install_dfr",) in fake.calls and fake.calls[-2:] == [("finish_dfr_install",), ("apply_quad_views_settings",)]
     assert _text(w.dfr_status["Quad-Views-Foveated"]) == sw.tr("wizard.foveation_installed")
     assert not _shown(w.dfr_install_btn) and not _shown(w.dfr_message)
 
@@ -1188,10 +1204,38 @@ def test_foveation_step_reports_a_failed_install(tk_root, inline_thread):
 
 def test_foveation_step_without_installs_only_has_the_switch(tk_root):
     fake = FakeAdapter()
-    fake.installable = False  # Linux: the gaze outputs only
+    fake.installable = False  # macOS: no installs and nowhere for gaze to go
     w = sw.SetupWizard(tk_root, fake)
     w.show_step(sw.STEP_FOVEATION)
-    assert _shown(w.foveation_cb) and not _shown(w.dfr_box)
+    assert _shown(w.foveation_cb) and not _shown(w.dfr_box) and not _shown(w.reach_box)
+    w.close()
+
+
+def test_foveation_step_on_linux_says_where_gaze_goes(tk_root):
+    fake = FakeAdapter()
+    fake.installable = False
+    fake.routes = {"steamvr": False, "runtime": "WiVRn", "runtime_steamvr": False}
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_FOVEATION)
+    assert _shown(w.reach_box) and not _shown(w.dfr_box) and not _shown(w.auto_box)
+    assert _text(w.reach_steamvr) == sw.tr("wizard.foveation_steamvr_missing")
+    assert _text(w.reach_openxr) == sw.tr("wizard.foveation_openxr_ok", runtime="WiVRn")
+    assert _shown(w.reach_linux)  # PimaxMagic4All and QVF don't exist there
+    w.next()
+    assert not any(call[0] == "set_dfr_auto_enable" for call in fake.calls)
+    w.close()
+
+
+def test_foveation_step_saves_the_automatic_choice_on_next(tk_root):
+    fake = FakeAdapter()
+    fake.routes = {"steamvr": True, "runtime": "SteamVR", "runtime_steamvr": True}
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_FOVEATION)
+    assert _text(w.reach_openxr) == sw.tr("wizard.foveation_openxr_steamvr") and not _shown(w.reach_linux)
+    assert _shown(w.auto_box) and w.auto_var.get() is True
+    w.auto_cb.invoke()  # untick
+    w.next()
+    assert ("set_dfr_auto_enable", False) in fake.calls and w.step == sw.STEP_DONE
     w.close()
 
 
@@ -1221,5 +1265,17 @@ def test_language_change_during_a_foveation_install_keeps_it_running(tk_root, mo
     assert len(started) == 1
     started[0]()  # the install finishes
     tk_root.update()
-    assert fake.calls.count(("install_dfr",)) == 1 and fake.calls[-1] == ("finish_dfr_install",)
+    assert fake.calls.count(("install_dfr",)) == 1 and fake.calls[-2] == ("finish_dfr_install",)
     w.close()
+
+
+def test_adapter_ticks_automatic_dfr_only_on_the_first_run(monkeypatch):
+    monkeypatch.setattr(EyeTrackConfig, "save", lambda self: None)
+    config = EyeTrackConfig()
+    adapter = sw.AppAdapter(_fake_app(config), config, [_Eye(config.right_eye), _Eye(config.left_eye)])
+    assert config.settings.gui_dfr_auto_enable is False
+    assert adapter.dfr_auto_enable() is True  # first run: offered ticked, saved only on Next
+    config.settings.gui_setup_wizard_done = True
+    assert adapter.dfr_auto_enable() is False  # someone re-running setup keeps their setting
+    adapter.set_dfr_auto_enable(True)
+    assert config.settings.gui_dfr_auto_enable is True and adapter.dfr_auto_enable() is True

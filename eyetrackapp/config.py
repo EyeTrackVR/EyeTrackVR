@@ -507,6 +507,9 @@ class EyeTrackSettingsConfig(BaseModel):
     # Games are off until turned on.
     gui_dfr_tool_dir: str = ""
     gui_dfr_games: dict = {}
+    # Turn per-game DFR on by itself in games with no saved choice (never over a saved one,
+    # never where the anti-cheat check couldn't look). Offered by the setup wizard.
+    gui_dfr_auto_enable: bool = False
     # EyeTrackVR's panel in the SteamVR dashboard (ovr/vr_dashboard.py): recenter,
     # calibrate and the per-game DFR switch from inside the headset.
     gui_vr_dashboard: bool = True

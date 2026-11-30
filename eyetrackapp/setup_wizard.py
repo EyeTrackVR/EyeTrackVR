@@ -27,6 +27,7 @@ from tkinter import ttk
 
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE, is_frame_capture_source, is_steam_frame
 from localization import tr
+import ui_dialog
 from ui_theme import color
 
 logger = logging.getLogger(__name__)
@@ -432,6 +433,35 @@ class AppAdapter:
     def dfr_installable(self) -> bool:
         return sys.platform == "win32"
 
+    def foveation_routes(self) -> dict | None:
+        """Where EyeTrackVR's gaze goes on this PC, or None where it goes nowhere (macOS):
+        {"steamvr": SteamVR installed, "runtime": active OpenXR runtime's name or "",
+        "runtime_steamvr": that runtime is SteamVR's}."""
+        if not (sys.platform == "win32" or sys.platform.startswith("linux")):
+            return None
+        from ovr import steamvr_driver_registration, xr_runtime
+
+        try:
+            runtime = xr_runtime.active_runtime()
+        except Exception:
+            logger.warning("Could not find the OpenXR runtime", exc_info=True)
+            runtime = None
+        return {
+            "steamvr": steamvr_driver_registration.openvrpaths_file() is not None,
+            "runtime": runtime.name if runtime is not None and runtime.exists else "",
+            "runtime_steamvr": runtime is not None and runtime.kind == xr_runtime.STEAMVR,
+        }
+
+    def dfr_auto_enable(self) -> bool:
+        """Whether new games get DFR by themselves. Ticked by default on the first run."""
+        if not getattr(self.settings, "gui_setup_wizard_done", False):
+            return True
+        return bool(getattr(self.settings, "gui_dfr_auto_enable", False))
+
+    def set_dfr_auto_enable(self, on: bool) -> None:
+        if bool(getattr(self.settings, "gui_dfr_auto_enable", False)) != on:
+            self.config.update({"gui_dfr_auto_enable": on}, save=True)
+
     def dfr_installed(self) -> tuple[bool, bool]:
         """(PimaxMagic4All set up, Quad-Views-Foveated installed)."""
         from ovr import dfr, quad_views
@@ -453,6 +483,11 @@ class AppAdapter:
             logger.exception("Foveated rendering setup failed")
             return dfr_setup.DOWNLOAD_FAILED
         return None
+
+    def apply_quad_views_settings(self, ask) -> None:
+        from ovr import dfr_setup
+
+        dfr_setup.apply_quad_views_settings(ask)
 
     def finish_dfr_install(self) -> None:
         """On the Tk thread, after install_dfr succeeded."""
@@ -874,6 +909,15 @@ class SetupWizard:
         )
         self.foveation_cb.pack(anchor="w")
 
+        # Windows and Linux: where the gaze goes, from what is installed and active.
+        self.reach_box = ttk.Frame(page)
+        self._label(self.reach_box, tr("wizard.foveation_reach"), bold=True).pack(anchor="w", pady=(12, 2))
+        self.reach_steamvr = self._label(self.reach_box, share=0.9)
+        self.reach_steamvr.pack(anchor="w", padx=(12, 0))
+        self.reach_openxr = self._label(self.reach_box, share=0.9)
+        self.reach_openxr.pack(anchor="w", padx=(12, 0))
+        self.reach_linux = self._label(self.reach_box, tr("wizard.foveation_linux_hint"), muted=True, small=True)
+
         # Windows: what is installed, and one button for the rest.
         self.dfr_box = ttk.Frame(page)
         rows = ttk.Frame(self.dfr_box)
@@ -888,6 +932,19 @@ class SetupWizard:
             self.dfr_box, text=tr("wizard.foveation_install_btn"), command=self.install_dfr, style="Accent.TButton"
         )
         self.dfr_message = self._label(self.dfr_box, muted=True, small=True)
+        # Windows: turn per-game DFR on by itself in new games. Saved on leaving the step;
+        # the choice survives a rebuild (a language change).
+        if not hasattr(self, "_auto_choice"):
+            self._auto_choice = self._adapter_auto()
+        self.auto_box = ttk.Frame(page)
+        self.auto_var = tk.BooleanVar(value=self._auto_choice)
+        self.auto_cb = ttk.Checkbutton(
+            self.auto_box, text=tr("dfr.auto_enable"), variable=self.auto_var, command=self._on_auto_toggle
+        )
+        self.auto_cb.pack(anchor="w", pady=(12, 0))
+        self._label(self.auto_box, tr("dfr.auto_enable_tip"), muted=True, small=True, beside=28).pack(
+            anchor="w", padx=(28, 0)
+        )
         # Kept across a rebuild (a language change): an install still running
         # must keep its button disabled, or a second click starts another one.
         self._dfr_step = getattr(self, "_dfr_step", None)  # set while the install runs
@@ -989,6 +1046,8 @@ class SetupWizard:
             if not self._can_apply_cameras():
                 return
             self.adapter.apply_sources(*self.selected_sources())
+        elif self.step == STEP_FOVEATION:
+            self._save_auto_choice()
         elif self.step == STEP_DONE:
             self.finish()
             return
@@ -1053,13 +1112,68 @@ class SetupWizard:
             logger.warning("Could not save the foveated rendering setting", exc_info=True)
         self._refresh_foveation()
 
+    def _adapter_auto(self) -> bool:
+        getter = getattr(self.adapter, "dfr_auto_enable", None)
+        try:
+            return bool(getter()) if getter else False
+        except Exception:
+            logger.warning("Could not read the automatic DFR setting", exc_info=True)
+            return False
+
+    def _on_auto_toggle(self) -> None:
+        self._auto_choice = bool(self.auto_var.get())
+
+    def _save_auto_choice(self) -> None:
+        setter = getattr(self.adapter, "set_dfr_auto_enable", None)
+        if setter is None or not self.adapter.dfr_installable() or not self.foveation_var.get():
+            return
+        try:
+            setter(bool(self._auto_choice))
+        except Exception:
+            logger.warning("Could not save the automatic DFR setting", exc_info=True)
+
+    def _refresh_reach(self) -> bool:
+        """Fill in where the gaze goes; False where it goes nowhere."""
+        getter = getattr(self.adapter, "foveation_routes", None)
+        try:
+            routes = getter() if getter else None
+        except Exception:
+            logger.warning("Could not check where gaze goes", exc_info=True)
+            routes = None
+        if not routes:
+            return False
+        self.reach_steamvr.configure(
+            text=tr("wizard.foveation_steamvr_ok") if routes.get("steamvr") else tr("wizard.foveation_steamvr_missing")
+        )
+        runtime = routes.get("runtime") or ""
+        if not runtime:
+            openxr = tr("wizard.foveation_openxr_missing")
+        elif routes.get("runtime_steamvr"):
+            openxr = tr("wizard.foveation_openxr_steamvr")
+        else:
+            openxr = tr("wizard.foveation_openxr_ok", runtime=runtime)
+        self.reach_openxr.configure(text=openxr)
+        if self.adapter.dfr_installable():
+            self.reach_linux.pack_forget()
+        elif self.reach_linux.winfo_manager() != "pack":
+            self.reach_linux.pack(anchor="w", pady=(6, 0))
+        return True
+
     def _refresh_foveation(self) -> None:
         if self._closed:
             return
-        if not self.adapter.dfr_installable() or not self.foveation_var.get():
-            self.dfr_box.pack_forget()
+        on = bool(self.foveation_var.get())
+        installable = bool(self.adapter.dfr_installable())
+        reach = on and self._refresh_reach()
+        # Repacked in order each time, so they never swap places.
+        for box in (self.reach_box, self.dfr_box, self.auto_box):
+            box.pack_forget()
+        if reach:
+            self.reach_box.pack(fill="x")
+        if not installable or not on:
             return
         self.dfr_box.pack(fill="x")
+        self.auto_box.pack(fill="x")
         try:
             done = tuple(self.adapter.dfr_installed())
         except Exception:
@@ -1112,6 +1226,9 @@ class SetupWizard:
                 if error is None:
                     try:
                         self.adapter.finish_dfr_install()
+                        self.adapter.apply_quad_views_settings(
+                            lambda: ui_dialog.ask_yes_no(self.frame, tr("dfr.section"), tr("dfr.qvf_settings_replace"))
+                        )
                     except Exception:
                         logger.warning("Could not finish the foveated rendering setup", exc_info=True)
                 self._refresh_foveation()

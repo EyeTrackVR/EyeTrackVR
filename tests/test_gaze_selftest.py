@@ -5,6 +5,7 @@ import ctypes
 import json
 import re
 import sys
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from osc import gaze_shared_memory as gsm
 from osc.gaze_shared_memory import FLAG_GAZE_VALID, FLAG_OPENNESS_VALID, GazeEye
 from ovr import gaze_selftest as st
 from ovr import steamvr_driver_registration as reg
+from ovr import xr_apps, xr_runtime
 from ovr.gaze_selftest import FAIL, PASS, SKIP, WARN
 
 DRIVER_SRC = Path(__file__).resolve().parents[1] / "native" / "steamvr_driver" / "src"
@@ -220,10 +222,20 @@ def probes(tmp_path):
         steamvr_running=lambda: True,
         vrserver_log=lambda: st.LogTail(tmp_path / "vrserver.txt", _text(*GOOD)),
         openvr_probe=openvr_probe,
+        xr_runtime=lambda: xr_runtime.Runtime("C:\\VD\\virtualdesktop-openxr.json", "VDXR", xr_runtime.VDXR),
+        xr_apps=lambda: [_xr_game()],
+        quad_views=lambda: True,
         frozen=True,
     )
     p.calls = calls
     return p
+
+
+def _xr_game(**over):
+    values = dict(pid=50, app="DCS World", runtime="VDXR", gaze_source="etvr", qvf=True, qvf_gaze_reads=90)
+    values["last_gaze_unix_ms"] = int(time.time() * 1000)
+    values.update(over)
+    return xr_apps.XrApp(**values)
 
 
 ON = SimpleNamespace(settings=SimpleNamespace(gui_foveation_gaze=True))
@@ -249,6 +261,9 @@ def test_all_links_working(probes):
         "vrserver_log",
         "openvr_hmd",
         "openvr_foveation",
+        "openxr_runtime",
+        "quad_views",
+        "openxr_apps",
     ]
     assert all(c.status == PASS for c in checks), [(c.id, c.status, c.message) for c in checks]
     assert probes.calls.openvr == 1  # one child process serves both OpenVR checks
@@ -669,3 +684,23 @@ def test_run_openvr_probe_reads_the_child_result(monkeypatch):
 def test_probe_command_from_source():
     cmd = st.probe_command(Path("out.json"))
     assert cmd[1].endswith("eyetrackapp.py") and cmd[2:] == ["--gaze-selftest-probe", "out.json"]
+
+
+# ------------------------------------------------------------------ OpenXR side
+
+
+def test_openxr_game_started_before_gaze_is_the_warning_to_act_on(probes):
+    probes.xr_apps = lambda: [_xr_game(qvf=False, qvf_gaze_reads=0, eye_gaze_enabled=True, supports_reported=False)]
+    checks = st.run_checks(ON, probes)
+    xr = _by_id(checks)["openxr_apps"]
+    assert xr.status == WARN and "restart" in xr.message and "DCS World" in xr.detail
+    assert "restart the game" in st.next_steps(checks)
+
+
+def test_openxr_checks_without_runtime_game_or_quad_views(probes):
+    probes.xr_runtime = lambda: None
+    probes.xr_apps = lambda: []
+    probes.quad_views = lambda: None  # not Windows
+    checks = _by_id(st.run_checks(ON, probes))
+    assert [checks[c].status for c in ("openxr_runtime", "quad_views", "openxr_apps")] == [SKIP, SKIP, SKIP]
+    assert st.next_steps(list(checks.values())).startswith("Every link works")

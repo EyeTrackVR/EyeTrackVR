@@ -4,7 +4,8 @@
 One switch, "Foveated rendering support" (gui_foveation_gaze, on by default): it
 shares gaze with foveated rendering (port 9020 and the gaze shared memory, the SteamVR
 driver and the OpenXR layer; osc/foveation_gaze_sender.py). On Windows the per-game
-panel (settings/dfr_panel.py) sits under it and is hidden while the switch is off.
+panel (settings/dfr_panel.py) sits under it and is hidden while the switch is off; on
+Linux the same panel shows OpenXR games only.
 """
 
 import sys
@@ -34,7 +35,7 @@ class FoveationSettingsModule(BaseSettingsModule):
         switch = ttk.Checkbutton(parent, text=tr("dfr.support"), variable=var)
         switch.pack(anchor="w", padx=8, pady=(6, 2))
         attach_tooltip(switch, tr("dfr.support_tip"))
-        if sys.platform != "win32" or self.main_config is None:
+        if not (sys.platform == "win32" or sys.platform.startswith("linux")) or self.main_config is None:
             return
 
         from ovr.dfr import dfr_controller

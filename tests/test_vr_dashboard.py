@@ -368,6 +368,7 @@ def controller(tmp_path, dashboard=True, complete=True):
         tracking=lambda exe: "",
         is_active=lambda pid: True,
         module_loaded=lambda pid, dll: dll in ("d3d11.dll", "openvr_api.dll"),
+        xr_apps=lambda: [],
     )
     c.monitors = []
     c._ensure_monitor = c.monitors.append
@@ -413,7 +414,8 @@ def test_other_platforms_get_the_panel_without_foveated_rendering(tmp_path, monk
     c = controller(tmp_path)
     c.registry = None  # as on Linux: no FR-Utility registry, so no injection
     monkeypatch.setattr(dfr.sys, "platform", "linux")
-    assert c.tick().state == dfr.UNSUPPORTED and c.monitors[-1] is True
+    # Linux shows OpenXR games (ovr/xr_apps.py), but has no injection switch for the dashboard.
+    assert c.tick().state == dfr.NO_GAME and c.monitors[-1] is True
     assert c._monitor_socket.lines[-1]["dfr_supported"] is False
 
 

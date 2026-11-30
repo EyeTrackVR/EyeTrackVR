@@ -2,9 +2,10 @@
 Install EyeTrackVR's OpenXR API layer (native/openxr_layer/) as an implicit layer, or remove it.
 
 The layer gives OpenXR runtimes without eye tracking (Monado, WiVRn, VDXR, WMR, ...)
-XR_EXT_eye_gaze_interaction, fed by EyeTrackVR's gaze shared memory. It steps aside on
-runtimes that already offer the extension (SteamVR with EyeTrackVR's driver), so it is safe
-to have installed. It is installed only while "Foveated rendering support" is on; games pick it
+XR_EXT_eye_gaze_interaction, fed by EyeTrackVR's gaze shared memory, including runtimes that
+list the extension without a tracker behind it (VDXR on headsets without eye tracking). It steps
+aside when the runtime reports working eye gaze (SteamVR with EyeTrackVR's driver, a Quest Pro on
+VDXR), so it is safe to have installed. It is installed only while "Foveated rendering support" is on; games pick it
 up the next time they start.
 
 Per user, no admin rights:

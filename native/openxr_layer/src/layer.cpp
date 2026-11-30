@@ -3,11 +3,19 @@
 // shared memory (native/sdk/eyetrackvr_gaze.h). Portable: no graphics API, no hooking library.
 //
 // It stays out of the way unless the app enables XR_EXT_eye_gaze_interaction and the runtime
-// below doesn't already offer it. Then it:
-//   - hides the extension from the runtime and answers supportsEyeGazeInteraction itself,
-//   - takes the /interaction_profiles/ext/eye_gaze_interaction bindings and the /user/eyes_ext
-//     subaction path, which the runtime would reject,
+// below doesn't already have working eye gaze. Then it:
+//   - answers supportsEyeGazeInteraction itself,
 //   - locates gaze pose action spaces as  head (VIEW) pose * gaze rotation * poseInActionSpace.
+// Two cases:
+//   - Runtime without the extension (Monado, WiVRn, ...): the layer hides the extension from the
+//     runtime and takes the /interaction_profiles/ext/eye_gaze_interaction bindings and the
+//     /user/eyes_ext subaction path, which the runtime would reject.
+//   - Runtime that lists the extension but reports supportsEyeGazeInteraction = false (VDXR on a
+//     headset without eye tracking, SteamVR without a gaze driver) or fakes it (WMR): the runtime
+//     keeps the extension and the bindings; the layer overrides the gaze results.
+//
+// It also adds the extension to xrEnumerateInstanceExtensionProperties as layers above it see it,
+// so a layer such as Quad-Views-Foveated, which probes the chain below itself, enables it.
 //
 // One instance at a time is served; a second concurrent instance is passed straight through.
 
@@ -39,6 +47,7 @@
 #include <openxr/openxr_platform.h>
 
 #include "gaze_source.h"
+#include "status.h"
 
 #if defined(_WIN32)
 #define LAYER_EXPORT extern "C" __declspec(dllexport)
@@ -133,6 +142,7 @@ namespace {
         PFN_xrGetCurrentInteractionProfile GetCurrentInteractionProfile{};
         PFN_xrEnumerateBoundSourcesForAction EnumerateBoundSourcesForAction{};
         PFN_xrGetInputSourceLocalizedName GetInputSourceLocalizedName{};
+        PFN_xrCreateActionSet CreateActionSet{};
 #ifdef _WIN32
         PFN_xrConvertWin32PerformanceCounterToTimeKHR ConvertTime{};
 #else
@@ -148,6 +158,13 @@ namespace {
     struct InstanceState {
         XrInstance instance{XR_NULL_HANDLE};
         Next next;
+        // The runtime lists the extension, so it keeps it enabled and accepts its paths.
+        bool runtimeHasExtension{false};
+        // The runtime's own eye gaze works (it said so in xrGetSystemProperties); the layer then
+        // passes gaze through. Only possible when runtimeHasExtension.
+        bool runtimeGaze{false};
+        bool runtimeGazeKnown{false};
+        bool force{false};
         XrPath profile{}, userPath{}, gazePose{}, gazeComponent{};
         std::unordered_set<XrAction> gazeActions;            // bound through the eye gaze profile
         std::unordered_set<XrAction> eyesSubactionActions;   // created with /user/eyes_ext
@@ -158,11 +175,26 @@ namespace {
 #ifdef _WIN32
         int64_t qpcFrequency{1};
 #endif
+        // Status report (status.h). Quad-Views-Foveated is recognised by its action set's name.
+        std::string statusKey;
+        etvr_status::AppReport report;
+        int64_t lastStatusMs{0};
+        XrActionSet qvfActionSet{XR_NULL_HANDLE};
+        std::unordered_set<XrAction> qvfActions;
     };
+
+    constexpr const char* kQvfActionSetName = "quad_views_foveated_eye_tracker";
+    constexpr int64_t kStatusIntervalMs = 1000; // gaze read counters, at most this often
 
     std::mutex g_mutex;
     InstanceState* g_state = nullptr; // the one served instance
-    std::unordered_map<XrInstance, PFN_xrGetInstanceProcAddr> g_passthrough;
+
+    struct Passthrough {
+        PFN_xrGetInstanceProcAddr gipa{};
+        PFN_xrDestroyInstance destroy{};
+        std::string statusKey;
+    };
+    std::unordered_map<XrInstance, Passthrough> g_passthrough;
 
     template <typename T>
     void load(PFN_xrGetInstanceProcAddr gipa, XrInstance instance, const char* name, T& fn) {
@@ -171,8 +203,49 @@ namespace {
             fn = reinterpret_cast<T>(f);
     }
 
+    // Whether the layer answers gaze queries (false: the runtime's own eye gaze is used).
+    bool overriding(const InstanceState& s) {
+        return s.force || !s.runtimeGaze;
+    }
+
     bool isGazeAction(InstanceState& s, XrAction action) {
-        return s.gazeActions.count(action) != 0;
+        return overriding(s) && s.gazeActions.count(action) != 0;
+    }
+
+    // Queue this instance's status report (no I/O here: status.h's thread writes it).
+    void postStatus(InstanceState& s) {
+        if (s.statusKey.empty())
+            return;
+        s.report.gazeSource = overriding(s) ? "etvr" : "runtime";
+        s.report.gazePublished = s.gaze.published();
+        s.lastStatusMs = etvr_status::unixMs();
+        etvr_status::post(s.statusKey, s.report);
+    }
+
+    // Asks a runtime that lists the extension whether its eye gaze actually works. Called from
+    // xrGetSystemProperties and, for apps that skip that, xrCreateSession.
+    void learnRuntimeGaze(InstanceState& s, bool supported, const char* systemName) {
+        if (!s.runtimeHasExtension || s.runtimeGazeKnown)
+            return;
+        // WMR lists the extension and reports support, but there is no eye tracker behind it on PC.
+        const bool wmr = systemName && std::strstr(systemName, "Windows Mixed Reality");
+        s.runtimeGaze = supported && !wmr;
+        s.runtimeGazeKnown = true;
+        if (systemName)
+            s.report.system = systemName;
+        postStatus(s);
+        Log("runtime eye gaze %s", !s.runtimeGaze ? "unavailable; serving EyeTrackVR gaze"
+                                   : s.force      ? "works, but ETVR_GAZE_LAYER_FORCE is set; serving EyeTrackVR gaze"
+                                                  : "works; passing it through");
+    }
+
+    void probeRuntimeGaze(InstanceState& s, XrSystemId system) {
+        if (!s.runtimeHasExtension || s.runtimeGazeKnown || !s.next.GetSystemProperties)
+            return;
+        XrSystemEyeGazeInteractionPropertiesEXT eye{XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
+        XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES, &eye};
+        if (XR_SUCCEEDED(s.next.GetSystemProperties(s.instance, system, &props)))
+            learnRuntimeGaze(s, eye.supportsEyeGazeInteraction == XR_TRUE, props.systemName);
     }
 
     // EyeTrackVR's camera capture time as an XrTime, or 0 if the runtime can't convert times.
@@ -243,6 +316,13 @@ namespace {
         if ((a & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) && (b & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
             location->pose = compose(invert(baseInView), spaceInView);
             location->locationFlags = a & b;
+            const auto gazeSpace = s.actionSpaces.find(involvesGaze(s, space) ? space : base);
+            const bool forQvf = gazeSpace != s.actionSpaces.end() && s.qvfActions.count(gazeSpace->second.first);
+            const bool first = !s.report.qvfGazeReads && !s.report.appGazeReads;
+            (forQvf ? s.report.qvfGazeReads : s.report.appGazeReads)++;
+            s.report.lastGazeUnixMs = etvr_status::unixMs();
+            if (first || s.report.lastGazeUnixMs - s.lastStatusMs >= kStatusIntervalMs)
+                postStatus(s);
         }
         for (auto* p = static_cast<XrBaseOutStructure*>(location->next); p; p = p->next) {
             if (p->type == XR_TYPE_EYE_GAZE_SAMPLE_TIME_EXT)
@@ -268,15 +348,64 @@ namespace {
             if (!g_state || g_state->instance != instance)
                 return XR_ERROR_HANDLE_INVALID;
             destroy = g_state->next.DestroyInstance;
+            etvr_status::remove(g_state->statusKey);
             delete g_state;
             g_state = nullptr;
         }
+        etvr_status::release(); // outside the lock: it may wait for the writer thread
         Log("instance destroyed");
         return destroy(instance);
     }
 
+    XrResult XRAPI_CALL passthrough_xrDestroyInstance(XrInstance instance) {
+        Passthrough p;
+        {
+            std::lock_guard lock(g_mutex);
+            auto it = g_passthrough.find(instance);
+            if (it == g_passthrough.end())
+                return XR_ERROR_HANDLE_INVALID;
+            p = it->second;
+            g_passthrough.erase(it);
+            etvr_status::remove(p.statusKey);
+        }
+        etvr_status::release();
+        return p.destroy ? p.destroy(instance) : XR_ERROR_FUNCTION_UNSUPPORTED;
+    }
+
+    XrResult XRAPI_CALL hook_xrCreateActionSet(XrInstance instance, const XrActionSetCreateInfo* info, XrActionSet* set) {
+        STATE_OR(XR_ERROR_HANDLE_INVALID);
+        const XrResult result = s.next.CreateActionSet(instance, info, set);
+        if (XR_SUCCEEDED(result) && info && !std::strncmp(info->actionSetName, kQvfActionSetName, XR_MAX_ACTION_SET_NAME_SIZE)) {
+            // Quad-Views-Foveated only creates it when the game asked for quad views and eye
+            // gaze is supported: it is about to read gaze for its foveated inset.
+            s.qvfActionSet = *set;
+            s.report.qvf = true;
+            Log("Quad-Views-Foveated is using eye gaze");
+            postStatus(s);
+        }
+        return result;
+    }
+
     XrResult XRAPI_CALL hook_xrGetSystemProperties(XrInstance instance, XrSystemId system, XrSystemProperties* props) {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
+        if (s.runtimeHasExtension) {
+            const XrResult result = s.next.GetSystemProperties(instance, system, props);
+            if (XR_FAILED(result))
+                return result;
+            for (auto* p = reinterpret_cast<XrBaseOutStructure*>(props->next); p; p = p->next) {
+                if (p->type != XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT)
+                    continue;
+                auto* eye = reinterpret_cast<XrSystemEyeGazeInteractionPropertiesEXT*>(p);
+                learnRuntimeGaze(s, eye->supportsEyeGazeInteraction == XR_TRUE, props->systemName);
+                if (overriding(s)) {
+                    eye->supportsEyeGazeInteraction = s.gaze.published() ? XR_TRUE : XR_FALSE;
+                    Log("supportsEyeGazeInteraction = %d", int(eye->supportsEyeGazeInteraction));
+                }
+                s.report.supportsReported = eye->supportsEyeGazeInteraction == XR_TRUE;
+                postStatus(s);
+            }
+            return result;
+        }
         // Take our struct out of the chain: the runtime doesn't know the extension.
         XrSystemEyeGazeInteractionPropertiesEXT* eye = nullptr;
         XrBaseOutStructure* before = nullptr;
@@ -289,18 +418,33 @@ namespace {
             }
         }
         const XrResult result = s.next.GetSystemProperties(instance, system, props);
+        if (XR_SUCCEEDED(result) && s.report.system.empty()) {
+            s.report.system.assign(props->systemName, strnlen(props->systemName, XR_MAX_SYSTEM_NAME_SIZE));
+            postStatus(s);
+        }
         if (eye) {
             before->next = reinterpret_cast<XrBaseOutStructure*>(eye);
             // Only while EyeTrackVR publishes gaze, so apps without it keep their usual path.
             eye->supportsEyeGazeInteraction = s.gaze.published() ? XR_TRUE : XR_FALSE;
             Log("supportsEyeGazeInteraction = %d", int(eye->supportsEyeGazeInteraction));
+            s.report.supportsReported = eye->supportsEyeGazeInteraction == XR_TRUE;
+            postStatus(s);
         }
         return result;
     }
 
+    XrResult createAction(InstanceState& s, XrActionSet set, const XrActionCreateInfo* info, XrAction* action);
+
     XrResult XRAPI_CALL hook_xrCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction* action) {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
-        if (!info || !info->subactionPaths)
+        const XrResult result = createAction(s, set, info, action);
+        if (XR_SUCCEEDED(result) && set != XR_NULL_HANDLE && set == s.qvfActionSet)
+            s.qvfActions.insert(*action);
+        return result;
+    }
+
+    XrResult createAction(InstanceState& s, XrActionSet set, const XrActionCreateInfo* info, XrAction* action) {
+        if (!info || !info->subactionPaths || s.runtimeHasExtension)
             return s.next.CreateAction(set, info, action);
         // The runtime would reject /user/eyes_ext as a top level path.
         std::vector<XrPath> kept;
@@ -326,6 +470,7 @@ namespace {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
         s.gazeActions.erase(action);
         s.eyesSubactionActions.erase(action);
+        s.qvfActions.erase(action);
         return s.next.DestroyAction(action);
     }
 
@@ -337,9 +482,15 @@ namespace {
         std::unordered_set<XrAction> actions;
         for (uint32_t i = 0; i < suggested->countSuggestedBindings; i++) {
             const XrActionSuggestedBinding& b = suggested->suggestedBindings[i];
-            if (b.binding != s.gazePose && b.binding != s.gazeComponent)
+            if (b.binding != s.gazePose && b.binding != s.gazeComponent && !s.runtimeHasExtension)
                 return XR_ERROR_PATH_UNSUPPORTED;
             actions.insert(b.action);
+        }
+        if (s.runtimeHasExtension) {
+            // The runtime validates and keeps them too (its own gaze, if it has any, needs them).
+            const XrResult result = s.next.SuggestInteractionProfileBindings(instance, suggested);
+            if (XR_FAILED(result))
+                return result;
         }
         // A later suggestion for the same profile replaces the earlier one.
         s.gazeActions = std::move(actions);
@@ -352,6 +503,7 @@ namespace {
         const XrResult result = s.next.CreateSession(instance, info, session);
         if (XR_FAILED(result))
             return result;
+        probeRuntimeGaze(s, info->systemId);
         XrReferenceSpaceCreateInfo view{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
         view.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
         view.poseInReferenceSpace = kIdentity;
@@ -396,7 +548,7 @@ namespace {
         if (!info)
             return s.next.CreateActionSpace(session, info, space);
         XrActionSpaceCreateInfo copy = *info;
-        if (copy.subactionPath == s.userPath)
+        if (copy.subactionPath == s.userPath && !s.runtimeHasExtension)
             copy.subactionPath = XR_NULL_PATH; // stripped at xrCreateAction too
         const XrResult result = s.next.CreateActionSpace(session, &copy, space);
         if (XR_SUCCEEDED(result)) {
@@ -468,7 +620,7 @@ namespace {
             return s.next.GetActionStatePose(session, info, state);
         XrActionStateGetInfo copy = *info;
         const bool eyesSubaction = copy.subactionPath == s.userPath;
-        if (eyesSubaction)
+        if (eyesSubaction && !s.runtimeHasExtension)
             copy.subactionPath = XR_NULL_PATH;
         const XrResult result = s.next.GetActionStatePose(session, &copy, state);
         if (XR_SUCCEEDED(result) && isGazeAction(s, info->action) &&
@@ -487,7 +639,7 @@ namespace {
     XrResult XRAPI_CALL hook_xrGetCurrentInteractionProfile(XrSession session, XrPath topLevelUserPath,
                                                            XrInteractionProfileState* state) {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
-        if (topLevelUserPath != s.userPath || !state)
+        if (topLevelUserPath != s.userPath || !state || !overriding(s))
             return s.next.GetCurrentInteractionProfile(session, topLevelUserPath, state);
         state->interactionProfile = s.gazeActions.empty() ? XR_NULL_PATH : s.profile;
         return XR_SUCCESS;
@@ -507,7 +659,8 @@ namespace {
         if (runtimeCount)
             s.next.EnumerateBoundSourcesForAction(session, info, runtimeCount, &runtimeCount, all.data());
         all.resize(runtimeCount);
-        all.push_back(s.gazePose);
+        if (std::find(all.begin(), all.end(), s.gazePose) == all.end())
+            all.push_back(s.gazePose);
         *count = uint32_t(all.size());
         if (capacity == 0)
             return XR_SUCCESS;
@@ -520,7 +673,7 @@ namespace {
     XrResult XRAPI_CALL hook_xrGetInputSourceLocalizedName(XrSession session, const XrInputSourceLocalizedNameGetInfo* info,
                                                           uint32_t capacity, uint32_t* count, char* buffer) {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
-        if (!info || !count || info->sourcePath != s.gazePose)
+        if (!info || !count || info->sourcePath != s.gazePose || !overriding(s))
             return s.next.GetInputSourceLocalizedName(session, info, capacity, count, buffer);
         std::string name;
         if (info->whichComponents & XR_INPUT_SOURCE_LOCALIZED_NAME_USER_PATH_BIT)
@@ -549,6 +702,7 @@ namespace {
         HOOK(xrDestroyInstance),
         HOOK(xrGetSystemProperties),
         HOOK(xrCreateAction),
+        HOOK(xrCreateActionSet),
         HOOK(xrDestroyAction),
         HOOK(xrSuggestInteractionProfileBindings),
         HOOK(xrCreateSession),
@@ -565,7 +719,63 @@ namespace {
         HOOK(xrGetInputSourceLocalizedName),
     };
 
+    // The next layer's (or runtime's) xrEnumerateInstanceExtensionProperties. The loader answers
+    // apps itself, adding the extension from our manifest; this is for layers above us, which
+    // ask the chain directly (Quad-Views-Foveated does, through a throwaway instance).
+    PFN_xrEnumerateInstanceExtensionProperties g_nextEnumerate = nullptr;
+
+    XrResult XRAPI_CALL layer_xrEnumerateInstanceExtensionProperties(const char* layerName, uint32_t capacity,
+                                                                     uint32_t* count, XrExtensionProperties* props) {
+        PFN_xrEnumerateInstanceExtensionProperties next;
+        {
+            std::lock_guard lock(g_mutex);
+            next = g_nextEnumerate;
+        }
+        if (!count)
+            return XR_ERROR_VALIDATION_FAILURE;
+        const XrExtensionProperties ours{XR_TYPE_EXTENSION_PROPERTIES, nullptr, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME, 1};
+        std::vector<XrExtensionProperties> all;
+        if (layerName && !std::strcmp(layerName, kLayerName)) {
+            all.push_back(ours);
+        } else {
+            if (!next)
+                return XR_ERROR_RUNTIME_FAILURE;
+            uint32_t n = 0;
+            XrResult r = next(layerName, 0, &n, nullptr);
+            if (XR_FAILED(r))
+                return r;
+            all.assign(n, {XR_TYPE_EXTENSION_PROPERTIES});
+            if (n && XR_FAILED(r = next(layerName, n, &n, all.data())))
+                return r;
+            all.resize(n);
+            const bool listed = std::any_of(all.begin(), all.end(), [](const XrExtensionProperties& p) {
+                return !std::strcmp(p.extensionName, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+            });
+            if (!layerName && !listed)
+                all.push_back(ours);
+        }
+        *count = uint32_t(all.size());
+        if (capacity == 0)
+            return XR_SUCCESS;
+        if (!props)
+            return XR_ERROR_VALIDATION_FAILURE;
+        if (capacity < all.size())
+            return XR_ERROR_SIZE_INSUFFICIENT;
+        for (size_t i = 0; i < all.size(); i++) {
+            props[i].extensionVersion = all[i].extensionVersion;
+            std::memcpy(props[i].extensionName, all[i].extensionName, XR_MAX_EXTENSION_NAME_SIZE);
+        }
+        return XR_SUCCESS;
+    }
+
     XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* function) {
+        if (name && function && !std::strcmp(name, "xrEnumerateInstanceExtensionProperties")) {
+            std::lock_guard lock(g_mutex);
+            if (g_nextEnumerate) {
+                *function = reinterpret_cast<PFN_xrVoidFunction>(layer_xrEnumerateInstanceExtensionProperties);
+                return XR_SUCCESS;
+            }
+        }
         PFN_xrGetInstanceProcAddr next = nullptr;
         bool served = false;
         {
@@ -574,14 +784,20 @@ namespace {
                 next = g_state->next.GetInstanceProcAddr;
                 served = true;
             } else if (auto it = g_passthrough.find(instance); it != g_passthrough.end()) {
-                next = it->second;
+                next = it->second.gipa;
             }
         }
         if (!next)
             return XR_ERROR_HANDLE_INVALID;
         const XrResult result = next(instance, name, function);
-        if (!served || XR_FAILED(result))
+        if (XR_FAILED(result))
             return result;
+        if (!served) {
+            // Pass-through instances only report that they exist (status.h).
+            if (!std::strcmp(name, "xrDestroyInstance"))
+                *function = reinterpret_cast<PFN_xrVoidFunction>(passthrough_xrDestroyInstance);
+            return result;
+        }
         for (const Hook& h : kHooks) {
             if (!std::strcmp(name, h.name)) {
                 *function = h.fn;
@@ -606,12 +822,49 @@ namespace {
                            [&](const XrExtensionProperties& p) { return !std::strcmp(p.extensionName, extension); });
     }
 
+    // What every status report starts with: the app, its graphics API and the runtime.
+    etvr_status::AppReport baseReport(const XrInstanceCreateInfo* info, PFN_xrGetInstanceProcAddr nextGipa,
+                                      XrInstance instance) {
+        etvr_status::AppReport r;
+        r.exe = etvr_status::currentExePath();
+        r.app.assign(info->applicationInfo.applicationName,
+                     strnlen(info->applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE));
+        r.engine.assign(info->applicationInfo.engineName, strnlen(info->applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE));
+        static const std::pair<const char*, const char*> kGraphics[] = {
+            {"XR_KHR_D3D11_enable", "d3d11"},     {"XR_KHR_D3D12_enable", "d3d12"},
+            {"XR_KHR_vulkan_enable2", "vulkan"},  {"XR_KHR_vulkan_enable", "vulkan"},
+            {"XR_KHR_opengl_enable", "opengl"},   {"XR_MND_headless", "headless"},
+        };
+        for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
+            const char* e = info->enabledExtensionNames[i];
+            for (const auto& [extension, api] : kGraphics)
+                if (r.graphics.empty() && !std::strcmp(e, extension))
+                    r.graphics = api;
+            r.eyeGazeEnabled |= !std::strcmp(e, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+            r.quadViewsRequested |= !std::strcmp(e, "XR_VARJO_quad_views");
+        }
+        PFN_xrGetInstanceProperties properties = nullptr;
+        load(nextGipa, instance, "xrGetInstanceProperties", properties);
+        XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
+        if (properties && XR_SUCCEEDED(properties(instance, &ip)))
+            r.runtime.assign(ip.runtimeName, strnlen(ip.runtimeName, XR_MAX_RUNTIME_NAME_SIZE));
+        r.gazeSource = "none";
+        return r;
+    }
+
     XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* info,
                                                        const XrApiLayerCreateInfo* layerInfo,
                                                        XrInstance* instance) {
         if (!layerInfo || !layerInfo->nextInfo)
             return XR_ERROR_INITIALIZATION_FAILED;
         PFN_xrGetInstanceProcAddr nextGipa = layerInfo->nextInfo->nextGetInstanceProcAddr;
+        {
+            PFN_xrEnumerateInstanceExtensionProperties enumerate = nullptr;
+            load(nextGipa, XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", enumerate);
+            std::lock_guard lock(g_mutex);
+            if (enumerate)
+                g_nextEnumerate = enumerate;
+        }
 
         // Hand the next layer (or the runtime) the rest of the chain.
         XrApiLayerCreateInfo nextLayerInfo = *layerInfo;
@@ -622,7 +875,9 @@ namespace {
             appWantsGaze |= !std::strcmp(info->enabledExtensionNames[i], XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
         const bool force = std::getenv("ETVR_GAZE_LAYER_FORCE") != nullptr;
         const bool runtimeHasGaze = runtimeHasExtension(nextGipa, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
-        bool serve = appWantsGaze && (!runtimeHasGaze || force);
+        // Served even when the runtime lists the extension: whether its gaze works is only known
+        // from xrGetSystemProperties (VDXR lists it on every headset).
+        bool serve = appWantsGaze;
         {
             std::lock_guard lock(g_mutex);
             if (serve && g_state) {
@@ -634,12 +889,17 @@ namespace {
         if (!serve) {
             const XrResult result = layerInfo->nextInfo->nextCreateApiLayerInstance(info, &nextLayerInfo, instance);
             if (XR_SUCCEEDED(result)) {
+                Passthrough p;
+                p.gipa = nextGipa;
+                load(nextGipa, *instance, "xrDestroyInstance", p.destroy);
+                p.statusKey = etvr_status::newKey();
+                const etvr_status::AppReport report = baseReport(info, nextGipa, *instance);
+                etvr_status::acquire();
+                etvr_status::post(p.statusKey, report);
                 std::lock_guard lock(g_mutex);
-                g_passthrough[*instance] = nextGipa;
+                g_passthrough[*instance] = std::move(p);
             }
-            Log("pass-through (%s)", !appWantsGaze ? "app does not use eye gaze"
-                                     : runtimeHasGaze ? "runtime has eye gaze; set ETVR_GAZE_LAYER_FORCE=1 to override"
-                                                      : "second instance");
+            Log("pass-through (%s)", !appWantsGaze ? "app does not use eye gaze" : "second instance");
             return result;
         }
 
@@ -666,6 +926,8 @@ namespace {
 
         auto* s = new InstanceState;
         s->instance = *instance;
+        s->runtimeHasExtension = runtimeHasGaze;
+        s->force = force;
         Next& n = s->next;
         n.GetInstanceProcAddr = nextGipa;
         load(nextGipa, *instance, "xrDestroyInstance", n.DestroyInstance);
@@ -687,6 +949,7 @@ namespace {
         load(nextGipa, *instance, "xrGetCurrentInteractionProfile", n.GetCurrentInteractionProfile);
         load(nextGipa, *instance, "xrEnumerateBoundSourcesForAction", n.EnumerateBoundSourcesForAction);
         load(nextGipa, *instance, "xrGetInputSourceLocalizedName", n.GetInputSourceLocalizedName);
+        load(nextGipa, *instance, "xrCreateActionSet", n.CreateActionSet);
         if (timeAvailable) {
 #ifdef _WIN32
             load(nextGipa, *instance, "xrConvertWin32PerformanceCounterToTimeKHR", n.ConvertTime);
@@ -702,10 +965,16 @@ namespace {
         n.StringToPath(*instance, kGazePose, &s->gazePose);
         n.StringToPath(*instance, kGazeComponent, &s->gazeComponent);
 
+        s->statusKey = etvr_status::newKey();
+        s->report = baseReport(info, nextGipa, *instance);
+        s->report.eyeGazeEnabled = true;
+        etvr_status::acquire();
         std::lock_guard lock(g_mutex);
         g_state = s;
-        Log("serving XR_EXT_eye_gaze_interaction from EyeTrackVR (gaze %s, sample times %s)",
-            s->gaze.published() ? "published" : "not published yet", n.ConvertTime ? "converted" : "approximate");
+        postStatus(*s);
+        Log("serving XR_EXT_eye_gaze_interaction from EyeTrackVR (runtime %s the extension, gaze %s, sample times %s)",
+            runtimeHasGaze ? "lists" : "lacks", s->gaze.published() ? "published" : "not published yet",
+            n.ConvertTime ? "converted" : "approximate");
         return result;
     }
 
