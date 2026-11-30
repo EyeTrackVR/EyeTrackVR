@@ -89,6 +89,58 @@ class TimedMedian:
         return float(np.median([v for _, v in items]))
 
 
+# Pupil dilation head (ETVR exports from 112926 on): a second ONNX output named
+# "pupil" = [pupil_l, pupil_r], each 0 (constricted) .. 1 (dilated). The export
+# stamps the scale as pupil_scale "pupil-over-iris-diameter;0=0.15;1=0.70".
+# Models without the output report None and the app keeps its old dilation.
+PUPIL_OUTPUT_NAME = "pupil"
+# Pupil size changes over hundreds of milliseconds, far slower than gaze, so it
+# gets its own fixed smoothing (the slider is tuned for gaze/lids): a median to
+# drop single-frame spikes, then a One-Euro at ~1 Hz that speeds up a little on
+# a real light response.
+_PUPIL_MEDIAN_WINDOW = 9
+_PUPIL_MIN_CUTOFF = 1.0
+_PUPIL_BETA = 2.0
+# Raw model eyelid below this: the lid covers too much of the pupil to read its
+# size, so the last real value is held (a blink must not read as constriction).
+PUPIL_LID_HOLD = 0.25
+
+
+def pupil_output_index(session) -> int | None:
+    """Index of the pupil output in *session*'s outputs, or None without one."""
+    for i, output in enumerate(session.get_outputs()):
+        if output.name == PUPIL_OUTPUT_NAME:
+            return i
+    return None
+
+
+class PupilFilter:
+    """One eye's pupil dilation: median + One-Euro at fixed settings, holding
+    the last value while the eye is unusable (black sentinel, closed lid)."""
+
+    def __init__(self):
+        self._median = TimedMedian(_PUPIL_MEDIAN_WINDOW)
+        self._filter = None
+        self.value: float | None = None
+
+    def __call__(self, raw, usable: bool, now: float) -> float | None:
+        if raw is None or not usable or not np.isfinite(raw):
+            return self.value
+        x = float(np.clip(raw, 0.0, 1.0))
+        x = self._median(x, now)
+        if self._filter is None:
+            self._filter = OneEuroFilter(
+                np.array([x], dtype=np.float32),
+                min_cutoff=_PUPIL_MIN_CUTOFF,
+                beta=_PUPIL_BETA,
+                step_s=NEXT_FILTER_STEP_S,
+            )
+            self.value = x
+        else:
+            self.value = float(np.clip(self._filter(np.array([x], dtype=np.float32))[0], 0.0, 1.0))
+        return self.value
+
+
 # A NEXT model is picked by two settings: the headset (HMD) it was trained for
 # and its size. The headset selects the matching NEXT export family.
 HMD_TYPES = ("ETVR", "BSB", "PSVR")
@@ -103,7 +155,7 @@ DEFAULT_MODEL_VARIANT = "ETVR"
 #   LARGE  NEXT_LARGE_<HMD>_<DATE>.onnx   MobileNetV3-Large, 3.85M
 #   XL     NEXT_XL_<HMD>_<DATE>.onnx      EfficientNet-B0, 5.17M (ETVR, BSB)
 # <DATE> is MODEL_DATE, the training run the shipped exports come from.
-MODEL_DATE = "111526"
+MODEL_DATE = "112926"
 MODEL_SIZES = ("LITE", "NORMAL", "LARGE", "XL")
 DEFAULT_MODEL_SIZE = "NORMAL"
 # Files tried per size, in order; the first one on disk wins. PSVR has no XL,
@@ -216,6 +268,11 @@ class NEXT_cls:
         # Normally Hybrid uses the shared coordinator. This per-eye fallback
         # must also honor the Hybrid contract if a shared session is unavailable.
         self.hybrid = meta.get("hybrid") == "per-eye-gaze"
+        # Pupil dilation head (see PUPIL_OUTPUT_NAME); only a Hybrid export
+        # says which slot is this eye's.
+        self._pupil_index = pupil_output_index(ort_session) if self.hybrid else None
+        self._pupil_filter = PupilFilter()
+        self.last_pupil = None
 
         # Temporal exports stack T frames channel-wise (oldest -> newest,
         # `frame_stride` camera frames apart) and declare it in the metadata.
@@ -323,6 +380,10 @@ class NEXT_cls:
             base = 0 if self.eye_id == EyeId.LEFT else 3
             # Same gaze-Y convention as the shared Hybrid/stereo runner.
             raw = np.concatenate((raw[base : base + 3], [raw[6], raw[7] * SHARED_GAZE_Y_SIGN]))
+        pupil_index = getattr(self, "_pupil_index", None)
+        if pupil_index is not None and pupil_index < len(result):
+            pupil_raw = float(result[pupil_index][0][0 if self.eye_id == EyeId.LEFT else 1])
+            self.last_pupil = self._pupil_filter(pupil_raw, float(raw[1]) >= PUPIL_LID_HOLD, time.perf_counter())
 
         # Gaze straight from the model, before any filtering: foveated
         # rendering wants it unsmoothed (see EyeInfo.dfr_x).
@@ -362,6 +423,12 @@ class External_Run_NEXT:
     def raw_gaze(self):
         """(gaze_x, gaze_y) of the last run() before median and One-Euro filtering, or None."""
         return getattr(self.algo, "last_raw_gaze", None)
+
+    @property
+    def pupil(self):
+        """Filtered pupil dilation (0 constricted .. 1 dilated) of the last
+        run(), or None when the model has no pupil output."""
+        return getattr(self.algo, "last_pupil", None)
 
     def reset_history(self):
         """Drop the temporal frame stack (see NEXT_cls.reset_history)."""

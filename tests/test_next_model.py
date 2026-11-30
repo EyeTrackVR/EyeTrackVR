@@ -95,21 +95,21 @@ def test_setup_auto_variants_exclude_psvr():
 @pytest.mark.parametrize("base", ["ETVR", "BSB", "PSVR"])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base):
     for variant, name in (
-        (base, f"NEXT_{base}_111526.onnx"),
-        (base + " LITE", f"NEXT_{base}_111526.fp16.onnx"),
-        (base + " LARGE", f"NEXT_LARGE_{base}_111526.onnx"),
+        (base, f"NEXT_{base}_112926.onnx"),
+        (base + " LITE", f"NEXT_{base}_112926.fp16.onnx"),
+        (base + " LARGE", f"NEXT_LARGE_{base}_112926.onnx"),
     ):
         assert variant in MODEL_VARIANTS
         expected = f"assets/models/{name}"
         assert model_file_for_variant(variant) == expected
         assert stereo_model_file(variant) == expected
     # Tobii shares the PSVR family (trained on the Tobii dataset).
-    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_111526.onnx"
+    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_112926.onnx"
 
 
 @pytest.mark.parametrize("base", ["ETVR", "BSB"])
 def test_xl_uses_the_xl_export(base):
-    assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_111526.onnx"
+    assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_112926.onnx"
 
 
 def test_every_size_resolves_to_a_shipped_file():
