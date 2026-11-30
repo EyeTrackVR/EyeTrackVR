@@ -29,6 +29,9 @@ E2E_ETVR_Stereo/src/export_onnx_stereo.py):
                     expressions sigmoid [0,1] (per eye); gaze tanh [-1,1] (shared).
   metadata        : missing_eye='black-frame', camera_timing='independent-latest',
                     gaze_y_axis='down'|'up', temporal_frames, frame_stride.
+  ETVR exports from 112926 on add a second output 'pupil' : float32 [1, 2] =
+                    [pupil_l, pupil_r], 0 constricted .. 1 dilated (see
+                    next_model.PUPIL_OUTPUT_NAME); other exports have none.
   Hybrid appends four monocular gaze values at [8:12]. The default tracker
   consumes [0:8], preserving shared gaze and per-eye expressions; [8:12] is
   smoothed separately for the opt-in per-eye gaze modes (next_eye_gaze).
@@ -75,8 +78,11 @@ from eye import EyeId
 from frame_eye import is_steam_frame
 from next_model import (
     NEXT_FILTER_STEP_S,
+    PUPIL_LID_HOLD,
     SHARED_GAZE_Y_SIGN,
+    PupilFilter,
     TimedMedian,
+    pupil_output_index,
     model_file_for_variant,
     split_variant,
 )
@@ -229,6 +235,7 @@ class NEXT_Stereo_cls:
         if model_input.shape[1] != 6 * self.temporal_frames or output_size not in (8, 12):
             raise ValueError("NEXT shared model requires 6*T input channels and 8 or 12 outputs")
         self.supports_single_eye = meta.get("hybrid") == "per-eye-gaze" and output_size == 12
+        self.pupil_index = pupil_output_index(ort_session)
         self.gaze_space = meta.get("gaze_space", "norm")
         # Gaze Y is normalized to the app's convention, which is whatever the
         # deployed mono NEXT exports do (they carry no axis stamp, and their
@@ -287,6 +294,9 @@ class NEXT_Stereo_cls:
         self.last_raw_eye_gaze = None
         self.last_dfr_gaze = None
         self.last_dfr_eye_gaze = None
+        self._pupil_filters = {EyeId.LEFT: PupilFilter(), EyeId.RIGHT: PupilFilter()}
+        self.last_raw_pupil = None
+        self.last_pupil = None
 
     # Overlay positions unless the export says otherwise (see GAZE_SPACE_TAN).
     gaze_space = "norm"
@@ -325,13 +335,17 @@ class NEXT_Stereo_cls:
         return frame.thumb
 
     def forward(self, x: np.ndarray) -> np.ndarray:
-        """Raw 8- or 12-vector for one prepared [1, 6*T, H, W] input."""
+        """Raw 8- or 12-vector for one prepared [1, 6*T, H, W] input. The raw
+        [pupil_l, pupil_r] of the same pass, if the export has them, is left in
+        last_raw_pupil for postprocess()."""
         x = x.astype(self.input_dtype, copy=False)
         if self.uses_directml:
             with DML_INFERENCE_LOCK:
                 result = self.ort_session.run(None, {self.input_name: x})
         else:
             result = self.ort_session.run(None, {self.input_name: x})
+        index = getattr(self, "pupil_index", None)
+        self.last_raw_pupil = result[index][0].astype(np.float32) if index is not None and index < len(result) else None
         return result[0][0].astype(np.float32)
 
     def postprocess(self, raw: np.ndarray, valid: dict, base_cutoff: float, base_beta: float) -> np.ndarray:
@@ -359,6 +373,8 @@ class NEXT_Stereo_cls:
         # meant to follow the newest eye, but expressions are not: hold that
         # eye's last real values instead, so a lagging or stuttering camera
         # can't fake a blink. The zeros never reach the smoothing state either.
+        now = time.perf_counter()
+        self._filter_pupil(raw, valid, now)
         for eye, base in ((EyeId.LEFT, 0), (EyeId.RIGHT, 3)):
             if valid.get(eye, True):
                 self._last_expr[eye] = raw[base : base + 3].copy()
@@ -366,7 +382,6 @@ class NEXT_Stereo_cls:
                 raw[base : base + 3] = self._last_expr[eye]
 
         # Running-median spike reject on the two eyebrows and the shared gaze.
-        now = time.perf_counter()
         model_gaze = raw[6:8].copy()
         raw[0] = self._brow_l_window(float(raw[0]), now)
         raw[3] = self._brow_r_window(float(raw[3]), now)
@@ -390,6 +405,26 @@ class NEXT_Stereo_cls:
         if eye_raw is not None:
             self._filter_eye_gaze(eye_raw, valid, float(raw[1]), float(raw[4]), now)
         return out
+
+    def _filter_pupil(self, raw, valid, now) -> None:
+        """Per-eye pupil dilation of this pass (last_pupil = (left, right),
+        None without a pupil head). Read before the missing-eye expression hold:
+        an eye on the black sentinel or with its lid too far down to see the
+        pupil keeps its last value instead of reading as constricted."""
+        pupil = getattr(self, "last_raw_pupil", None)
+        self.last_raw_pupil = None
+        if pupil is None:
+            self.last_pupil = None
+            return
+        filters = self._pupil_filters
+        self.last_pupil = tuple(
+            filters[eye](
+                float(pupil[i]),
+                valid.get(eye, True) and float(raw[3 * i + 1]) >= PUPIL_LID_HOLD,
+                now,
+            )
+            for i, eye in enumerate((EyeId.LEFT, EyeId.RIGHT))
+        )
 
     def _filter_eye_gaze(self, eye_raw, valid, lid_l, lid_r, now) -> None:
         """Per-eye gaze for the independent / dominant gaze modes. Unusable
@@ -427,6 +462,9 @@ class SharedPass(NamedTuple):
     raw_eye_gaze: np.ndarray | None = None
     # Foveated-rendering gaze of the same pass (fixed One-Euro chain).
     dfr_eye_gaze: np.ndarray | None = None
+    # Filtered (left, right) pupil dilation, 0..1, each None until that eye
+    # was seen; None for exports without a pupil head.
+    pupil: tuple | None = None
 
 
 def slice_stereo_result(result: np.ndarray, eye_id) -> tuple:
@@ -552,6 +590,7 @@ class StereoNextCoordinator:
                     getattr(self.runner, "last_eye_gaze", None),
                     getattr(self.runner, "last_raw_eye_gaze", None),
                     getattr(self.runner, "last_dfr_eye_gaze", None),
+                    getattr(self.runner, "last_pupil", None),
                 )
                 self._served[eye_id] = self._pass
                 self.last_mode = mode

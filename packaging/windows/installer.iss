@@ -2,7 +2,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "EyeTrackVR"
-#define MyAppVersion "0.3.0 RC1"
+#define MyAppVersion "0.3.0 RC2"
 #define MyAppPublisher "EyeTrackVR"
 #define MyAppURL "https://github.com/EyeTrackVR/EyeTrackVR/"
 #define MyAppExeName "eyetrackapp.exe"
@@ -27,7 +27,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 ; Uncomment the following line to run in non administrative install mode (install for current user only.)
 ;PrivilegesRequired=lowest
-OutputBaseFilename=EyeTrackVR-Setup-0.3.0-RC1
+OutputBaseFilename=EyeTrackVR-Setup-0.3.0-RC2
 OutputDir=..\..\build\windows\installer
 SetupIconFile=..\..\eyetrackapp\assets\images\logo.ico
 Compression=lzma/ultra64

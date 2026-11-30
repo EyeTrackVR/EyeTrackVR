@@ -8,7 +8,7 @@ import pytest
 
 from eye import EyeId
 from osc.osc_message import OSCMessage, OSCMessageType
-from osc.pyvrcft_sender import PyVRCFTSender, lid_to_unified
+from osc.pyvrcft_sender import PyVRCFTSender, dilation_to_mm, lid_to_unified
 from pyvrcft import FACE_V1_KEYS, UnifiedTrackingData, VRCFTClient, compute_outputs
 from tests import EyeInfoMock
 from tests.osc_helpers import wire
@@ -200,3 +200,23 @@ def test_start_builds_the_client_from_settings(eyetrack_settings_config, overrid
     with mock.patch.object(VRCFTClient, "stop"):
         sender.stop()
     assert sender.client is None
+
+
+# ------------------------------------------------------------------ pupils
+
+
+def test_pupil_dilation_becomes_a_diameter_in_mm(sender):
+    assert dilation_to_mm(0.0) == pytest.approx(11.7 * 0.15)
+    assert dilation_to_mm(1.0) == pytest.approx(11.7 * 0.70)
+    assert dilation_to_mm(2.0) == dilation_to_mm(1.0)
+    sender.output_osc_info(_eye(EyeId.LEFT, 0.75, pupil_dilation=0.0), BOTH, NOT_INVERTED)
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.75, pupil_dilation=1.0), BOTH, NOT_INVERTED)
+    out = compute_outputs(sender.data)[0]
+    assert out["v2/PupilDiameterLeft"] == pytest.approx(dilation_to_mm(0.0) * 0.1)
+    assert out["v2/PupilDiameterRight"] == pytest.approx(dilation_to_mm(1.0) * 0.1)
+    # VRCFT's running min/max: the narrowest pupil seen so far reads 0, the widest 1.
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.75, pupil_dilation=0.0), BOTH, NOT_INVERTED)
+    assert compute_outputs(sender.data)[0]["v2/PupilDilation"] == pytest.approx(0.0)
+    for eye in (EyeId.LEFT, EyeId.RIGHT):
+        sender.output_osc_info(_eye(eye, 0.75, pupil_dilation=1.0), BOTH, NOT_INVERTED)
+    assert compute_outputs(sender.data)[0]["v2/PupilDilation"] == pytest.approx(1.0)

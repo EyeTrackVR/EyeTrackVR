@@ -112,12 +112,15 @@ def test_processor_uses_hybrid_without_an_active_peer(monkeypatch, eye, hybrid_a
             raw_gaze=(0.15, 0.25),
             dfr_gaze=(0.16, 0.26),
             shared=(coord.expression_coupler, "pass"),
+            pupil=None,
         )
         coord.served_pass.assert_called_once_with(eye)
     else:
         coord.run.assert_not_called()
         processor.next_runner.run.assert_called_once()
-        processor._next_apply.assert_called_once_with(*processor.next_runner.run.return_value, raw_gaze=(0.25, 0.35))
+        processor._next_apply.assert_called_once_with(
+            *processor.next_runner.run.return_value, raw_gaze=(0.25, 0.35), pupil=processor.next_runner.pupil
+        )
 
 
 def test_a_new_rotation_restarts_the_next_frame_history(monkeypatch):
@@ -126,6 +129,7 @@ def test_a_new_rotation_restarts_the_next_frame_history(monkeypatch):
     processor.next_runner.run.return_value = (0.2, 0.3, 0.4, 0.5, 0.6)
     coord = Mock(supports_single_eye=True)
     coord.run.return_value = (0.1, 0.2, 0.3, 0.4, 0.5)
+    coord.served_pass.return_value = None
     monkeypatch.setattr("next_processing.get_stereo_coordinator", lambda *args: coord)
     processor.NEXTM()
     processor.NEXTM()
@@ -155,6 +159,7 @@ def test_fused_mode_routes_the_shared_gaze_unchanged(monkeypatch, eye):
         raw_gaze=(0.07, 0.08),
         dfr_gaze=(0.075, 0.085),
         shared=(coord.expression_coupler, served),
+        pupil=None,
     )
 
 
@@ -199,6 +204,7 @@ def test_per_eye_mode_without_per_eye_channels_stays_fused(monkeypatch):
         raw_gaze=(0.07, 0.08),
         dfr_gaze=(0.075, 0.085),
         shared=(coord.expression_coupler, served),
+        pupil=None,
     )
 
 

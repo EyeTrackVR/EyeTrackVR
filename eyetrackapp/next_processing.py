@@ -112,6 +112,14 @@ class NextExpressionTransform:
 NEXT_DFR_GAZE_LIMIT = 2.5
 
 
+def _served_pupil(served, eye_id) -> float | None:
+    """This eye's pupil dilation from a SharedPass, or None without one."""
+    pupil = getattr(served, "pupil", None)
+    if pupil is None:
+        return None
+    return pupil[0 if eye_id == EyeId.LEFT else 1]
+
+
 class NextProcessingMixin:
     _next_squint_hold: SquintYHold | None = None  # state of gui_NEXT_squint_y_hold
     # What the running model's gaze means: "tan" = tangent of the gaze angle
@@ -120,6 +128,10 @@ class NextProcessingMixin:
     _next_gaze_space: str = "norm"
     _next_smartcal_gaze_space: str | None = None
     _next_fit_mismatch_logged: bool = False
+    # This eye's pupil dilation from the model's pupil head (0 constricted ..
+    # 1 dilated), None when the running export has none. UPDATE prefers it
+    # over the image-based estimate.
+    next_pupil: float | None = None
 
     def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
         """Output gaze (not clipped) for a model gaze, and whether it is on the
@@ -228,6 +240,7 @@ class NextProcessingMixin:
                     raw_gaze=raw_gaze,
                     dfr_gaze=dfr_gaze,
                     shared=(coord.expression_coupler, served),
+                    pupil=_served_pupil(served, self.eye_id),
                     **extra,
                 )
                 return
@@ -236,7 +249,15 @@ class NextProcessingMixin:
         if self.next_runner is None:
             self.next_runner = External_Run_NEXT(variant, self.settings.gui_use_gpu, self.eye_id)
         gaze_x, gaze_y, eyebrow, eyelid, squeeze = self.next_runner.run(next_frame, base_cutoff, base_beta)
-        self._next_apply(gaze_x, gaze_y, eyebrow, eyelid, squeeze, raw_gaze=self.next_runner.raw_gaze)
+        self._next_apply(
+            gaze_x,
+            gaze_y,
+            eyebrow,
+            eyelid,
+            squeeze,
+            raw_gaze=self.next_runner.raw_gaze,
+            pupil=getattr(self.next_runner, "pupil", None),
+        )
 
     def _next_mode_changed(self, stereo: bool) -> None:
         """Handle a mono/stereo handover: reset the incoming model's temporal
@@ -325,7 +346,17 @@ class NextProcessingMixin:
         return self._next_squint_hold.apply(gaze_y, openness, time.perf_counter())
 
     def _next_apply(
-        self, gaze_x, gaze_y, eyebrow, eyelid, squeeze, raw_gaze=None, shared=None, recenter_gaze=None, dfr_gaze=None
+        self,
+        gaze_x,
+        gaze_y,
+        eyebrow,
+        eyelid,
+        squeeze,
+        raw_gaze=None,
+        shared=None,
+        recenter_gaze=None,
+        dfr_gaze=None,
+        pupil=None,
     ):
         """Shared NEXT post-processing for the mono and stereo model paths:
         user-configured flips, smart-calibration, recenter, eyelid remap, and
@@ -338,7 +369,9 @@ class NextProcessingMixin:
         fallback, which has no paired reading to couple against.
         ``recenter_gaze`` (per-eye gaze modes only) is the model-space gaze the
         recenter offset is taken from instead of this eye's own: the dominant
-        eye's, so recentering keeps a real deviation between the eyes."""
+        eye's, so recentering keeps a real deviation between the eyes.
+        ``pupil`` is this eye's filtered pupil dilation from the model's pupil
+        head, None for exports without one (see next_pupil)."""
         # Raw model gaze, before user-configured flips, in [-1, 1].
         model_gaze_x, model_gaze_y = gaze_x, gaze_y
 
@@ -461,6 +494,7 @@ class NextProcessingMixin:
 
         self.squeeze = squeeze
         self.next_eyebrow = eyebrow
+        self.next_pupil = None if pupil is None else float(pupil)
         self._enqueue_osc_message(
             OSCMessage(
                 type=OSCMessageType.EYEBROW_INFO,

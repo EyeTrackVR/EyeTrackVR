@@ -219,6 +219,7 @@ class EyeProcessor(NextProcessingMixin):
         self._next_stereo_engaged: bool | None = None
         self.current_raw_frame: np.ndarray | None = None
         self.next_eyebrow: float = float("nan")
+        self.next_pupil: float | None = None
         self.ibo = IntensityBasedOpeness(self.eye_id)
         self.ebpd = EllipseBasedPupilDilation(self.eye_id)
         self.roi_include_set = {"rotation_angle", "roi_window_x", "roi_window_y"}
@@ -640,7 +641,12 @@ class EyeProcessor(NextProcessingMixin):
             # self.out_x = sum(self.prev_x_list) / len(self.prev_x_list)
             self.out_y = sum(self.prev_y_list) / len(self.prev_y_list)
 
-        if self.settings.gui_pupil_dilation:
+        model_pupil = self.next_pupil if self._next_active else None
+        if model_pupil is not None:
+            # NEXT's pupil head (ETVR exports) measures dilation directly from
+            # the eye image, already smoothed and held through blinks.
+            self.pupil_dilation = model_pupil
+        elif self.settings.gui_pupil_dilation:
             self._ensure_pupil_axes_for_dilation()
             self.pupil_dilation = self.ebpd.intense(
                 self.pupil_width,

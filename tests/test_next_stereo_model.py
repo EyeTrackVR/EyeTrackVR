@@ -333,3 +333,56 @@ def test_coordinator_reset_eye_drops_only_that_eyes_history():
     coord._hist = {EyeId.LEFT: deque([_Frame(1.0, _image(1))]), EyeId.RIGHT: deque([_Frame(1.0, _image(2))])}
     coord.reset_eye(EyeId.LEFT)
     assert not coord._hist[EyeId.LEFT] and len(coord._hist[EyeId.RIGHT]) == 1
+
+
+# ── pupil dilation head ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("variant", HYBRID_VARIANTS)
+def test_pupil_head_only_on_etvr_exports(variant):
+    model = NEXT_Stereo_cls(stereo_model_file(variant))
+    frame = model.chw(_Frame(1.0, _image()))
+    model.forward(np.concatenate((frame, frame), axis=0)[None])
+    if variant.startswith("ETVR"):
+        assert model.last_raw_pupil.shape == (2,)
+        assert ((model.last_raw_pupil >= 0.0) & (model.last_raw_pupil <= 1.0)).all()
+    else:
+        assert model.pupil_index is None and model.last_raw_pupil is None
+
+
+def _expr(lid_l=0.8, lid_r=0.8):
+    raw = np.zeros(12, dtype=np.float32)
+    raw[1], raw[4] = lid_l, lid_r
+    return raw
+
+
+def test_pupil_follows_model_and_holds_for_black_or_closed_eye(monkeypatch):
+    clock = [0.0]
+    model = stereo_runner(monkeypatch, clock)
+    model.last_raw_pupil = None
+    model.postprocess(_expr(), BOTH, 0.003, 1.5)
+    assert model.last_pupil is None  # export without a pupil head
+
+    for _ in range(240):
+        clock[0] += 1 / 120
+        model.last_raw_pupil = np.array([0.3, 0.6], dtype=np.float32)
+        model.postprocess(_expr(), BOTH, 0.003, 1.5)
+    left, right = model.last_pupil
+    assert left == pytest.approx(0.3, abs=1e-3) and right == pytest.approx(0.6, abs=1e-3)
+
+    # Right eye blacked out, left lid shut: the sentinel / hidden-pupil zeros are not dilation.
+    for _ in range(60):
+        clock[0] += 1 / 120
+        model.last_raw_pupil = np.array([0.0, 0.0], dtype=np.float32)
+        model.postprocess(_expr(lid_l=0.05), {EyeId.LEFT: True, EyeId.RIGHT: False}, 0.003, 1.5)
+    assert model.last_pupil == (left, right)
+
+
+def test_shared_pass_carries_pupil_to_each_eye():
+    from next_processing import _served_pupil
+    from next_stereo_model import SharedPass
+
+    served = SharedPass(0, np.zeros(8, dtype=np.float32), True, 0.0, pupil=(0.2, 0.7))
+    assert _served_pupil(served, EyeId.LEFT) == 0.2
+    assert _served_pupil(served, EyeId.RIGHT) == 0.7
+    assert _served_pupil(SharedPass(0, np.zeros(8, dtype=np.float32), True, 0.0), EyeId.LEFT) is None

@@ -101,7 +101,7 @@ from utils.misc_utils import is_nt, is_macos, resource_path
 from utils.tooltips import attach_tooltip
 
 
-APP_VERSION = "EyeTrackApp 0.3.0 RC1"
+APP_VERSION = "EyeTrackApp 0.3.0 RC2"
 setup_logging(APP_VERSION)
 logger = logging.getLogger(__name__)
 winmm = None

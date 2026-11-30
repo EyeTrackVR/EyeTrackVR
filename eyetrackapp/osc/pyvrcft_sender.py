@@ -50,6 +50,21 @@ def _finite(value, fallback: float) -> float:
     return value if math.isfinite(value) else fallback
 
 
+# VRCFT carries pupils as a diameter in millimetres (v2/PupilDiameter* send
+# mm * 0.1). EyeTrackVR's pupil_dilation is 0 (constricted) .. 1 (dilated); for
+# NEXT's pupil head that is the pupil/iris diameter ratio 0.15 .. 0.70 (the
+# export's pupil_scale), so with an average 11.7 mm iris it spans ~1.8 .. 8.2 mm,
+# the physiological range. The image-based estimate uses the same 0..1 scale.
+IRIS_DIAMETER_MM = 11.7
+PUPIL_RATIO_MIN, PUPIL_RATIO_MAX = 0.15, 0.70
+
+
+def dilation_to_mm(dilation: float) -> float:
+    """0..1 pupil dilation -> approximate pupil diameter in millimetres."""
+    d = min(max(dilation, 0.0), 1.0)
+    return IRIS_DIAMETER_MM * (PUPIL_RATIO_MIN + d * (PUPIL_RATIO_MAX - PUPIL_RATIO_MIN))
+
+
 class PyVRCFTSender:
     def __init__(self):
         self.client: VRCFTClient | None = None
@@ -128,10 +143,12 @@ class PyVRCFTSender:
         eye.gaze = (_finite(eye_info.x, eye.gaze_x), _finite(eye_info.y, eye.gaze_y))
         eye.openness = _finite(openness, eye.openness)
         eye.native_openness = _finite(native_openness, eye.native_openness)
-        # EyeTrackVR's pupil_dilation is already ~normalized; the port re-runs
-        # VRCFT's stateful min/max normalization on top, treating this as a
-        # diameter. Good enough for the beta mode.
-        eye.pupil_diameter_mm = _finite(eye_info.pupil_dilation, eye.pupil_diameter_mm)
+        # VRCFT works in millimetres: the per-eye v2/PupilDiameter* params are
+        # the diameter itself, and v2/PupilDilation / face v1 come from the
+        # port's stateful min/max normalization of it (as in VRCFT).
+        dilation = _finite(eye_info.pupil_dilation, float("nan"))
+        if math.isfinite(dilation):
+            eye.pupil_diameter_mm = dilation_to_mm(dilation)
 
     def _set_shape(self, name: str, value) -> None:
         self.data.shapes[name] = _finite(value, self.data.shapes[name])
