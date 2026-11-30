@@ -11,6 +11,10 @@ copies PimaxMagic4All's system files, so the user sees one Windows prompt.
 The MSI installs for all users into Program Files and registers its manifest under
 HKLM\\SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit, ahead of other layers. HKLM
 layers load before EyeTrackVR's per-user one, so its eye gaze calls pass through ours.
+
+After Set up, EyeTrackVR writes QVF's per-user settings.cfg (read after QVF's own, so it
+wins) with a larger sharp area, so small gaze errors don't show at its edge. A file the user
+wrote is only replaced if they agree; one EyeTrackVR wrote is updated freely.
 """
 
 import hashlib
@@ -63,6 +67,49 @@ def installed(layers=None, exists=os.path.isfile) -> bool:
             return False
         layers = _registered_layers()
     return any(path.lower().endswith(MANIFEST_SUFFIX) and value == 0 and exists(path) for path, value in layers.items())
+
+
+SETTINGS_MARKER = "# Written by EyeTrackVR"
+SETTINGS = f"""{SETTINGS_MARKER}. Delete this file to use Quad-Views-Foveated's defaults.
+# A larger sharp area, so small gaze errors don't show at its edge.
+horizontal_focus_section=0.45
+vertical_focus_section=0.45
+"""
+SETTINGS_NONE, SETTINGS_OURS, SETTINGS_USERS = "none", "ours", "users"
+
+
+def settings_path() -> Path:
+    """QVF's per-user settings file (%LocalAppData%\\Quad-Views-Foveated\\settings.cfg)."""
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Quad-Views-Foveated" / "settings.cfg"
+
+
+def settings_owner(path: Path | None = None) -> str:
+    path = path or settings_path()
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return SETTINGS_NONE
+    except OSError:
+        return SETTINGS_USERS  # can't read it: treat it as theirs
+    return SETTINGS_OURS if text.startswith(SETTINGS_MARKER) else SETTINGS_USERS
+
+
+def apply_settings(ask, path: Path | None = None) -> bool:
+    """Write EyeTrackVR's settings, asking first (``ask()`` -> bool) before replacing the
+    user's own file. Returns whether the file now holds them."""
+    path = path or settings_path()
+    if settings_owner(path) == SETTINGS_USERS and not ask():
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".part")
+        partial.write_text(SETTINGS, encoding="utf-8")
+        os.replace(partial, path)
+    except OSError as e:
+        logger.warning("Quad-Views-Foveated settings not written (%s)", e)
+        return False
+    logger.info("Quad-Views-Foveated settings written to %s", path)
+    return True
 
 
 def download_dir() -> Path:

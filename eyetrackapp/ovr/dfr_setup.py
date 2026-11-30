@@ -167,6 +167,13 @@ def run(
     return tool_dir
 
 
+def apply_quad_views_settings(ask) -> None:
+    """After Set up, on the UI thread: EyeTrackVR's Quad-Views-Foveated settings, if it's
+    installed. ``ask()`` -> bool is only called to replace a file the user wrote."""
+    if quad_views.installed():
+        quad_views.apply_settings(ask)
+
+
 def finish(controller: dfr.DfrController, tool_dir: str) -> None:
     """Make the controller use the folder ``run`` set up."""
     chosen = str(getattr(controller.settings, "gui_dfr_tool_dir", "") or "")
