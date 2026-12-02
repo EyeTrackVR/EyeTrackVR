@@ -162,6 +162,8 @@ def _font_files(text: str) -> list[str]:
         fonts = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
         latin = [fonts / "segoeui.ttf"]
         wide = [fonts / "YuGothM.ttc", fonts / "meiryo.ttc", fonts / "msyh.ttc", fonts / "msgothic.ttc"]
+        if any("가" <= char <= "힣" for char in text):  # Hangul: the Japanese fonts lack it
+            wide.insert(0, fonts / "malgun.ttf")
     else:
         latin = [Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
         wide = [

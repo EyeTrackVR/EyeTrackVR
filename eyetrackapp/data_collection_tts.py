@@ -73,7 +73,7 @@ def _run_tts_command(command, timeout, stdin_text=None, env=None):
 
 
 # espeak voice names where they differ from the UI language code.
-_ESPEAK_VOICES = {"zh": "cmn"}
+_ESPEAK_VOICES = {"zh": "cmn", "pt": "pt-br"}
 
 
 def _bundled_espeak():
