@@ -826,6 +826,22 @@ def main():
                 tr("tracking.next_smartcal_reset_btn_tip"),
             )
             self._next_smartcal_reset_visible = False
+            # Per-user NEXT expression refinement (next_refine_overlay): its own
+            # guided run, kept across sessions; Clear forgets it. Shown with
+            # the NEXT tracker only (see _sync_next_refine_buttons).
+            self._next_refine_btn = ttk.Button(
+                actions_inner,
+                text=tr("refine.button"),
+                command=self._on_next_refine,
+            )
+            attach_tooltip(self._next_refine_btn, tr("refine.button_tip"))
+            self._next_refine_clear_btn = ttk.Button(
+                actions_inner,
+                text=tr("refine.clear_button"),
+                command=self._on_next_refine_clear,
+            )
+            attach_tooltip(self._next_refine_clear_btn, tr("refine.clear_button_tip"))
+            self._next_refine_visible = (False, False)
             # As wide as the buttons above it (wrapping, never cut off), centred
             # under them, with the text left-aligned.
             actions_hint = ttk.Label(
@@ -1684,6 +1700,30 @@ def main():
                 return
             reset_next_smartcal(eps, config)
 
+        def _on_next_refine(self):
+            from next_refine_overlay import next_expression_refine_overlay
+
+            if not any(e.started() for e in eyes):
+                calibration_state.notify_user("status.no_camera")
+                return
+            next_expression_refine_overlay(config.settings, config, notify=True)
+
+        def _on_next_refine_clear(self):
+            from next_refine_overlay import reset_next_expression_refinement
+
+            reset_next_expression_refinement(config)
+
+        def _sync_next_refine_buttons(self):
+            on = _next_smartcal_selected() and any(e.started() for e in eyes)
+            show = (on, on and getattr(config.settings, "next_refine_expression", None) is not None)
+            if show == self._next_refine_visible:
+                return
+            self._next_refine_visible = show
+            for button, visible in zip((self._next_refine_btn, self._next_refine_clear_btn), show):
+                button.pack_forget()
+                if visible:
+                    button.pack(side="left", padx=6)
+
         def _sync_next_smartcal_reset_button(self):
             # The reset escape hatch is only meaningful when a fitted transform
             # is actually saved; keeping it hidden otherwise avoids cluttering
@@ -1758,6 +1798,7 @@ def main():
                             eye.render_tick()
                     self._sync_global_calibration_button()
                     self._sync_next_smartcal_reset_button()
+                    self._sync_next_refine_buttons()
                     self._sync_gaze_preview_button()
                     self._sync_range_check_button()
                     self._grow_to_fit()

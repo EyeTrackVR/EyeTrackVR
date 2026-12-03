@@ -114,6 +114,61 @@ def pupil_output_index(session) -> int | None:
     return None
 
 
+# Tower features (NEXT exports from Claude-Track): an output named "feat",
+# float32 [B, 2, d] = each eye's input to the shared heads, left then right,
+# zero for an absent eye; d is stamped as feat_dim. The user refinement
+# (next_refinement) fits its ridge adapters on them.
+FEAT_OUTPUT_NAME = "feat"
+
+
+def feat_output_index(session) -> int | None:
+    """Index of the feat output in *session*'s outputs, or None without one."""
+    for i, output in enumerate(session.get_outputs()):
+        if output.name == FEAT_OUTPUT_NAME:
+            return i
+    return None
+
+
+def feat_dim(session) -> int | None:
+    """Per-eye feature width d of the feat output, or None without one."""
+    index = feat_output_index(session)
+    if index is None:
+        return None
+    dim = session.get_outputs()[index].shape[-1]
+    return int(dim) if isinstance(dim, int) else None
+
+
+def output_feat(result, index) -> np.ndarray | None:
+    """The first batch row of an ONNX result's output *index* (feat [2, d] or
+    tap [2, C, H, W]) as float32, or None."""
+    if index is None or index >= len(result):
+        return None
+    return np.asarray(result[index][0], dtype=np.float32)
+
+
+# The tower's spatial map before its last 1x1 conv: an output named "tap",
+# float32 [B, 2, C, H, W], left then right, zero for an absent eye. The session
+# gaze refinement's spatial adapter reads it.
+TAP_OUTPUT_NAME = "tap"
+
+
+def tap_output_index(session) -> int | None:
+    """Index of the tap output in *session*'s outputs, or None without one."""
+    for i, output in enumerate(session.get_outputs()):
+        if output.name == TAP_OUTPUT_NAME:
+            return i
+    return None
+
+
+def tap_shape(session) -> tuple | None:
+    """(C, H, W) of the tap output, or None without one (or a dynamic shape)."""
+    index = tap_output_index(session)
+    if index is None:
+        return None
+    dims = session.get_outputs()[index].shape[2:]
+    return tuple(int(v) for v in dims) if len(dims) == 3 and all(isinstance(v, int) for v in dims) else None
+
+
 class PupilFilter:
     """One eye's pupil dilation: median + One-Euro at fixed settings, holding
     the last value while the eye is unusable (black sentinel, closed lid)."""
@@ -273,6 +328,10 @@ class NEXT_cls:
         self._pupil_index = pupil_output_index(ort_session) if self.hybrid else None
         self._pupil_filter = PupilFilter()
         self.last_pupil = None
+        self._feat_index = feat_output_index(ort_session)
+        self.last_feat = None
+        self._tap_index = tap_output_index(ort_session)
+        self.last_tap = None
 
         # Temporal exports stack T frames channel-wise (oldest -> newest,
         # `frame_stride` camera frames apart) and declare it in the metadata.
@@ -376,6 +435,8 @@ class NEXT_cls:
         else:
             result = self.ort_session.run(None, {self.input_name: img})
         raw = result[0][0].astype(np.float32)
+        self.last_feat = output_feat(result, getattr(self, "_feat_index", None))
+        self.last_tap = output_feat(result, getattr(self, "_tap_index", None))
         if getattr(self, "hybrid", False):
             base = 0 if self.eye_id == EyeId.LEFT else 3
             # Same gaze-Y convention as the shared Hybrid/stereo runner.
@@ -429,6 +490,16 @@ class External_Run_NEXT:
         """Filtered pupil dilation (0 constricted .. 1 dilated) of the last
         run(), or None when the model has no pupil output."""
         return getattr(self.algo, "last_pupil", None)
+
+    @property
+    def feat(self):
+        """[2, d] tower features of the last run() (see FEAT_OUTPUT_NAME), or None."""
+        return getattr(self.algo, "last_feat", None)
+
+    @property
+    def tap(self):
+        """[2, C, H, W] spatial map of the last run() (see TAP_OUTPUT_NAME), or None."""
+        return getattr(self.algo, "last_tap", None)
 
     def reset_history(self):
         """Drop the temporal frame stack (see NEXT_cls.reset_history)."""

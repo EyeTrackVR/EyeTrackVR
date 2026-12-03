@@ -32,6 +32,12 @@ E2E_ETVR_Stereo/src/export_onnx_stereo.py):
   ETVR exports from 112926 on add a second output 'pupil' : float32 [1, 2] =
                     [pupil_l, pupil_r], 0 constricted .. 1 dilated (see
                     next_model.PUPIL_OUTPUT_NAME); other exports have none.
+  NEXT exports end with 'feat' : float32 [1, 2, d], each eye's tower
+                    features, and 'tap' : float32 [1, 2, C, H, W], each eye's
+                    spatial map before the tower's last 1x1 conv (both zero
+                    for an absent eye), read by the user refinement
+                    (next_refinement) and applied to the raw pass before any
+                    filtering.
   Hybrid appends four monocular gaze values at [8:12]. The default tracker
   consumes [0:8], preserving shared gaze and per-eye expressions; [8:12] is
   smoothed separately for the opt-in per-eye gaze modes (next_eye_gaze).
@@ -82,12 +88,18 @@ from next_model import (
     SHARED_GAZE_Y_SIGN,
     PupilFilter,
     TimedMedian,
+    feat_dim,
+    feat_output_index,
+    output_feat,
     pupil_output_index,
+    tap_output_index,
+    tap_shape,
     model_file_for_variant,
     split_variant,
 )
 from next_eye_coupling import NextExpressionCoupler
 from next_eye_gaze import PerEyeGaze
+from next_refinement import NextRefinement
 from next_smooth import GAZE_BAND, GAZE_LEAD, Smoother, Snap
 from one_euro_filter import OneEuroFilter
 from utils.misc_utils import resource_path
@@ -236,6 +248,10 @@ class NEXT_Stereo_cls:
             raise ValueError("NEXT shared model requires 6*T input channels and 8 or 12 outputs")
         self.supports_single_eye = meta.get("hybrid") == "per-eye-gaze" and output_size == 12
         self.pupil_index = pupil_output_index(ort_session)
+        self.feat_index = feat_output_index(ort_session)
+        self.feat_dim = feat_dim(ort_session)
+        self.tap_index = tap_output_index(ort_session)
+        self.tap_shape = tap_shape(ort_session)
         self.gaze_space = meta.get("gaze_space", "norm")
         # Gaze Y is normalized to the app's convention, which is whatever the
         # deployed mono NEXT exports do (they carry no axis stamp, and their
@@ -346,11 +362,28 @@ class NEXT_Stereo_cls:
             result = self.ort_session.run(None, {self.input_name: x})
         index = getattr(self, "pupil_index", None)
         self.last_raw_pupil = result[index][0].astype(np.float32) if index is not None and index < len(result) else None
+        self.last_raw_feat = output_feat(result, getattr(self, "feat_index", None))
+        self.last_raw_tap = output_feat(result, getattr(self, "tap_index", None))
         return result[0][0].astype(np.float32)
 
     def postprocess(self, raw: np.ndarray, valid: dict, base_cutoff: float, base_beta: float) -> np.ndarray:
         """Axis normalization, missing-eye expression hold, median spike reject
-        and One-Euro smoothing. Returns the filtered 8-vector in model order."""
+        and One-Euro smoothing. Returns the filtered 8-vector in model order.
+        The user refinement (next_refinement), when one is set, is applied to
+        the raw pass first, so every output and every filter sees it."""
+        refinement = getattr(self, "refinement", None)
+        if refinement is not None:
+            raw, self.last_raw_pupil = refinement.process(
+                raw,
+                self.gaze_y_sign,
+                getattr(self, "last_raw_feat", None),
+                valid,
+                getattr(self, "last_raw_pupil", None),
+                (EyeId.LEFT, EyeId.RIGHT),
+                getattr(self, "last_raw_tap", None),
+            )
+        self.last_raw_feat = None
+        self.last_raw_tap = None
         # Hybrid extends the legacy stereo contract in place. Its auxiliary
         # monocular gaze heads are not expression/filter channels; they are
         # smoothed on their own below (per-eye gaze modes).
@@ -490,6 +523,10 @@ class StereoNextCoordinator:
     def __init__(self, model_path: str, use_gpu: bool = False):
         self.runner = NEXT_Stereo_cls(model_path, use_gpu)
         self.supports_single_eye = self.runner.supports_single_eye
+        # The user refinement this model applies (synced from the settings by
+        # the eye threads) and the pass recorder the calibration runs read.
+        self.refinement = NextRefinement(os.path.basename(str(model_path)), self.runner.feat_dim, self.runner.tap_shape)
+        self.runner.refinement = self.refinement
         self._state_lock = threading.Lock()
         self._submitted = threading.Condition(self._state_lock)
         self._infer_lock = threading.Lock()
@@ -696,6 +733,12 @@ class StereoNextCoordinator:
 _coordinator: StereoNextCoordinator | None = None
 _coordinator_key = None
 _coordinator_lock = threading.Lock()
+
+
+def current_coordinator():
+    """The coordinator in use, or None; never builds one."""
+    with _coordinator_lock:
+        return _coordinator
 
 
 def get_stereo_coordinator(variant: str, use_gpu: bool = False):

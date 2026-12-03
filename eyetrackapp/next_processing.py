@@ -132,6 +132,9 @@ class NextProcessingMixin:
     # 1 dilated), None when the running export has none. UPDATE prefers it
     # over the image-based estimate.
     next_pupil: float | None = None
+    # The shared model's user refinement (next_refinement), None on the
+    # per-eye fallback. Its expression part replaces Smart Calib's anchors.
+    _next_refinement = None
 
     def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
         """Output gaze (not clipped) for a model gaze, and whether it is on the
@@ -202,6 +205,9 @@ class NextProcessingMixin:
             if coord is not None:
                 coord.reset_eye(self.eye_id)
         self._next_turn = turn
+        self._next_refinement = getattr(coord, "refinement", None)
+        if self._next_refinement is not None:
+            self._next_refinement.sync(self.settings)
         if coord is not None:
             # The Frame's two cameras deliver each pair together, and a Bigscreen's
             # two eyes are halves of one frame: wait for the pair, one pass covers both.
@@ -302,6 +308,11 @@ class NextProcessingMixin:
 
     def _next_expression_transform(self) -> NextExpressionTransform:
         calibrate = self.settings.gui_NEXT_calib_lids_brows
+        refinement = getattr(self, "_next_refinement", None)
+        if refinement is not None and refinement.expression_active(0 if self.eye_id == EyeId.LEFT else 1):
+            # The expression refinement already puts this user's neutral lid at
+            # 0.75 and brow at 0.5 (lid surface + adapter): no second anchor.
+            calibrate = False
         return NextExpressionTransform(
             lid_neutral=self._next_smartcal_lid_neutral if calibrate else None,
             brow_neutral=self._next_smartcal_brow_neutral if calibrate else None,

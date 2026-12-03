@@ -22,7 +22,9 @@ from calibration_state import (
     overlay_keep_going,
     report_overlay_failure,
 )
+from eye import EyeId
 from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode_from_settings
+from next_refinement import GAZE_MIN_LID, capture_windows, fit_gaze_refinement, frames_between, invert_mapping
 from utils.async_call import Async
 from utils.misc_utils import PlaySound, SND_ASYNC, SND_FILENAME, resource_path
 from gaze_capture import GazeTrace, open_lid
@@ -602,6 +604,10 @@ def reset_next_smartcal(eye_processors: list, baseconfig) -> None:
         ep.config.next_smartcal_warp = None
         ep.config.next_smartcal_lid_neutral = None
         ep.config.next_smartcal_brow_neutral = None
+    # The session gaze refinement was fitted against these transforms.
+    settings = getattr(baseconfig, "settings", None)
+    if settings is not None:
+        settings.next_refine_gaze = None
     baseconfig.save()
     logger.info("NEXT smart cal: transforms cleared (raw model gaze, lid and brow restored).")
 
@@ -1454,6 +1460,83 @@ def _fit_next_smartcal(
     return saved_any
 
 
+def _refinement_sources(eye_processors: list, settings):
+    """(eye processors whose Smart Calib mapping the gaze refinement targets,
+    gaze slots to fit). Fused gaze: every calibrated eye, the fused gaze and
+    each eye's own gaze (the fused output is an eye's own gaze while the other
+    is missing). Per-eye modes: the dominant eye alone, as _fit_next_smartcal
+    does, so a real deviation of the other eye is never fitted away."""
+    calibrated = [ep for ep in eye_processors if getattr(ep, "_next_smartcal_w", None) is not None]
+    if gaze_mode_from_settings(settings) == GAZE_MODE_FUSED:
+        return calibrated, ("fused", "mono_l", "mono_r"), slice(6, 8)
+    dominant = dominant_eye_from_settings(settings)
+    sources = [ep for ep in calibrated if getattr(ep, "eye_id", None) == dominant]
+    if dominant == EyeId.RIGHT:
+        return sources, ("mono_r",), slice(10, 12)
+    return sources, ("mono_l",), slice(8, 10)
+
+
+def fit_session_gaze_refinement(refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout):
+    """Refit the session gaze refinement (next_refinement) from a Smart Calib
+    run's recorded passes, after its fit. The target of each dot is the raw
+    gaze the Smart Calib mapping now in effect reads as that dot, so refined
+    gaze goes through that mapping as raw gaze did. A run that leaves no
+    refinement worth keeping clears the old one. Returns the refinement
+    stored, or None."""
+    if refinement is None:
+        return None
+    tangents = next_smartcal_dot_tangents(gaze_range, layout)
+    sources, slots, cols = _refinement_sources(eye_processors, settings)
+    dot_frames = {
+        dot: [fr for start, end in spans for fr in frames_between(passes, start, end)]
+        for dot, spans in capture_windows(events).items()
+        if isinstance(dot, int) and 0 <= dot < len(tangents)
+    }
+    targets = {}
+    for dot, frames in dot_frames.items():
+        eyes = (0, 1) if cols.start == 6 else ((0,) if cols.start == 8 else (1,))
+        open_frames = [
+            fr.vec[cols]
+            for fr in frames
+            if fr.vec.shape[0] >= cols.stop and min(fr.lid(e) for e in eyes) >= GAZE_MIN_LID
+        ]
+        if not open_frames or not sources:
+            continue
+        start = np.median(np.asarray(open_frames, dtype=np.float64), axis=0)
+        found = [
+            invert_mapping(lambda x, y, ep=ep: current_gaze_tangents(ep, x, y, settings), tangents[dot], start)
+            for ep in sources
+        ]
+        found = [p for p in found if p is not None]
+        if found:
+            targets[dot] = np.mean(found, axis=0)
+    state, reports = (None, {})
+    if refinement.feat_dim and targets:
+        started = time.perf_counter()
+        state, reports = fit_gaze_refinement(
+            dot_frames, targets, slots, refinement.model, refinement.feat_dim, getattr(refinement, "tap_shape", None)
+        )
+        logger.info("NEXT gaze refinement: fitted in %.2f s.", time.perf_counter() - started)
+    for slot, report in reports.items():
+        logger.info(
+            "NEXT gaze refinement %s: %s (held-out dot error %.3f -> %s -> %s, %d frames on %d dots)",
+            slot,
+            report.kind,
+            report.loto_none,
+            "-" if report.loto_l1 is None else f"{report.loto_l1:.3f}",
+            "-" if report.cv_l3 is None else f"{report.cv_l3:.3f}",
+            report.frames,
+            report.targets,
+        )
+    settings.next_refine_gaze = None if state is None else state.to_payload()
+    baseconfig.save()
+    if state is None:
+        logger.info(
+            "NEXT gaze refinement: none kept for this session (%d of %d dots targeted).", len(targets), len(tangents)
+        )
+    return state
+
+
 def gaze_fit_applied(results) -> bool:
     """Whether a run replaced the gaze calibration of any eye. A run that only
     saved the lid/brow anchors kept the gaze calibration the user had."""
@@ -1610,6 +1693,16 @@ def _overlay_gaze_range(overlay):
     return gaze_range
 
 
+def _active_refinement():
+    """The running shared NEXT model's NextRefinement, or None."""
+    try:
+        from next_stereo_model import current_coordinator
+
+        return getattr(current_coordinator(), "refinement", None)
+    except Exception:
+        return None
+
+
 @Async
 def next_smartcal_overlay(
     eye_processors: list, settings, baseconfig, layout=NEXT_SMARTCAL_DOTS, *, notify: bool = False
@@ -1626,6 +1719,7 @@ def next_smartcal_overlay(
     trace = None
     finished = False
     started = time.monotonic()
+    refinement = _active_refinement()
     try:
         with OverlaySession("interactive", *calibration_range_args(settings)) as overlay:
             # Fresh sample state for this run.
@@ -1633,11 +1727,24 @@ def next_smartcal_overlay(
                 ep._next_smartcal_samples = {}
                 ep._next_smartcal_unrested = []
             trace = GazeTrace(eye_processors)
+            if refinement is not None:
+                # The captures, the Smart Calib fit and the refinement all
+                # read the model's own gaze.
+                refinement.suspend_gaze = True
+                refinement.start_recording()
             try:
                 _show_dots(overlay, trace, eye_processors, layout, events)
+                passes = refinement.stop_recording() if refinement is not None else []
                 gaze_range = _overlay_gaze_range(overlay)
                 if gaze_range is not None:
                     _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results)
+                    try:
+                        fit_session_gaze_refinement(
+                            refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout
+                        )
+                    except Exception:
+                        logger.exception("NEXT gaze refinement: fit failed; continuing without it")
+                        settings.next_refine_gaze = None
                     # The chime says the gaze was recalibrated, not that only
                     # the lid/brow anchors were saved beside a kept gaze fit.
                     if gaze_fit_applied(results):
@@ -1657,6 +1764,9 @@ def next_smartcal_overlay(
         )
         report_overlay_failure(e, overlay, notify)
     finally:
+        if refinement is not None:
+            refinement.suspend_gaze = False
+            refinement.stop_recording()
         # Taken away first: the eye threads stop appending to it.
         traces = trace.close() if trace is not None else {}
         if getattr(settings, "gui_NEXT_smartcal_recording", True):

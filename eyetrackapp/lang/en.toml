@@ -966,3 +966,23 @@ no_range = "The check could not be scored: the overlay did not report where it s
 yes = "Yes"
 no = "No"
 ok = "OK"
+
+# ---------------------------------------------------------------------------
+[refine]
+button = "Refine Expressions"
+button_tip = "Teach NEXT your face: a short guided sequence of neutral, closed, wide, squint, squeeze and raised / lowered brows in the headset. Kept across sessions; Smart Calib does not change it."
+clear_button = "Clear Expression Refinement"
+clear_button_tip = "Forget your expression refinement and return to the model's own brows, lids and squeeze."
+intro = "Expression refinement\nFollow the prompts. Hold each face until the next prompt appears."
+neutral = "Relax your face and look at the dot"
+closed = "Close your eyes gently\nOpen them at the chime."
+squeeze = "Squeeze your eyes shut hard\nOpen them at the chime."
+widen = "Open your eyes as wide as you can\nBrows relaxed."
+squint = "Squint, as if in bright sun\nBrows relaxed."
+brow_up = "Raise your eyebrows high\nEyes relaxed and open."
+brow_down = "Lower your eyebrows (frown)\nEyes relaxed and open."
+pupil_bright = "Look at a bright scene\nTurn the headset brightness up or look at a bright area."
+pupil_dim = "Look at a dark scene\nTurn the brightness down or look at a dark area."
+saved = "Expression refinement saved."
+failed = "Expression refinement not saved: not enough steady open-eye frames. Check the cameras and try again."
+no_model = "Expression refinement needs a running NEXT model with tower features."

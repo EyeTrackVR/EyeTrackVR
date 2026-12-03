@@ -384,6 +384,17 @@ class EyeTrackSettingsConfig(BaseModel):
     # looked into from the run itself, and off for users who do not want it
     # in the log folder they attach to bug reports.
     gui_NEXT_smartcal_recording: bool = True
+    # NEXT user refinement (next_refinement), app-side state only, keyed to the
+    # model it was fitted on. next_refine_gaze: the per-session gaze adapter
+    # (an opaque payload), refitted by every Smart Calib run and cleared with
+    # its reset.
+    # next_refine_expression: the per-user brow/lid/squeeze adapter, lid
+    # surface and pupil range from "Refine Expressions", kept across sessions
+    # and Smart Calib runs until cleared. gui_NEXT_refine_pupil adds the
+    # optional bright/dim pupil steps to that capture.
+    next_refine_gaze: Union[str, None] = None
+    next_refine_expression: Union[dict, None] = None
+    gui_NEXT_refine_pupil: bool = False
     # Left/right sync on the shared NEXT model, 0..100 per channel: small L/R
     # differences read as their average, clear ones (winks, one-sided raises)
     # pass through. 0 = off, higher holds the eyes together over larger
