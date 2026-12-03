@@ -27,10 +27,10 @@ _A clear and concise description of what the problem is._
 _Make sure your have performed every step and checked the applicable boxes before submitting your issue. Thank you!_
 
 - [ ] Read the [Contributing Guide and Policy](https://github.com/EyeTrackVR/EyeTrackVR/blob/main/.github/CONTRIBUTING.md) and [the Code of Conduct](https://github.com/EyeTrackVR/EyeTrackVR/blob/main/.github/CODE_OF_CONDUCT.md)
-- [ ] Searched the problem in [issues](https://github.com/RedHawk989/EyeTrackVR/issues)
-- [ ] Searched the problem in [discussions](https://github.com/RedHawk989/EyeTrackVR/discussions)
-- [ ] Searched the problem in the [docs](https://redhawk989.github.io/EyeTrackVR/FAQ)
-- [ ] Searched the problem in the [chat](https://redhawk989.github.io/EyeTrackVR/contact/)
+- [ ] Searched the problem in [issues](https://github.com/EyeTrackVR/EyeTrackVR/issues)
+- [ ] Searched the problem in [discussions](https://github.com/EyeTrackVR/EyeTrackVR/discussions)
+- [ ] Searched the problem in the [docs](https://docs.eyetrackvr.dev/misc/faq)
+- [ ] Searched the problem in the [chat](https://discord.gg/e9QfQQC6Cn)
 - [ ] Device used (e.g., ESP32): _____
 - [ ] EyeTrackVR binary firmware version number used: _____
   - [ ] Pre-compiled
