@@ -7,8 +7,6 @@ from pathlib import Path
 
 import config
 import data_collection
-import ransac
-from eye import EyeId
 from utils import logging_utils, user_data
 
 CHECKOUT = Path(__file__).resolve().parent.parent
@@ -23,7 +21,6 @@ def test_every_user_file_lands_in_the_tests_own_folder(isolated_user_data):
         user_data.user_data_path("eyetrack_settings.json"),
         config.CONFIG_FILE_NAME,
         config.BACKUP_CONFIG_FILE_NAME,
-        ransac.ransac_blink_file_path(EyeId.LEFT),
         data_collection.capture_dir(),
         logging_utils.log_directory(),
     ]

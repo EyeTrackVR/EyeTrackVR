@@ -1,5 +1,4 @@
-"""IBO / EBPD calibration images (intensity_based_openness,
-ellipse_based_pupil_dilation): kept in the user data folder (with the old
+"""EBPD calibration image (ellipse_based_pupil_dilation): kept in the user data folder (with the old
 working-directory copy still honoured), written off the tracking thread, and
 no per-frame percentile over the whole filter window."""
 
@@ -10,11 +9,9 @@ import numpy as np
 import pytest
 
 import ellipse_based_pupil_dilation as ebpd_module
-import intensity_based_openness as ibo_module
 from eye import EyeId
 
 MODULES = [
-    pytest.param(ibo_module, ibo_module.IntensityBasedOpeness, "IBO_LEFT.png", id="ibo"),
     pytest.param(ebpd_module, ebpd_module.EllipseBasedPupilDilation, "EBPD_LEFT.png", id="ebpd"),
 ]
 
@@ -26,7 +23,7 @@ def _calibration(module, shape, maxval):
     return module.u32_1ch_to_u16_3ch(data)
 
 
-@pytest.mark.parametrize("module", [ibo_module, ebpd_module], ids=["ibo", "ebpd"])
+@pytest.mark.parametrize("module", [ebpd_module], ids=["ebpd"])
 def test_32_bit_counts_survive_the_16_bit_png_encoding(module):
     data = np.array([[0, 1, 0xFFFF, 0x10000, 0xFFFFFFFF, 123456789]], dtype=np.uint32)
     encoded = module.u32_1ch_to_u16_3ch(data)
@@ -86,10 +83,7 @@ def test_clearing_calibration_also_removes_the_old_working_directory_copy(isolat
 def _feed(tracker, frames):
     frame = np.full((20, 30), 100, dtype=np.uint8)
     for i in range(frames):
-        if isinstance(tracker, ibo_module.IntensityBasedOpeness):
-            tracker.intense(10, 10, frame, 1000, 0)
-        else:
-            tracker.intense(8.0 + i % 3, 8.0, 10, 10, frame, 1000, 0)
+        tracker.intense(8.0 + i % 3, 8.0, 10, 10, frame, 1000, 0)
 
 
 @pytest.mark.parametrize("module,cls,name", MODULES)

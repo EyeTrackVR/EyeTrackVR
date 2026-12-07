@@ -1,12 +1,12 @@
-"""Image helpers (utils.img_utils): crops that run past the frame, the
-circular crop, and the picture NEXT sees of each eye (its half of a Bigscreen
+"""Image helpers (utils.img_utils): crops that run past the frame, and
+the picture NEXT sees of each eye (its half of a Bigscreen
 frame, turned upright in quarter turns)."""
 
 import numpy as np
 import pytest
 
 from utils import img_utils
-from utils.img_utils import circle_crop, eye_frame, quarter_turn, safe_crop, tk_photo_from_rgb
+from utils.img_utils import eye_frame, quarter_turn, safe_crop, tk_photo_from_rgb
 from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
 
@@ -25,21 +25,6 @@ def test_safe_crop_clips_a_window_that_runs_past_the_frame():
 def test_safe_crop_keepsize_returns_the_requested_size():
     out = safe_crop(_numbered(), 4, -2, 9, 2, keepsize=True)
     assert out.shape == (4, 5)
-
-
-def test_circle_crop_fills_outside_the_circle_with_the_average():
-    img = np.zeros((60, 60), dtype=np.uint8)
-    img[:, 30:] = 200
-    out = circle_crop(img, 30, 30, 12)
-    assert out[30, 35] == 200 and out[30, 25] == 0  # inside: untouched
-    corner = out[0, 0]
-    assert out[59, 59] == corner and 90 <= corner <= 110  # outside: the frame's average
-
-
-def test_circle_crop_keeps_a_minimum_radius():
-    img = np.zeros((60, 60), dtype=np.uint8)
-    img[30, 38] = 255  # 8 px from the centre
-    assert circle_crop(img, 30, 30, 2)[30, 38] == 255
 
 
 @pytest.mark.parametrize(

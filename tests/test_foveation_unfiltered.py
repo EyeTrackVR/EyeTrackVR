@@ -191,7 +191,8 @@ def test_next_dfr_gaze_rides_on_the_osc_message():
     p.current_algo = p.current_algorithm = None
     p.current_capture_ts = 123.0
     p.thresh = None
-    p.settings.gui_BLINK = p.settings.gui_IBO = p.settings.gui_LEAP_lid = False
+    p.settings.gui_NEXT_lid = False
+    p.settings.gui_gaze_scale_x = p.settings.gui_gaze_scale_y = 1.0
     p.settings.gui_pupil_dilation = False
     p._current_eyebrow = lambda: 0.0
     p.output_images_and_update = Mock()

@@ -13,19 +13,16 @@ import eye_processor as eye_processor_module
 from eye import EyeId, EyeInfoOrigin
 from eye_processor import EyeProcessor
 
-CLASSICAL = ("AHRAC", "AHSF", "HSF", "HSRAC", "DADDY", "LEAP", "RANSAC3D")
+CLASSICAL = ("AHRAC", "DADDY", "LEAP", "RANSAC3D")
 # The method each tracker runs as, in the order they are tried.
-METHODS = ("AHRACM", "AHSFM", "HSFM", "HSRACM", "DADDYM", "LEAPM", "RANSAC3DM")
+METHODS = ("AHRACM", "DADDYM", "LEAPM", "RANSAC3DM")
 
 
 def _settings(*enabled, **extra):
     flags = {f"gui_{name}": name in enabled for name in (*CLASSICAL, "NEXT")}
     flags.update(
         gui_NEXT_BSB=False,
-        gui_LEAP_lid=False,
-        gui_skip_autoradius=False,
-        gui_HSF_radius_left=10,
-        gui_HSF_radius_right=10,
+        gui_NEXT_lid=False,
         gui_model_variant="ETVR",
         gui_use_gpu=False,
     )
@@ -45,7 +42,7 @@ class _Runner:
 def trackers(monkeypatch):
     """Each tracker method replaced by one that records it ran and fails
     unless its name is in ``trackers.working``; model-backed runners stubbed."""
-    for runner in ("External_Run_HSF", "External_Run_DADDY", "External_Run_LEAP"):
+    for runner in ("External_Run_DADDY", "External_Run_LEAP", "External_Run_NEXT"):
         monkeypatch.setattr(eye_processor_module, runner, _Runner)
     state = SimpleNamespace(ran=[], working=set())
 
@@ -68,7 +65,7 @@ def _processor(settings, eye=EyeId.LEFT):
     proc.settings = settings
     proc.config = SimpleNamespace()
     proc.baseconfig = SimpleNamespace()
-    proc.hsf_runner = proc.ahsf_runner = proc.daddy_runner = proc.next_runner = proc.leap_runner = None
+    proc.ahsf_runner = proc.daddy_runner = proc.next_runner = proc.leap_runner = None
     proc.failed = 0
     return proc
 
@@ -91,17 +88,17 @@ def test_failing_trackers_fall_through_in_order_within_one_frame(trackers):
 
 
 def test_the_first_tracker_that_works_ends_the_frame(trackers):
-    trackers.working = {"HSRACM", "RANSAC3DM"}
+    trackers.working = {"LEAPM", "RANSAC3DM"}
     proc = _processor(_settings(*CLASSICAL))
 
     _frame(proc)
 
-    assert trackers.ran == ["AHRACM", "AHSFM", "HSFM", "HSRACM"]
+    assert trackers.ran == ["AHRACM", "DADDYM", "LEAPM"]
 
 
 def test_the_next_frame_starts_with_the_tracker_that_worked(trackers):
     trackers.working = {"RANSAC3DM"}
-    proc = _processor(_settings("HSF", "RANSAC3D"))
+    proc = _processor(_settings("DADDY", "RANSAC3D"))
     _frame(proc)
     trackers.ran.clear()
 
@@ -111,11 +108,11 @@ def test_the_next_frame_starts_with_the_tracker_that_worked(trackers):
 
 
 def test_only_enabled_trackers_run(trackers):
-    proc = _processor(_settings("LEAP", "HSF"))
+    proc = _processor(_settings("LEAP", "DADDY"))
 
     _frame(proc)
 
-    assert trackers.ran == ["HSFM", "LEAPM"]
+    assert trackers.ran == ["DADDYM", "LEAPM"]
 
 
 def test_no_tracker_enabled_is_a_quiet_frame(trackers):
@@ -128,26 +125,33 @@ def test_no_tracker_enabled_is_a_quiet_frame(trackers):
 
 
 def test_turning_a_tracker_off_frees_its_runner(trackers):
-    settings = _settings("LEAP", "HSF", "DADDY")
+    settings = _settings("LEAP", "DADDY")
     proc = _processor(settings)
     _frame(proc)
     leap_runner = proc.leap_runner
-    assert proc.hsf_runner is not None and proc.daddy_runner is not None
+    assert proc.daddy_runner is not None
 
-    settings.gui_LEAP = settings.gui_HSF = settings.gui_DADDY = False
+    settings.gui_LEAP = settings.gui_DADDY = False
     _frame(proc)
 
     assert leap_runner.stopped and proc.leap_runner is None
-    assert proc.hsf_runner is None and proc.daddy_runner is None
+    assert proc.daddy_runner is None
 
 
-def test_leap_lid_alone_keeps_the_leap_runner_without_tracking_gaze(trackers):
-    proc = _processor(_settings("HSF", gui_LEAP_lid=True))
+def test_next_lid_keeps_a_next_runner_without_tracking_gaze(trackers, monkeypatch):
+    monkeypatch.setattr("eye_processor.get_stereo_coordinator", lambda *args: None)
+    settings = _settings("DADDY", gui_NEXT_lid=True)
+    proc = _processor(settings)
 
     _frame(proc)
 
-    assert proc.leap_runner is not None
-    assert trackers.ran == ["HSFM"]
+    assert proc.next_runner is not None
+    assert trackers.ran == ["DADDYM"]
+
+    settings.gui_NEXT_lid = False
+    _frame(proc)
+
+    assert proc.next_runner is None
 
 
 @pytest.mark.parametrize("variant", ["ETVR", "BSB", "PSVR"])
@@ -179,7 +183,7 @@ def test_processor_does_not_allocate_unused_per_eye_sessions(monkeypatch, varian
 def test_leapm_skips_update_when_leap_has_no_result():
     proc = EyeProcessor.__new__(EyeProcessor)
     proc.eye_id = EyeId.LEFT
-    proc.settings = SimpleNamespace(gui_use_gpu=False, gui_LEAP_lid=True)
+    proc.settings = SimpleNamespace(gui_use_gpu=False)
     proc.current_image_gray = np.zeros((10, 10), dtype=np.uint8)
     proc.current_image_gray_clean = proc.current_image_gray
     proc.leap_runner = SimpleNamespace(run=lambda img, clean, gpu: (img, None, None, None))
@@ -206,7 +210,7 @@ def test_dilation_axes_follow_radius_for_non_ransac_trackers():
     proc._ensure_pupil_axes_for_dilation()
     assert (proc.pupil_width, proc.pupil_height) == (30.0, 12.0)
 
-    # Switching to HSF: stale RANSAC axes must not freeze the input.
+    # Switching tracker: stale RANSAC axes must not freeze the input.
     proc.current_algorithm = EyeInfoOrigin.HSF
     proc._ensure_pupil_axes_for_dilation()
     assert (proc.pupil_width, proc.pupil_height) == (14.0, 14.0)

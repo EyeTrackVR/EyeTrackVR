@@ -18,7 +18,7 @@ if(ETVR_OVERLAY_SRC)
 else()
     FetchContent_Declare(overlay
         GIT_REPOSITORY https://github.com/EyeTrackVR/EyeTrackVR-Calibration-Overlay.git
-        GIT_TAG d8c9b39515fef825f2c8eac7f0652de81460e694  # v0.5.0
+        GIT_TAG 2bda18d05975b92bf96c88b353872a5cdeef5fa2  # v0.5.1
         GIT_SUBMODULES ""
         SOURCE_SUBDIR none)  # its own CMakeLists is for the desktop build
     FetchContent_MakeAvailable(overlay)

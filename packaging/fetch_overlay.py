@@ -23,19 +23,19 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-RELEASE = "https://github.com/EyeTrackVR/EyeTrackVR-Calibration-Overlay/releases/download/v0.5.0"
+RELEASE = "https://github.com/EyeTrackVR/EyeTrackVR-Calibration-Overlay/releases/download/v0.5.1"
 ASSETS = {  # overlay/ folder: release asset, SHA-256
     "windows": (
         "EyeTrackVR-Overlay-win64.tar.xz",
-        "c07b8ea7e177c48c86020f96056021e4d38e739406a9c9c679280af3f176209b",
+        "9fed7227828f3a1c86825b44f5fbbb6c76d8962ce56622fb16479be9cb9a44ed",
     ),
     "linux": (
         "EyeTrackVR-Overlay-linux64.tar.xz",
-        "b27443b938e8b7a4134216b222156e5a4e4a0dae8648c7a1aab58a589fecbaa9",
+        "8e601d9c786507d6df80a8bf2bfcef2f03b42a764e86d32988128a3e4f762e87",
     ),
     "linux-arm64": (
         "EyeTrackVR-Overlay-linuxarm64.tar.xz",
-        "6e0bfa6dcfa2a67721a0b2752551334fbd354b171666b8ddd6853b1b307d6585",
+        "b95794f6f80df2dcd3366e5745471127a86149b00197e67a96647226e98d23db",
     ),
 }
 DIST = Path(__file__).resolve().parents[1] / "overlay"
