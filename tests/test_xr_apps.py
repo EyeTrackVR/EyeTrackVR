@@ -74,9 +74,24 @@ def test_linux_runtime_search_order_matches_the_loader():
 @pytest.mark.parametrize(
     "manifest, content, name, kind",
     [
-        ("C:\\Program Files\\Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json", "{}", "Virtual Desktop (VDXR)", xr_runtime.VDXR),
-        ("C:\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json", '{"runtime": {"name": "SteamVR"}}', "SteamVR", xr_runtime.STEAMVR),
-        ("/usr/share/openxr/1/openxr_wivrn.json", '{"runtime": {"library_path": "../../../lib/wivrn/libopenxr_wivrn.so"}}', "WiVRn", xr_runtime.WIVRN),
+        (
+            "C:\\Program Files\\Virtual Desktop Streamer\\OpenXR\\virtualdesktop-openxr.json",
+            "{}",
+            "Virtual Desktop (VDXR)",
+            xr_runtime.VDXR,
+        ),
+        (
+            "C:\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json",
+            '{"runtime": {"name": "SteamVR"}}',
+            "SteamVR",
+            xr_runtime.STEAMVR,
+        ),
+        (
+            "/usr/share/openxr/1/openxr_wivrn.json",
+            '{"runtime": {"library_path": "../../../lib/wivrn/libopenxr_wivrn.so"}}',
+            "WiVRn",
+            xr_runtime.WIVRN,
+        ),
         ("/opt/x/runtime.json", '{"runtime": {"name": "Acme XR"}}', "Acme XR", xr_runtime.OTHER),
     ],
 )

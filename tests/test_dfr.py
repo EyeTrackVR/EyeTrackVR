@@ -940,7 +940,12 @@ def test_steamvr_openxr_game_is_never_injected_and_shows_its_report(tool):
     c.xr = [xr_app(pid=100, runtime="SteamVR/OpenXR", app_gaze_reads=3, gaze_ago_ms=100)]
     scene(c, 100)
     st = c.tick()
-    assert (st.method, st.state, st.runtime, st.xr_only) == (dfr.METHOD_OPENXR, dfr.XR_GAME_GAZE, "SteamVR/OpenXR", False)
+    assert (st.method, st.state, st.runtime, st.xr_only) == (
+        dfr.METHOD_OPENXR,
+        dfr.XR_GAME_GAZE,
+        "SteamVR/OpenXR",
+        False,
+    )
     assert attaches == []
 
 

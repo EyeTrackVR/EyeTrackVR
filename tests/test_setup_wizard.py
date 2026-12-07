@@ -1179,7 +1179,10 @@ def test_foveation_step_installs_both_tools(tk_root, inline_thread):
 
     w.install_dfr()
     tk_root.update()
-    assert ("install_dfr",) in fake.calls and fake.calls[-2:] == [("finish_dfr_install",), ("apply_quad_views_settings",)]
+    assert ("install_dfr",) in fake.calls and fake.calls[-2:] == [
+        ("finish_dfr_install",),
+        ("apply_quad_views_settings",),
+    ]
     assert _text(w.dfr_status["Quad-Views-Foveated"]) == sw.tr("wizard.foveation_installed")
     assert not _shown(w.dfr_install_btn) and not _shown(w.dfr_message)
 

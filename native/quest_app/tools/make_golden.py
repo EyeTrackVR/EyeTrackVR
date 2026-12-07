@@ -93,7 +93,14 @@ def samples_for(model, rng, gaze_range=None, noise=0.004, lost=(), stray=None, l
             x, y = x + stray[dot][0], y + stray[dot][1]
         rows = []
         for i in range(int(rng.integers(6, 9))):
-            rows.append([x + rng.normal(0, noise), y + rng.normal(0, noise), lid + rng.normal(0, 0.01), brow + rng.normal(0, 0.01)])
+            rows.append(
+                [
+                    x + rng.normal(0, noise),
+                    y + rng.normal(0, noise),
+                    lid + rng.normal(0, 0.01),
+                    brow + rng.normal(0, 0.01),
+                ]
+            )
         if blinks and rng.random() < 0.3:
             rows.append([rng.uniform(-1, 1), rng.uniform(-1, 1), 0.03, brow])
         samples[dot] = [[round(float(v), 5) for v in row] for row in rows]
@@ -172,14 +179,21 @@ def smartcal_cases():
     add("low resting lid", samples_for(linear(), rng, lid=0.2, blinks=False))
     add("lid out of bounds", samples_for(linear(), rng, lid=0.05, brow=0.99, blinks=False))
     add("poor camera", samples_for(camera((0.45, 0.4), 0.3, (0.15, -0.1)), rng, noise=0.05))
-    add("poor camera lost dots", samples_for(camera((0.5, 0.35), -0.25, (-0.1, 0.12)), rng, noise=0.06, lost=(9, 12, 15)))
+    add(
+        "poor camera lost dots",
+        samples_for(camera((0.5, 0.35), -0.25, (-0.1, 0.12)), rng, noise=0.06, lost=(9, 12, 15)),
+    )
     add("upside down", samples_for(camera((1.0, -1.0)), rng))
     add("huge gain", samples_for(linear((6.0, 6.0, 6.0)), rng))
     add("big offset", samples_for(linear(offset=(0.45, -0.4)), rng))
     # A calibration in use: a noisier run does not replace it, a different face does.
     add("kept", samples_for(linear(), rng, noise=0.05), current=clean)
     add("replaced", samples_for(linear((0.9, 1.0, 1.1), (-0.05, 0.08)), rng), current=clean)
-    add("current reads nothing", samples_for(linear(), rng), current=([1e-6, 0, 0, 1e-6, 0, 0, 0, 0][: len(clean[0])], [0.0, 0.0]))
+    add(
+        "current reads nothing",
+        samples_for(linear(), rng),
+        current=([1e-6, 0, 0, 1e-6, 0, 0, 0, 0][: len(clean[0])], [0.0, 0.0]),
+    )
     add("already right", samples_for(camera(), rng, noise=0.02))
     add("vertical gain past the clamp", samples_for(camera((1.0, 0.15)), rng, noise=0.0))
     add("compressed rolled noisy", samples_for(camera((0.4, 0.2), 0.3), rng, noise=0.1))
@@ -199,7 +213,9 @@ def smartcal_cases():
             else linear(rng.uniform(0.5, 2.5, 3), rng.uniform(-0.2, 0.2, 2), rng.uniform(-0.3, 0.3))
         )
         lost = [int(d) for d in rng.choice(18, int(rng.integers(0, 6)), replace=False)]
-        stray = {int(d): tuple(rng.uniform(-0.4, 0.4, 2)) for d in rng.choice(18, int(rng.integers(0, 3)), replace=False)}
+        stray = {
+            int(d): tuple(rng.uniform(-0.4, 0.4, 2)) for d in rng.choice(18, int(rng.integers(0, 3)), replace=False)
+        }
         gaze_range = NARROW if i % 4 == 0 else None
         add(
             f"random {i}",
@@ -218,12 +234,23 @@ def smartcal_functions(clean):
         w = [float(v * rng.choice([0.05, 0.5, 1, 1, 1, 2, 6])) for v in clean[0]]
         b = [float(v + rng.choice([0, 0, 0.2, 2.0])) for v in clean[1]]
         sane.append({"w": w, "b": b, "sane": bool(sc.next_smartcal_transform_is_sane(w, b, sc.SMARTCAL_SPACE_ANGLE))})
-    logs = [GAZE_RANGE_LINE, NARROW_LINE, GAZE_RANGE_LINE + "\n" + NARROW_LINE, GAZE_RANGE_LINE.replace("°", "�"),
-            GAZE_RANGE_LINE.replace("°", ""), "", "[INFO] Gaze range: none", "[INFO] Done"]
+    logs = [
+        GAZE_RANGE_LINE,
+        NARROW_LINE,
+        GAZE_RANGE_LINE + "\n" + NARROW_LINE,
+        GAZE_RANGE_LINE.replace("°", "�"),
+        GAZE_RANGE_LINE.replace("°", ""),
+        "",
+        "[INFO] Gaze range: none",
+        "[INFO] Done",
+    ]
     wide = SimpleNamespace(gui_gaze_yaw_max_deg=50.0, gui_gaze_pitch_up_deg=25.5, gui_gaze_pitch_down_deg=30.0)
     return {
         "dots": [list(d) for d in sc.NEXT_SMARTCAL_DOTS],
-        "parse": [{"log": log, "range": (lambda r: None if r is None else list(r))(sc.parse_overlay_gaze_range(log))} for log in logs],
+        "parse": [
+            {"log": log, "range": (lambda r: None if r is None else list(r))(sc.parse_overlay_gaze_range(log))}
+            for log in logs
+        ],
         "tangents": [
             {"range": r and list(r), "tangents": [list(map(float, t)) for t in sc.next_smartcal_dot_tangents(r)]}
             for r in (None, NARROW)
@@ -240,7 +267,12 @@ def smartcal_functions(clean):
             {"limits": [50.0, 25.5, 30.0], "args": sc.calibration_range_args(wide)},
         ],
         "tangents_to_gaze": [
-            [tx, ty, *map(float, sc.smartcal_tangents_to_gaze(tx, ty, SETTINGS)), *map(float, sc.smartcal_gaze_to_tangents(tx, ty, SETTINGS))]
+            [
+                tx,
+                ty,
+                *map(float, sc.smartcal_tangents_to_gaze(tx, ty, SETTINGS)),
+                *map(float, sc.smartcal_gaze_to_tangents(tx, ty, SETTINGS)),
+            ]
             for tx, ty in [(0.0, 0.0), (0.3, 0.2), (-0.5, -0.6), (1.0, -1.0)]
         ],
     }
@@ -262,11 +294,28 @@ class FakeTime:
 
 def capture_cases():
     rng = np.random.default_rng(11)
-    lids = [[round(float(v), 4) for v in rng.uniform(lo, hi, n)] for lo, hi, n in [(0.6, 0.9, 40), (0.1, 0.3, 25), (0, 0.05, 9), (0.5, 1, 0)]]
+    lids = [
+        [round(float(v), 4) for v in rng.uniform(lo, hi, n)]
+        for lo, hi, n in [(0.6, 0.9, 40), (0.1, 0.3, 25), (0, 0.05, 9), (0.5, 1, 0)]
+    ]
     scatters = []
     for n, sigma, min_lid in [(2, 0.01, 0.3), (3, 0.01, 0.3), (40, 0.01, 0.3), (41, 0.05, 0.1), (60, 0.2, 0.3)]:
-        frames = [[i / 100, *np.round(rng.normal(0, sigma, 2), 5).tolist(), round(float(rng.choice([0.8, 0.8, 0.8, 0.05])), 2), 0.5] for i in range(n)]
-        scatters.append({"frames": frames, "min_lid": min_lid, "scatter": num(gaze_capture._scatter([tuple(f) for f in frames], min_lid))})
+        frames = [
+            [
+                i / 100,
+                *np.round(rng.normal(0, sigma, 2), 5).tolist(),
+                round(float(rng.choice([0.8, 0.8, 0.8, 0.05])), 2),
+                0.5,
+            ]
+            for i in range(n)
+        ]
+        scatters.append(
+            {
+                "frames": frames,
+                "min_lid": min_lid,
+                "scatter": num(gaze_capture._scatter([tuple(f) for f in frames], min_lid)),
+            }
+        )
 
     def gaze(kind):
         def at(t):
@@ -300,18 +349,32 @@ def capture_cases():
                     t = i / 90
                     x, y = gaze(kind)(t)
                     blink = 1.0 < t < 1.12
-                    rows.append([100.0 + t, round(x + rng.normal(0, sigma), 5), round(y + rng.normal(0, sigma), 5), 0.04 if blink else 0.8, 0.5])
+                    rows.append(
+                        [
+                            100.0 + t,
+                            round(x + rng.normal(0, sigma), 5),
+                            round(y + rng.normal(0, sigma), 5),
+                            0.04 if blink else 0.8,
+                            0.5,
+                        ]
+                    )
                 eye._next_smartcal_trace.extend(tuple(r) for r in rows)
                 frames[str(eye.eye_id)] = rows
             results = []
             for timeout, rest in waits:
                 ok = trace.wait_until_resting(timeout, rest)
                 stretch = trace.steadiest_stretch()
-                results.append({"timeout": timeout, "rest": rest, "ok": ok, "stretch": stretch and list(stretch), "now": fake.t})
+                results.append(
+                    {"timeout": timeout, "rest": rest, "ok": ok, "stretch": stretch and list(stretch), "now": fake.t}
+                )
             traces.append({"name": kind, "frames": frames, "waits": results})
     finally:
         gaze_capture.time = real_time
-    return {"open_lid": [{"lids": l, "level": gaze_capture.open_lid(l)} for l in lids], "scatter": scatters, "traces": traces}
+    return {
+        "open_lid": [{"lids": run, "level": gaze_capture.open_lid(run)} for run in lids],
+        "scatter": scatters,
+        "traces": traces,
+    }
 
 
 # ── Gaze smoothing ───────────────────────────────────────────────────────────
@@ -396,17 +459,24 @@ def post_case():
                 if not valid[side]:
                     raw[3 * side : 3 * side + 3] = 0.0  # what a black picture reads
             raw = np.round(raw, 5).astype(np.float32)
-            pupil = np.round(np.clip(0.4 + 0.1 * math.sin(i / 30) + rng.normal(0, 0.02, 2), -0.1, 1.1), 5).astype(np.float32)
+            pupil = np.round(np.clip(0.4 + 0.1 * math.sin(i / 30) + rng.normal(0, 0.02, 2), -0.1, 1.1), 5).astype(
+                np.float32
+            )
             model.last_raw_pupil = pupil.copy()
             valid_by_eye = {EyeId.LEFT: valid[0], EyeId.RIGHT: valid[1]}
             out = model.postprocess(raw.copy(), valid_by_eye, 0.003162, 1.525)
-            steps.append({
-                # The inputs were rounded before they became float32, so 5 places name them exactly.
-                "t": t, "raw": [round(float(v), 5) for v in raw], "pupil": [round(float(v), 5) for v in pupil], "valid": valid,
-                "out": [round(float(v), 8) for v in out[:8]],
-                "raw_gaze": [round(float(v), 8) for v in model.last_raw_gaze],
-                "pupil_out": [None if v is None else round(float(v), 8) for v in model.last_pupil],
-            })
+            steps.append(
+                {
+                    # The inputs were rounded before they became float32, so 5 places name them exactly.
+                    "t": t,
+                    "raw": [round(float(v), 5) for v in raw],
+                    "pupil": [round(float(v), 5) for v in pupil],
+                    "valid": valid,
+                    "out": [round(float(v), 8) for v in out[:8]],
+                    "raw_gaze": [round(float(v), 8) for v in model.last_raw_gaze],
+                    "pupil_out": [None if v is None else round(float(v), 8) for v in model.last_pupil],
+                }
+            )
     finally:
         patch.undo()
     return steps
@@ -424,15 +494,31 @@ def pattern(width, height):
 def resize_cases():
     cases = []
     for width, height, size, rotation in [
-        (80, 60, 48, 0), (80, 60, 48, 90), (60, 60, 48, 180), (100, 100, 48, 270), (96, 96, 48, 0),
-        (50, 50, 48, 0), (64, 48, 48, 270), (144, 144, 48, 90), (192, 144, 48, 0), (96, 144, 48, 180),
-        (240, 240, 192, 0), (320, 240, 192, 90),
+        (80, 60, 48, 0),
+        (80, 60, 48, 90),
+        (60, 60, 48, 180),
+        (100, 100, 48, 270),
+        (96, 96, 48, 0),
+        (50, 50, 48, 0),
+        (64, 48, 48, 270),
+        (144, 144, 48, 90),
+        (192, 144, 48, 0),
+        (96, 144, 48, 180),
+        (240, 240, 192, 0),
+        (320, 240, 192, 90),
     ]:
         # The desktop turns the camera picture (quarter turns counter-clockwise), then the model input is an area resize.
         turned = np.ascontiguousarray(np.rot90(pattern(width, height), rotation // 90))
         expected = cv2.resize(turned, (size, size), interpolation=cv2.INTER_AREA)
-        cases.append({"width": width, "height": height, "size": size, "rotation": rotation,
-                      "expected": base64.b64encode(expected.tobytes()).decode()})
+        cases.append(
+            {
+                "width": width,
+                "height": height,
+                "size": size,
+                "rotation": rotation,
+                "expected": base64.b64encode(expected.tobytes()).decode(),
+            }
+        )
     return cases
 
 
@@ -449,8 +535,14 @@ def pass_case():
     data = builder.build().dgram
     parsed = quest_link.parse_pass(data)
     assert parsed is not None and parsed.seq == 4242 and parsed.valid[EyeId.LEFT] and not parsed.valid[EyeId.RIGHT]
-    return {"seq": 4242, "valid": [True, False], "age_ms": 37, "raw": raw, "pupil": [0.31, 0.42],
-            "bytes": base64.b64encode(data).decode()}
+    return {
+        "seq": 4242,
+        "valid": [True, False],
+        "age_ms": 37,
+        "raw": raw,
+        "pupil": [0.31, 0.42],
+        "bytes": base64.b64encode(data).decode(),
+    }
 
 
 def stream_case():
@@ -458,10 +550,21 @@ def stream_case():
 
     picture = bytes(range(40))
     capture_ns, send_ns = 123_456_789_012_345, 123_456_792_000_999
-    data = quest_stream.FRAME.pack(1, 1, quest_stream.CODEC_JPEG, 0, 0x89ABCDEF, capture_ns // 1000, send_ns // 1000, len(picture)) + picture
-    return {"side": 1, "seq": 0x89ABCDEF - (1 << 32), "capture_ns": capture_ns, "send_ns": send_ns,
-            "picture": base64.b64encode(picture).decode(), "bytes": base64.b64encode(data).decode(),
-            "header": quest_stream.FRAME.size}
+    data = (
+        quest_stream.FRAME.pack(
+            1, 1, quest_stream.CODEC_JPEG, 0, 0x89ABCDEF, capture_ns // 1000, send_ns // 1000, len(picture)
+        )
+        + picture
+    )
+    return {
+        "side": 1,
+        "seq": 0x89ABCDEF - (1 << 32),
+        "capture_ns": capture_ns,
+        "send_ns": send_ns,
+        "picture": base64.b64encode(picture).decode(),
+        "bytes": base64.b64encode(data).decode(),
+        "header": quest_stream.FRAME.size,
+    }
 
 
 def main():
