@@ -289,7 +289,10 @@ class NextProcessingMixin:
         coord = get_stereo_coordinator(variant, use_gpu)
         if is_quest_source(getattr(self.config, "capture_source", None)):
             coord = remote_coordinator(coord)  # the Quest runs the model
-        self._next_coord_cache = ((variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None)), coord)
+        self._next_coord_cache = (
+            (variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None)),
+            coord,
+        )
         return coord
 
     def _next_preview_frame(self):

@@ -1118,13 +1118,15 @@ def check_xr_apps(p: Probes, gaze_ready: bool) -> Check:
         reads = f", gaze reads: QVF {app.qvf_gaze_reads}, game {app.app_gaze_reads}"
         where = ", ".join(x for x in (app.runtime, app.system, app.graphics) if x)
         rows.append(f"{app.name} (pid {app.pid}; {where}): {text}{reads}")
-    first = rows[0].split(" (pid", 1)[0] + ": " + _XR_TEXT.get(
-        dfr.xr_state(apps[0], quad_views is not False, gaze_ready), (PASS, "")
-    )[1]
+    first = (
+        rows[0].split(" (pid", 1)[0]
+        + ": "
+        + _XR_TEXT.get(dfr.xr_state(apps[0], quad_views is not False, gaze_ready), (PASS, ""))[1]
+    )
     hint = ""
     if worst == WARN:
         hint = (
-            "Keep EyeTrackVR tracking with \"Foveated rendering support\" on, then restart the game: OpenXR games "
+            'Keep EyeTrackVR tracking with "Foveated rendering support" on, then restart the game: OpenXR games '
             "and Quad-Views-Foveated check for eye tracking once, when they start."
         )
     return Check("openxr_apps", title, worst, first, "\n".join(rows), hint=hint)

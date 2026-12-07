@@ -1261,8 +1261,12 @@ class DfrController:
             status.state, status.detail = (RENDERER, reason) if reason else (DISABLED, "")
         elif self._cached("dfr_ui", self.PROCESS_CHECK_S, self._dfr_ui_running):
             status.state = DFR_UI_RUNNING
-        elif game["enabled"] and game["auto"] and not self._cached(
-            f"anti_cheat_checked:{scene.exe}", self.SYSTEM_CHECK_S, lambda: anti_cheat_checked(scene.exe)
+        elif (
+            game["enabled"]
+            and game["auto"]
+            and not self._cached(
+                f"anti_cheat_checked:{scene.exe}", self.SYSTEM_CHECK_S, lambda: anti_cheat_checked(scene.exe)
+            )
         ):
             # Automatic turn-on needs the anti-cheat check to have really looked.
             status.state, status.enabled = OFF, False

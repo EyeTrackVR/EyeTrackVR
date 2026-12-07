@@ -121,7 +121,7 @@ def parse_pass(data: bytes) -> QuestPass | None:
     (NaN without a pupil head). None for anything else."""
     try:
         message = OscMessage(data)
-    except Exception:  # noqa: python-osc raises its own ParseError types
+    except Exception:  # python-osc raises its own ParseError types
         return None
     params = message.params
     if message.address != PASS_ADDRESS or len(params) != 4 + PASS_OUTPUTS + 2:

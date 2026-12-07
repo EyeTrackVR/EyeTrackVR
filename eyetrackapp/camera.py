@@ -420,7 +420,9 @@ class Camera:
                     self._update_frame_rate(len(jpeg))
                     self.frame_number += 1
                     # The Quest's capture time: both eyes keep their real spacing (see quest_stream).
-                    self.push_image_to_queue(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), self.frame_number, self.fps, capture_ts)
+                    self.push_image_to_queue(
+                        cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), self.frame_number, self.fps, capture_ts
+                    )
                     continue
                 if is_frame_capture_source(addr):
                     # The shared Frame eye service reconnects on its own; this

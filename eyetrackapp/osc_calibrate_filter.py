@@ -126,9 +126,7 @@ class cal:
         )
 
         loaded = getattr(self, "_cal_loaded_params", None)
-        if has_valid_calib and (
-            not self.cal.fitted or loaded != (self.config.calib_evecs, self.config.calib_axes)
-        ):
+        if has_valid_calib and (not self.cal.fitted or loaded != (self.config.calib_evecs, self.config.calib_axes)):
             if self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes):
                 self._cal_loaded_params = (
                     copy.deepcopy(self.config.calib_evecs),
@@ -235,9 +233,8 @@ class cal:
                     expected = {self.eye_id}
                 with recenter_lock:
                     clear = (
-                        (recenter_armed | expected) <= recenter_done
-                        or now - self._recenter_armed_at >= _RECENTER_MAX_WAIT_S
-                    )
+                        recenter_armed | expected
+                    ) <= recenter_done or now - self._recenter_armed_at >= _RECENTER_MAX_WAIT_S
                     if clear:
                         recenter_armed.clear()
                         recenter_done.clear()

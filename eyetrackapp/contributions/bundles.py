@@ -188,7 +188,9 @@ def dataset_bundle(source, destination, submission=None):
                     raise ValueError("Duplicate archive member")
                 names.add(name)
                 if name == "capture_manifest.json":
-                    data = json.dumps(check_manifest(small_json(archive, entry, budget=budget)), sort_keys=True).encode()
+                    data = json.dumps(
+                        check_manifest(small_json(archive, entry, budget=budget)), sort_keys=True
+                    ).encode()
                     manifest = True
                 elif not CAPTURE.fullmatch(name):
                     raise ValueError(f"Unrecognized capture member: {name!r}; export a clean capture ZIP")

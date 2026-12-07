@@ -88,7 +88,9 @@ def fit_and_store(refinement, controller, frames, settings, baseconfig):
     a failed fit keeps the previous one. Returns the new state or None."""
     state = fit_expression_refinement(controller.step_frames(frames), refinement.model, refinement.feat_dim)
     if state is None:
-        logger.warning("NEXT expression refinement: not enough usable frames (%d recorded); kept the previous one.", len(frames))
+        logger.warning(
+            "NEXT expression refinement: not enough usable frames (%d recorded); kept the previous one.", len(frames)
+        )
         return None
     settings.next_refine_expression = state.to_dict()
     baseconfig.save()
@@ -122,7 +124,9 @@ def next_expression_refine_overlay(settings, baseconfig, *, notify: bool = False
         return
     if not begin_overlay_run(OVERLAY_RUN_REFINE):
         return
-    controller = ExpressionCaptureController(expression_steps(pupil=bool(getattr(settings, "gui_NEXT_refine_pupil", False))))
+    controller = ExpressionCaptureController(
+        expression_steps(pupil=bool(getattr(settings, "gui_NEXT_refine_pupil", False)))
+    )
     overlay = None
     try:
         with OverlaySession("interactive") as overlay:
