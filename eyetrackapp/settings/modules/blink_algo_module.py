@@ -17,9 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class BlinkAlgoSettingsValidationModel(BaseValidationModel):
-    gui_BLINK: bool
-    gui_IBO: bool
-    gui_LEAP_lid: bool
+    gui_NEXT_lid: bool
     calibration_duration: int
     leap_lid_close_threshold_left: float
     leap_lid_close_threshold_right: float
@@ -64,9 +62,9 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         # we need it to bump per-eye recalibration counters from the Redo button.
         self._main_config = kwargs.get("settings")
 
-        self.gui_BLINK = f"-BLINK{widget_id}-"
-        self.gui_IBO = f"-IBO{widget_id}-"
-        self.gui_LEAP_lid = f"-LEAPLID{widget_id}-"
+        self.gui_NEXT_lid = f"-NEXTLID{widget_id}-"
+        # Set in build_advanced; the settings widget hides it under NEXT and LEAP.
+        self.next_lid_checkbox = None
         self.calibration_duration = f"-CALIBRATIONDURATION{widget_id}-"
         self.leap_lid_close_threshold_left = f"-LEAPLIDCLOSELEFT{widget_id}-"
         self.leap_lid_close_threshold_right = f"-LEAPLIDCLOSERIGHT{widget_id}-"
@@ -321,10 +319,9 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         return col
 
     def build(self, parent):
-        # The LEAP Lid algorithm toggle and Manual Eyelid Tuning live
-        # on the Advanced page (see build_advanced). The settings widget builds it
-        # eagerly, so validation and the LEAP auto-check wiring find their tk vars
-        # whether or not the page has been opened.
+        # The NEXT Lid toggle and Manual Eyelid Tuning live on the Advanced page
+        # (see build_advanced). The settings widget builds it eagerly, so
+        # validation finds their tk vars whether or not the page has been opened.
 
         # Build manual threshold variables eagerly so validation and live model
         # updates work whether or not the Advanced page has been opened.
@@ -402,50 +399,29 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         right_widen.set(f"{DEFAULT_LID_WIDEN_THRESHOLD:.2f}")
 
     def build_advanced(self, parent):
-        # Row 0: the LEAP Lid algorithm toggle, moved off the main
-        # page. Built here (eagerly, page shown or not) so their tk vars exist for
-        # validation and for the LEAP -> LEAP Lid auto-check wiring.
-        for idx, (key, default, label, tip) in enumerate(
-            [
-                (self.gui_LEAP_lid, self.config.gui_LEAP_lid, tr("algo_blink.leap_lid"), tr("algo_blink.leap_lid_tip")),
-            ]
-        ):
-            var = tk.BooleanVar(value=default)
-            self.tk_vars[key] = var
-            cb = ttk.Checkbutton(parent, text=label, variable=var)
-            cb.grid(row=0, column=idx, sticky="w", padx=8, pady=2)
-            attach_tooltip(cb, tip)
-
-        blink_var = tk.BooleanVar(value=self.config.gui_BLINK)
-        ibo_var = tk.BooleanVar(value=self.config.gui_IBO)
-        self.tk_vars[self.gui_BLINK] = blink_var
-        self.tk_vars[self.gui_IBO] = ibo_var
-        ttk.Checkbutton(
-            parent,
-            text=tr("algo_advanced.binary_blink"),
-            variable=blink_var,
-        ).grid(row=1, column=0, sticky="w", padx=8, pady=2)
-        ibo_cb = ttk.Checkbutton(
-            parent,
-            text=tr("algo_blink.intensity_based_openness"),
-            variable=ibo_var,
-        )
-        ibo_cb.grid(row=1, column=1, sticky="w", padx=8, pady=2)
-        attach_tooltip(ibo_cb, tr("algo_blink.intensity_based_openness_tip"))
+        # Row 0: eyelids from the NEXT model for the pupil trackers. Built eagerly
+        # (page shown or not) so its tk var exists for validation.
+        next_lid_var = tk.BooleanVar(value=bool(self.config.gui_NEXT_lid))
+        self.tk_vars[self.gui_NEXT_lid] = next_lid_var
+        self.next_lid_checkbox = ttk.Checkbutton(parent, text=tr("algo_blink.next_lid"), variable=next_lid_var)
+        self.next_lid_checkbox.grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=2)
+        attach_tooltip(self.next_lid_checkbox, tr("algo_blink.next_lid_tip"))
 
         ttk.Label(parent, text=tr("algo_blink.advanced_heading")).grid(
             row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 4)
         )
-        cal_dur_lbl = ttk.Label(parent, text=tr("algo_blink.calibration_duration"))
-        cal_dur_lbl.grid(row=3, column=0, sticky="w", padx=8, pady=2)
+        cal_row = ttk.Frame(parent)
+        cal_row.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=2)
+        cal_dur_lbl = ttk.Label(cal_row, text=tr("algo_blink.calibration_duration"))
+        cal_dur_lbl.pack(side="left")
         attach_tooltip(cal_dur_lbl, tr("algo_blink.calibration_duration_tip"))
-        ttk.Entry(parent, textvariable=self._eyelid_duration_var, width=8).grid(row=3, column=1, sticky="w", pady=2)
-        min_span_lbl = ttk.Label(parent, text=tr("algo_blink.min_blink_size"))
-        min_span_lbl.grid(row=4, column=0, sticky="w", padx=8, pady=2)
+        ttk.Entry(cal_row, textvariable=self._eyelid_duration_var, width=6).pack(side="left", padx=(6, 16))
+        min_span_lbl = ttk.Label(cal_row, text=tr("algo_blink.min_blink_size"))
+        min_span_lbl.pack(side="left")
         attach_tooltip(min_span_lbl, tr("algo_blink.min_blink_size_tip"))
-        ttk.Entry(parent, textvariable=self._leap_min_span_var, width=8).grid(row=4, column=1, sticky="w", pady=2)
+        ttk.Entry(cal_row, textvariable=self._leap_min_span_var, width=6).pack(side="left", padx=(6, 0))
 
-        self._build_manual_tuning(parent, row=5)
+        self._build_manual_tuning(parent, row=4)
 
     def _build_manual_tuning(self, parent, row):
         """Manual eyelid thresholds, per eye, on the Advanced page."""

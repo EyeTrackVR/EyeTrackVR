@@ -137,6 +137,7 @@ class NextProcessingMixin:
     # The shared model's user refinement (next_refinement), None on the
     # per-eye fallback. Its expression part replaces Smart Calib's anchors.
     _next_refinement = None
+    _next_lid_error_log: float = -1e9  # time.monotonic() of the last logged NEXT lid failure
 
     def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
         """Output gaze (not clipped) for a model gaze, and whether it is on the
@@ -181,7 +182,41 @@ class NextProcessingMixin:
         # No copy: nothing mutates or keeps thresh, and while NEXT is active the
         # preview swaps it for the model input anyway (output_images_and_update).
         self.thresh = self.current_image_gray
+        result = self._next_infer()
+        if result is not None:
+            outputs, extra = result
+            self._next_apply(*outputs, **extra)
 
+    def _next_lid_wanted(self) -> bool:
+        """True while NEXT only supplies the eyelid for a pupil tracker (DADDY,
+        AHRAC, RANSAC 3D). NEXT and LEAP read their own lids."""
+        s = self.settings
+        return bool(s.gui_NEXT_lid) and not (s.gui_NEXT or s.gui_NEXT_BSB or s.gui_LEAP)
+
+    def _next_lid_update(self) -> None:
+        """Set self.eyeopen from the NEXT model, leaving the tracker's gaze,
+        recenter and calibration alone. A model failure must not cost the
+        tracker its frame, so it is logged (at most every 5 s) and skipped."""
+        if self.current_raw_frame is None:
+            return
+        try:
+            result = self._next_infer()
+        except Exception:
+            now = time.monotonic()
+            if now - self._next_lid_error_log >= 5.0:
+                self._next_lid_error_log = now
+                logger.exception("NEXT lid failed on a frame (%s); eyelid not updated", self.eye_id)
+            return
+        if result is None:
+            return
+        _gaze_x, _gaze_y, _eyebrow, eyelid, squeeze = result[0]
+        eyeopen_raw, eyeopen = self._next_expression_transform().openness(eyelid, squeeze)
+        _set_runtime_value(f"raw_lid_{int(self.eye_id)}", float(eyeopen_raw))
+        self.eyeopen = 0.0 if eyeopen < 0.08 else eyeopen
+
+    def _next_infer(self):
+        """Run the model on the current raw frame. Returns _next_apply's
+        (positional, keyword) arguments, or None when there is no result."""
         base_cutoff = float(self.settings.gui_min_cutoff)
         base_beta = float(self.settings.gui_speed_coefficient)
 
@@ -206,7 +241,7 @@ class NextProcessingMixin:
         variant = variant_from_settings(self.settings)
         coord = self._next_coordinator(variant, self.settings.gui_use_gpu)
         if coord is None and is_quest_source(getattr(self.config, "capture_source", None)):
-            return  # no picture to fall back on
+            return None  # no picture to fall back on
         turn = quarter_turn(self.config.rotation_angle)
         if turn != getattr(self, "_next_turn", turn):
             # The temporal frame stack must not mix pictures turned two ways.
@@ -251,19 +286,13 @@ class NextProcessingMixin:
                     if served.dfr_eye_gaze is not None:
                         dfr_gaze = select_eye_gaze(served.dfr_eye_gaze, self.eye_id, mode, dominant)
                     extra["recenter_gaze"] = select_eye_gaze(eye_gaze, dominant, GAZE_MODE_DOMINANT, dominant)
-                self._next_apply(
-                    gaze_x,
-                    gaze_y,
-                    eyebrow,
-                    eyelid,
-                    squeeze,
+                return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), dict(
                     raw_gaze=raw_gaze,
                     dfr_gaze=dfr_gaze,
                     shared=(coord.expression_coupler, served),
                     pupil=_served_pupil(served, self.eye_id),
                     **extra,
                 )
-                return
 
         self._next_mode_changed(False)
         if self.next_runner is None:
@@ -271,12 +300,7 @@ class NextProcessingMixin:
         gaze_space = getattr(self.next_runner, "gaze_space", "norm")
         self._next_gaze_space = gaze_space if isinstance(gaze_space, str) else "norm"
         gaze_x, gaze_y, eyebrow, eyelid, squeeze = self.next_runner.run(next_frame, base_cutoff, base_beta)
-        self._next_apply(
-            gaze_x,
-            gaze_y,
-            eyebrow,
-            eyelid,
-            squeeze,
+        return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), dict(
             raw_gaze=self.next_runner.raw_gaze,
             pupil=getattr(self.next_runner, "pupil", None),
         )

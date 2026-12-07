@@ -88,7 +88,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
             self._advanced_toggle_row.pack(fill="x", padx=8, pady=(2, 0))
 
         # After the reorder: the Blink box remembers what follows it.
-        self._wire_leap_lid_auto_check()
+        self._wire_blink_visibility()
 
         return self.frame
 
@@ -96,58 +96,45 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         return tr("algo_widget.advanced_popup_title")
 
     # ------------------------------------------------------------------
-    # LEAP → LEAP Lid auto-check wiring
+    # Tracker-dependent eyelid controls
     # ------------------------------------------------------------------
 
-    def _wire_leap_lid_auto_check(self):
-        """When the user switches *to* LEAP, auto-check LEAP Lid Blink Algo.
-        Never forces it off; the user can still uncheck it manually."""
+    def _wire_blink_visibility(self):
+        """Show each eyelid control only under the trackers it applies to.
+
+        The Blink Algorithm box only holds Redo Eyelid Calib, which restarts the
+        LEAP lid calibration: shown under LEAP. The NEXT Lid checkbox (Advanced)
+        is for the pupil trackers: hidden under NEXT and LEAP, which read their
+        own lids. Hidden widgets stay built, so saving is unaffected."""
         algo_mod = next((m for m in self.initialized_modules if isinstance(m, TrackingAlgorithmModule)), None)
         blink_mod = next((m for m in self.initialized_modules if isinstance(m, BlinkAlgoSettingsModule)), None)
         if algo_mod is None or blink_mod is None:
             return
-        leap_lid_var = blink_mod.tk_vars.get(blink_mod.gui_LEAP_lid)
-        if leap_lid_var is None:
-            return
-
-        prev = [algo_mod.selected_algo.get()]
-
-        def _on_algo_change(*_):
-            current = algo_mod.selected_algo.get()
-            if current == "leap" and prev[0] != "leap":
-                leap_lid_var.set(True)
-            prev[0] = current
-
-        algo_mod.selected_algo.trace_add("write", _on_algo_change)
-
-        self._wire_blink_section_visibility(algo_mod, blink_mod, leap_lid_var)
-
-    def _wire_blink_section_visibility(self, algo_mod, blink_mod, leap_lid_var):
-        """The Blink Algorithm box only holds Redo Eyelid Calib, which restarts
-        the LEAP lid calibration. It does nothing under NEXT (Smart Calib), nor
-        when no LEAP lid estimator is running, so hide the box then."""
         section = self._module_sections.get(id(blink_mod))
-        if section is None:
-            return
-        # Whatever follows it on the page, so it comes back in the same spot.
+        next_lid_cb = blink_mod.next_lid_checkbox
+        # Whatever follows the box on the page, so it comes back in the same spot.
         slaves = self.frame.pack_slaves()
         idx = slaves.index(section) if section in slaves else -1
         anchor = slaves[idx + 1] if 0 <= idx < len(slaves) - 1 else None
 
         def _update(*_):
             algo = algo_mod.selected_algo.get()
-            useful = algo != "next" and (algo == "leap" or bool(leap_lid_var.get()))
-            shown = section.winfo_manager() != ""
-            if useful and not shown:
-                opts = {"fill": "x", "padx": 8, "pady": 6, "anchor": "n"}
-                if anchor is not None:
-                    opts["before"] = anchor
-                section.pack(**opts)
-            elif not useful and shown:
-                section.pack_forget()
+            if section is not None:
+                shown = section.winfo_manager() != ""
+                if algo == "leap" and not shown:
+                    opts = {"fill": "x", "padx": 8, "pady": 6, "anchor": "n"}
+                    if anchor is not None:
+                        opts["before"] = anchor
+                    section.pack(**opts)
+                elif algo != "leap" and shown:
+                    section.pack_forget()
+            if next_lid_cb is not None:
+                if algo in ("next", "leap"):
+                    next_lid_cb.grid_remove()
+                else:
+                    next_lid_cb.grid()
 
         algo_mod.selected_algo.trace_add("write", _update)
-        leap_lid_var.trace_add("write", _update)
         _update()
 
     # ------------------------------------------------------------------

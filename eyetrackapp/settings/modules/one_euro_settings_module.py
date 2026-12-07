@@ -9,15 +9,17 @@ beta=1.525 (the config.py defaults), 70 lands near the historical defaults
 (min_cutoff=0.0004, beta=0.9), 0 is "almost no smoothing", and 100 is "very
 heavy smoothing".
 
-The validation pipeline only owns the slider value. When the user moves the
-slider we expand the change into the three fields (intensity + the two
-derived values) so the rest of the codebase keeps reading
+When the user moves the slider we expand the change into the three fields
+(intensity + the two derived values) so the rest of the codebase keeps reading
 ``gui_min_cutoff`` / ``gui_speed_coefficient`` directly.
+
+Advanced has a manual override (``gui_one_euro_manual``): while it is on, the
+two values are typed in directly and the slider no longer derives them.
 """
 
 import math
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing_extensions import Annotated
 
 from settings.modules.base_module import (
@@ -27,6 +29,7 @@ from settings.modules.base_module import (
 import tkinter as tk
 from tkinter import ttk
 
+from settings.modules.common_field_validators import finite_float
 from utils.tooltips import attach_tooltip
 
 from localization import tr
@@ -56,28 +59,35 @@ def _derive_one_euro_params(intensity: int) -> tuple[str, str]:
 
 class OneEuroFilterValidationModel(BaseValidationModel):
     gui_smoothing_intensity: Annotated[int, Field(ge=0, le=100)]
+    gui_one_euro_manual: bool
+    # Kept as the text config stores; the filter reads them with float().
+    gui_min_cutoff: str
+    gui_speed_coefficient: str
+
+    @field_validator("gui_min_cutoff", mode="before")
+    @classmethod
+    def _check_min_cutoff(cls, v):
+        if finite_float(v) <= 0:
+            raise ValueError("Min cutoff must be above 0")
+        return str(v).strip()
+
+    @field_validator("gui_speed_coefficient", mode="before")
+    @classmethod
+    def _check_speed_coefficient(cls, v):
+        if finite_float(v) < 0:
+            raise ValueError("Speed coefficient must be 0 or more")
+        return str(v).strip()
 
 
 class OneEuroSettingsModule(BaseSettingsModule):
     def __init__(self, config, widget_id, **kwargs):
         super().__init__(config=config, widget_id=widget_id, **kwargs)
         self.gui_smoothing_intensity = f"-SMOOTHINGINTENSITY{widget_id}-"
-        # Reset-to-defaults walks ``getattr(module, key)`` for each entry
-        # in get_key_for_panel_defaults(); the derived OneEuro fields need
-        # *some* attribute so that lookup doesn't AttributeError. They aren't
-        # backed by tk widgets (the slider drives them) but we still want
-        # "Reset" to put them back to defaults.
-        self.gui_min_cutoff = "__derived_one_euro_min_cutoff__"
-        self.gui_speed_coefficient = "__derived_one_euro_beta__"
+        self.gui_one_euro_manual = f"-ONEEUROMANUAL{widget_id}-"
+        self.gui_min_cutoff = f"-MINCUTOFF{widget_id}-"
+        self.gui_speed_coefficient = f"-SPEEDCOEFFICIENT{widget_id}-"
         self.validation_model = OneEuroFilterValidationModel
         self._value_label_var: tk.StringVar | None = None
-
-    def get_key_for_panel_defaults(self):
-        return (
-            "gui_smoothing_intensity",
-            "gui_min_cutoff",
-            "gui_speed_coefficient",
-        )
 
     def build(self, parent):
         intensity = tk.IntVar(value=int(self.config.gui_smoothing_intensity))
@@ -85,6 +95,11 @@ class OneEuroSettingsModule(BaseSettingsModule):
         # (the validation model expects an int and doing the conversion here
         # is cleaner than parsing strings later).
         self.tk_vars[self.gui_smoothing_intensity] = intensity
+        # The override's vars (widgets in build_advanced), prefilled with the
+        # values in use.
+        self.tk_vars[self.gui_one_euro_manual] = tk.BooleanVar(value=bool(self.config.gui_one_euro_manual))
+        self.tk_vars[self.gui_min_cutoff] = tk.StringVar(value=str(self.config.gui_min_cutoff))
+        self.tk_vars[self.gui_speed_coefficient] = tk.StringVar(value=str(self.config.gui_speed_coefficient))
 
         min_v, max_v = 0, 100
         slider_length = 160
@@ -121,22 +136,58 @@ class OneEuroSettingsModule(BaseSettingsModule):
         )
         intensity.trace_add("write", sync)
 
+    def build_advanced(self, parent):
+        manual_var = self.tk_vars[self.gui_one_euro_manual]
+        manual_cb = ttk.Checkbutton(parent, text=tr("oneeuro.manual_override"), variable=manual_var)
+        manual_cb.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=2)
+        attach_tooltip(manual_cb, tr("oneeuro.manual_override_tip"))
+
+        entries = []
+        for column, (label, key) in enumerate(
+            (
+                ("oneeuro.min_cutoff", self.gui_min_cutoff),
+                ("oneeuro.speed_coefficient", self.gui_speed_coefficient),
+            )
+        ):
+            ttk.Label(parent, text=tr(label)).grid(row=1, column=column * 2, sticky="w", padx=(8, 4), pady=2)
+            entry = ttk.Entry(parent, textvariable=self.tk_vars[key], width=12)
+            entry.grid(row=1, column=column * 2 + 1, sticky="w", padx=(0, 16), pady=2)
+            entries.append(entry)
+
+        def sync_state(*_args):
+            state = "normal" if manual_var.get() else "disabled"
+            for entry in entries:
+                entry.configure(state=state)
+
+        manual_var.trace_add("write", sync_state)
+        sync_state()
+
     def validate(self, values, raise_exception=False):
-        """Validate the slider value, then expand changes to also update the
-        two derived OneEuroFilter parameters so downstream code keeps reading
-        them as before."""
+        """With the override on, the typed filter values are saved as they
+        are. Without it they follow the slider: a slider move (or turning the
+        override off) is expanded into the two derived values, and the boxes
+        show what is in use."""
+        manual = bool(values[self.gui_one_euro_manual])
+        if not manual:
+            # The boxes are read-only here: never let stale text fail validation.
+            values = {
+                **values,
+                self.gui_min_cutoff: self.config.gui_min_cutoff,
+                self.gui_speed_coefficient: self.config.gui_speed_coefficient,
+            }
         result = super().validate(values, raise_exception=raise_exception)
-        if result is None or result.changes is None or not result.changes:
+        if manual or result.changes is None:
             return result
-        intensity = result.changes.get("gui_smoothing_intensity")
-        if intensity is None:
-            return result
-        min_cutoff, beta = _derive_one_euro_params(intensity)
-        derived = {}
-        if self.config.gui_min_cutoff != min_cutoff:
-            derived["gui_min_cutoff"] = min_cutoff
-        if self.config.gui_speed_coefficient != beta:
-            derived["gui_speed_coefficient"] = beta
-        if derived:
-            result.changes.update(derived)
+        min_cutoff, beta = self.config.gui_min_cutoff, self.config.gui_speed_coefficient
+        if "gui_smoothing_intensity" in result.changes or "gui_one_euro_manual" in result.changes:
+            intensity = result.changes.get("gui_smoothing_intensity", self.config.gui_smoothing_intensity)
+            min_cutoff, beta = _derive_one_euro_params(intensity)
+            if self.config.gui_min_cutoff != min_cutoff:
+                result.changes["gui_min_cutoff"] = min_cutoff
+            if self.config.gui_speed_coefficient != beta:
+                result.changes["gui_speed_coefficient"] = beta
+        for key, value in ((self.gui_min_cutoff, min_cutoff), (self.gui_speed_coefficient, beta)):
+            var = self.tk_vars.get(key)
+            if var is not None and var.get() != value:
+                var.set(value)
         return result

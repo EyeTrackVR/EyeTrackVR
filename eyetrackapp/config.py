@@ -85,7 +85,10 @@ DEFAULT_LID_WIDEN_THRESHOLD = 0.9
 #           and a model size (gui_model_size). "<HMD> LITE" variants become
 #           headset <HMD> at size LITE, and TOBII folds into PSVR (one shared
 #           model family).
-CURRENT_CONFIG_VERSION: int = 7
+#   7 -> 8: the HSF, HSRAC and ASHSF trackers were removed. A config that had
+#           only those selected moves to AHRAC, the remaining pupil tracker
+#           that uses the same saved calibration.
+CURRENT_CONFIG_VERSION: int = 8
 
 
 def _migrate_config_dict(data: dict) -> dict:
@@ -176,6 +179,15 @@ def _migrate_config_dict(data: dict) -> dict:
         if isinstance(settings, dict) and settings.get("gui_osc_oscquery") is False:
             settings["gui_osc_oscquery"] = True
             logger.info("Migrated config from v6: receive on an automatic port (OSCQuery)")
+
+    if stored < 8:
+        settings = data.get("settings")
+        if isinstance(settings, dict):
+            removed = any(settings.get(name) for name in ("gui_HSF", "gui_HSRAC", "gui_AHSF"))
+            kept = ("gui_NEXT", "gui_LEAP", "gui_DADDY", "gui_AHRAC", "gui_RANSAC3D")
+            if removed and not any(settings.get(name) for name in kept):
+                settings["gui_AHRAC"] = True
+                logger.info("Migrated config from v7: removed tracker replaced by AHRAC")
 
     data["version"] = CURRENT_CONFIG_VERSION
     return data
@@ -358,11 +370,7 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_flip_x_axis_right: bool = False
     gui_flip_y_axis: bool = False
     gui_RANSAC3D: bool = False
-    gui_HSF: bool = False
-    gui_BLINK: bool = False
-    gui_HSRAC: bool = False
     gui_AHRAC: bool = False
-    gui_AHSF: bool = False
     gui_DADDY: bool = False
     gui_LEAP: bool = False
     # NEXT end-to-end model. Runs the stereo model (both eyes in one pass) while
@@ -422,14 +430,17 @@ class EyeTrackSettingsConfig(BaseModel):
     # variant tracks the main-tracking setup mode (bigscreen -> BSB, etvr -> ETVR).
     gui_model_variant_user_set: bool = False
     gui_max_tracking_speed: int = 60
-    gui_HSF_radius: int = 15
-    gui_HSF_radius_left: int = 10
-    gui_HSF_radius_right: int = 10
+    # Multipliers on the final gaze output (0..2), set in Advanced.
+    gui_gaze_scale_x: float = 1.0
+    gui_gaze_scale_y: float = 1.0
     # Raw OneEuroFilter parameters. Surface in the GUI is a single
     # "Smoothing Intensity" slider (0..100) that derives these via the curve in
     # OneEuroSettingsModule. Kept as fields here because eye_processor / leap /
     # ibo all read them directly on startup.
     gui_min_cutoff: str = "0.003162"
+    # Advanced: the two filter values are typed in directly and the Smoothing
+    # Intensity slider no longer derives them.
+    gui_one_euro_manual: bool = False
     gui_speed_coefficient: str = "1.5250"
     gui_smoothing_intensity: int = 50
     # "auto" (the Steam Frame default) sends to the PC Steam streams from; see
@@ -447,14 +458,9 @@ class EyeTrackSettingsConfig(BaseModel):
     grab_3d_point: bool = False
     tracker_single_eye: int = 0
     gui_AHRACP: int = 1
-    gui_AHSFP: int = 2
-    gui_HSRACP: int = 3
-    gui_HSFP: int = 4
     gui_DADDYP: int = 5
     gui_RANSAC3DP: int = 6
     gui_LEAPP: int = 8
-    gui_IBO: bool = False
-    gui_skip_autoradius: bool = False
     gui_thresh_add: int = 11
     gui_update_check: bool = True
     # Also offer pre-release (beta) versions. Someone already on a pre-release gets them
@@ -466,11 +472,7 @@ class EyeTrackSettingsConfig(BaseModel):
     # instead of gui_osc_receiver_port. Only with VRChat on this PC: one on
     # another machine, or OSCQuery failing to start, gets the fixed port.
     gui_osc_oscquery: bool = True
-    gui_circular_crop_right: bool = False
-    gui_circular_crop_left: bool = False
-    ibo_filter_samples: int = 400
     ibo_average_output_samples: int = 0
-    ibo_fully_close_eye_threshold: float = 0.3
     leap_lid_close_threshold: float = DEFAULT_LID_CLOSE_THRESHOLD
     leap_lid_widen_threshold: float = DEFAULT_LID_WIDEN_THRESHOLD
     leap_lid_close_threshold_left: float = DEFAULT_LID_CLOSE_THRESHOLD
@@ -487,7 +489,6 @@ class EyeTrackSettingsConfig(BaseModel):
     osc_eyes_y_address: str = "/avatar/parameters/EyesY"
     osc_eyes_pupil_dilation_address: str = "/avatar/parameters/EyesDilation"
     osc_invert_eye_close: bool = False
-    gui_RANSACBLINK: bool = False
     # gui_disable_gui (the GUI OFF button) is gone; old configs may still carry
     # the key and pydantic ignores it.
 
@@ -499,7 +500,9 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_outer_side_falloff: bool = False
     gui_eye_dominant_diff_thresh: float = 0.3
 
-    gui_LEAP_lid: bool = False
+    # Eyelid openness from the NEXT model while DADDY, AHRAC or RANSAC 3D tracks
+    # the gaze. NEXT and LEAP read their own lids.
+    gui_NEXT_lid: bool = False
     gui_osc_vrcft_v1: bool = False
     gui_osc_vrcft_v2: bool = False
     gui_vrc_native: bool = False
@@ -560,7 +563,6 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_use_gpu: bool = True  # simple checkbox vs drop down with cuda, openvino etc.
 
     gui_openvr_autostart: bool = False
-    gui_show_et_debug: bool = False
 
     # Always "classic" (ellipse calibration); nothing reads it. Kept because the
     # calibration entry points still assign it, and assigning a field the model

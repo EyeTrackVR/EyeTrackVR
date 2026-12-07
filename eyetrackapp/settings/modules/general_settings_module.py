@@ -25,7 +25,6 @@ _LEAF = {
     "gui_vr_dashboard": "vr_dashboard",
     "gui_eye_dominant_diff_thresh": "eye_diff_threshold",
     "gui_use_overlay_cal": "use_overlay_cal",
-    "gui_show_et_debug": "show_et_debug",
     "gui_light_mode": "light_mode",
 }
 
@@ -51,7 +50,6 @@ class GeneralSettingsValidationModel(BaseValidationModel):
     gui_eye_dominant_diff_thresh: float
     gui_openvr_autostart: bool
     gui_use_gpu: bool
-    gui_show_et_debug: bool
     gui_use_overlay_cal: bool
     gui_language: str
     gui_light_mode: bool
@@ -78,7 +76,6 @@ class GeneralSettingsModule(BaseSettingsModule):
         self.gui_vr_dashboard = f"-VRDASHBOARD{widget_id}-"
         self.gui_openvr_autostart = f"-OPENVRAUTOSTART{widget_id}-"
         self.gui_use_gpu = f"-USEGPU{widget_id}-"
-        self.gui_show_et_debug = f"-SHOWETDEBUG{widget_id}-"
         self.gui_use_overlay_cal = f"-USEOVERLAYCAL{widget_id}-"
         self.gui_language = f"-LANGUAGE{widget_id}-"
         self.gui_light_mode = f"-LIGHTMODE{widget_id}-"
@@ -269,25 +266,21 @@ class GeneralSettingsModule(BaseSettingsModule):
                 "gui_right_eye_dominant",
             ),
             (
-                self.gui_show_et_debug,
-                self.config.gui_show_et_debug,
-                "gui_show_et_debug",
-            ),
-            (
                 self.gui_outer_side_falloff,
                 self.config.gui_outer_side_falloff,
                 "gui_outer_side_falloff",
             ),
         ]
-        for row, (key, default, attr) in enumerate(fields):
+        ncol = 3
+        for idx, (key, default, attr) in enumerate(fields):
             var = tk.BooleanVar(value=default)
             self.tk_vars[key] = var
             cb = ttk.Checkbutton(parent, text=_label(attr), variable=var)
-            cb.grid(row=row, column=0, sticky="w", padx=8, pady=2)
+            cb.grid(row=idx // ncol, column=idx % ncol, sticky="w", padx=8, pady=2)
             attach_tooltip(cb, _tip(attr))
 
         diff_row = ttk.Frame(parent)
-        diff_row.grid(row=len(fields), column=0, sticky="w", padx=8, pady=2)
+        diff_row.grid(row=(len(fields) + ncol - 1) // ncol, column=0, columnspan=ncol, sticky="w", padx=8, pady=2)
         diff_lbl = ttk.Label(diff_row, text=_label("gui_eye_dominant_diff_thresh"))
         diff_lbl.pack(side="left", padx=(0, 6))
         attach_tooltip(diff_lbl, _tip("gui_eye_dominant_diff_thresh"))

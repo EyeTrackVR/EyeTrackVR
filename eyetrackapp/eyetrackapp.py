@@ -220,7 +220,7 @@ def main():
         s = config.settings
         trackers = [
             name
-            for name in ("NEXT", "LEAP", "DADDY", "AHRAC", "RANSAC3D", "AHSF", "HSRAC", "HSF")
+            for name in ("NEXT", "LEAP", "DADDY", "AHRAC", "RANSAC3D")
             if getattr(s, "gui_" + name, False)
         ]
         return "\n".join(
@@ -972,7 +972,7 @@ def main():
 
         def _maybe_grow_to_fit(self):
             key = tuple(
-                (eye.started(), eye.in_roi_mode, eye._debug_image_visible, eye._last_roi_padded_size) for eye in eyes
+                (eye.started(), eye.in_roi_mode, eye._last_roi_padded_size) for eye in eyes
             )
             if key != self._grow_layout_key:
                 self._grow_layout_key = key

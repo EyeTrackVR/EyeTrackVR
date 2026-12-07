@@ -1,10 +1,11 @@
 import logging
 import threading
 from settings.modules.base_module import BaseSettingsModule, BaseValidationModel
+from settings.modules.common_field_validators import finite_float
 import tkinter as tk
 from tkinter import ttk
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing_extensions import Annotated, Literal
 
 from utils.tooltips import attach_tooltip
@@ -34,9 +35,6 @@ SyncStrength = Annotated[int, Field(ge=0, le=SYNC_MAX)]
 
 class TrackingAlgorithmValidationModel(BaseValidationModel):
     gui_DADDY: bool
-    gui_HSF: bool
-    gui_HSRAC: bool
-    gui_AHSF: bool
     gui_LEAP: bool
     gui_RANSAC3D: bool
     gui_AHRAC: bool
@@ -51,6 +49,14 @@ class TrackingAlgorithmValidationModel(BaseValidationModel):
     gui_model_variant: str
     gui_model_size: str
     gui_max_tracking_speed: int
+    gui_gaze_scale_x: float
+    gui_gaze_scale_y: float
+
+    @field_validator("gui_gaze_scale_x", "gui_gaze_scale_y", mode="before")
+    @classmethod
+    def _snap_gaze_scale(cls, v):
+        # The slider reports long fractions while dragged.
+        return round(min(max(finite_float(v), 0.0), 2.0), 2)
 
 
 class TrackingAlgorithmModule(BaseSettingsModule):
@@ -65,10 +71,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         # auto-shift performed when the setup mode changes.
         self._main_config = kwargs.get("settings")
         self.gui_DADDY = f"-DADDY{widget_id}-"
-        self.gui_HSF = f"-HSF{widget_id}-"
-        self.gui_HSRAC = f"-HSRAC{widget_id}-"
         self.gui_LEAP = f"-LEAP{widget_id}-"
-        self.gui_AHSF = f"-AHSF{widget_id}-"
         self.gui_AHRAC = f"-gui_AHRAC{widget_id}-"
         self.gui_RANSAC3D = f"-RANSAC3D{widget_id}-"
         self.gui_NEXT = f"-NEXT{widget_id}-"
@@ -82,20 +85,19 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         self.gui_model_variant = f"-MODELVARIANT{widget_id}-"
         self.gui_model_size = f"-MODELSIZE{widget_id}-"
         self.gui_max_tracking_speed = f"-MAXTRACKSPEED{widget_id}-"
+        self.gui_gaze_scale_x = f"-GAZESCALEX{widget_id}-"
+        self.gui_gaze_scale_y = f"-GAZESCALEY{widget_id}-"
 
         # Display order of the tracker radios: NEXT first (the default and the
-        # one under active development), then LEAP, then DADDY.
+        # one under active development), then LEAP. The rest are under Advanced.
         self._basic_entries = [
             (tr("algo_tracking.next_recommended"), "next", self.gui_NEXT, "gui_NEXT"),
             ("LEAP", "leap", self.gui_LEAP, "gui_LEAP"),
-            ("DADDY", "daddy", self.gui_DADDY, "gui_DADDY"),
         ]
         self._advanced_entries = [
+            ("DADDY", "daddy", self.gui_DADDY, "gui_DADDY"),
             ("AHRAC", "ahrac", self.gui_AHRAC, "gui_AHRAC"),
             ("RANSAC 3D", "ransac3d", self.gui_RANSAC3D, "gui_RANSAC3D"),
-            ("ASHSF", "ahsf", self.gui_AHSF, "gui_AHSF"),
-            ("HSRAC", "hsrac", self.gui_HSRAC, "gui_HSRAC"),
-            ("HSF", "hsf", self.gui_HSF, "gui_HSF"),
         ]
         self._algo_entries = self._basic_entries + self._advanced_entries
 
@@ -338,22 +340,52 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         positions = self._render_radio_grid(parent, self._advanced_entries, ncol=3, row_offset=1)
         row = max((r for r, _c in positions.values()), default=0) + 1
 
-        # NEXT options few people need. Built here eagerly like everything under
-        # Advanced, so their tk vars exist for validation and saving.
+        # Final gaze output multipliers, for any tracker. In their own frame so
+        # the slider does not set the width of the radio columns above.
+        scale_frame = ttk.Frame(parent)
+        scale_frame.grid(row=row, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        for scale_row, field in enumerate(("gui_gaze_scale_x", "gui_gaze_scale_y")):
+            scale_var = tk.DoubleVar(value=float(getattr(self.config, field)))
+            self.tk_vars[getattr(self, field)] = scale_var
+            self._add_slider_with_controls(
+                scale_frame,
+                row=scale_row,
+                label=tr(f"algo_tracking.{field[4:]}"),
+                var=scale_var,
+                min_v=0.0,
+                max_v=2.0,
+                tip=tr("algo_tracking.gaze_scale_tip"),
+                step=0.01,
+                decimals=2,
+            )
+        row += 1
+
+        # NEXT options few people need, on one line. Built here eagerly like
+        # everything under Advanced, so their tk vars exist for validation and saving.
+        next_row = ttk.Frame(parent)
+        next_row.grid(row=row, column=0, columnspan=4, sticky="w", pady=(8, 2))
         # On by default: opt out of having NEXT Smart Calib anchor this user's
         # neutral eyelid / eyebrow readings.
         lids_brows_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_calib_lids_brows", True)))
         self.tk_vars[self.gui_NEXT_calib_lids_brows] = lids_brows_var
         lids_brows_cb = ttk.Checkbutton(
-            parent,
+            next_row,
             text=tr("algo_tracking.next_calib_lids_brows"),
             variable=lids_brows_var,
         )
-        lids_brows_cb.grid(row=row, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 2))
+        lids_brows_cb.pack(side="left", padx=8)
         attach_tooltip(lids_brows_cb, tr("algo_tracking.next_calib_lids_brows_tip"))
 
-        # Smart Calib: opt out of keeping each run's numbers in the log folder
-        # (next_smartcal.save_recording).
+        # Off by default: only for users whose vertical gaze breaks when squinting.
+        squint_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_squint_y_hold", False)))
+        self.tk_vars[self.gui_NEXT_squint_y_hold] = squint_var
+        squint_cb = ttk.Checkbutton(next_row, text=tr("algo_tracking.next_squint_y_hold"), variable=squint_var)
+        squint_cb.pack(side="left", padx=(16, 8))
+        attach_tooltip(squint_cb, tr("algo_tracking.next_squint_y_hold_tip"))
+
+    def build_advanced_footer(self, parent):
+        """Bottom of the Advanced page, beside Open Logs: Smart Calib runs are
+        kept in the log folder (next_smartcal.save_recording). On by default."""
         recording_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_smartcal_recording", True)))
         self.tk_vars[self.gui_NEXT_smartcal_recording] = recording_var
         recording_cb = ttk.Checkbutton(
@@ -361,15 +393,8 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             text=tr("algo_tracking.next_smartcal_recording"),
             variable=recording_var,
         )
-        recording_cb.grid(row=row + 1, column=0, columnspan=4, sticky="w", padx=8, pady=2)
+        recording_cb.pack(side="left", padx=(16, 0))
         attach_tooltip(recording_cb, tr("algo_tracking.next_smartcal_recording_tip"))
-
-        # Off by default: only for users whose vertical gaze breaks when squinting.
-        squint_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_squint_y_hold", False)))
-        self.tk_vars[self.gui_NEXT_squint_y_hold] = squint_var
-        squint_cb = ttk.Checkbutton(parent, text=tr("algo_tracking.next_squint_y_hold"), variable=squint_var)
-        squint_cb.grid(row=row + 2, column=0, columnspan=4, sticky="w", padx=8, pady=2)
-        attach_tooltip(squint_cb, tr("algo_tracking.next_squint_y_hold_tip"))
 
     def _render_radio_grid(self, parent, entries, ncol, row_offset=0) -> dict:
         """Render radio buttons and return {name: (row, col)} for each entry."""
@@ -384,12 +409,18 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             positions[name] = (row, col)
         return positions
 
-    def _add_slider_with_controls(self, parent, row, label, var, min_v, max_v, tip, step=1, zero_text=None):
+    def _add_slider_with_controls(
+        self, parent, row, label, var, min_v, max_v, tip, step=1, zero_text=None, decimals=0
+    ):
         slider_length = 160
 
+        def snap(value):
+            value = round(float(value), decimals)
+            return value if decimals else int(value)
+
         def shown(value):
-            value = int(round(float(value)))
-            return zero_text if value == 0 and zero_text else str(value)
+            value = snap(value)
+            return zero_text if value == 0 and zero_text else f"{value:.{decimals}f}"
 
         value_label_var = tk.StringVar(value=shown(var.get()))
 
@@ -397,7 +428,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             value_label_var.set(shown(var.get()))
 
         def bump(delta):
-            next_val = int(round(float(var.get()))) + delta
+            next_val = snap(snap(var.get()) + delta)
             next_val = max(min_v, min(max_v, next_val))
             var.set(next_val)
 

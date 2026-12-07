@@ -32,19 +32,12 @@ import time
 
 import cv2
 import numpy as np
-from eye import EyeId
 from utils.img_utils import safe_crop
 from utils.misc_utils import clamp
-from utils.user_data import user_data_path
-import os
 
 logger = logging.getLogger(__name__)
 
-# The blink percentile is O(n) over up to 10k samples: while the window is
-# still growing, refresh it every this many frames instead of every frame
-# (every frame while it is short: cheap, and early samples move it most).
-_BLINK_PERCENTILE_EXACT_BELOW = 64
-_BLINK_PERCENTILE_REFRESH_FRAMES = 10
+
 
 
 def ellipse_model(data, y, f):
@@ -199,34 +192,8 @@ def get_center_noclamp(center_xy, radius):
     )
 
 
-def _ransac_blink_file_name(eye_id) -> str:
-    # Read and write must use the same name: the reader used to say "blink"
-    # while the writer said "BLINK", so on case-sensitive filesystems the saved
-    # statistics were never loaded.
-    if eye_id == EyeId.LEFT:
-        return "RANSAC_BLINK_LEFT.cfg"
-    return "RANSAC_BLINK_RIGHT.cfg"
-
-
-def ransac_blink_file_path(eye_id) -> str:
-    """Per-eye RANSAC blink statistics file, in the user data folder (the
-    working directory may be read-only, e.g. an install dir)."""
-    return user_data_path(_ransac_blink_file_name(eye_id))
-
-
-def _ransac_blink_read_path(eye_id) -> str:
-    """Where to load the statistics from: the user data folder, or the working
-    directory older builds wrote to if only that copy exists."""
-    path = ransac_blink_file_path(eye_id)
-    legacy = _ransac_blink_file_name(eye_id)
-    if not os.path.exists(path) and os.path.exists(legacy):
-        return legacy
-    return path
-
-
 def RANSAC3D(self, hsrac_en):
     ranf = False
-    blink = 0.8
     angle = 0
     # Initialize fit outputs so a failed ellipse fit below can't raise NameError
     # later when the contour-draw / return path references them.
@@ -285,7 +252,7 @@ def RANSAC3D(self, hsrac_en):
     if frame is None or frame.size == 0:
         logger.warning("RANSAC frame is empty")
         self.failed = self.failed + 1  # we have failed, move onto next algo
-        return self.rawx, self.rawy, 0, newFrame2, blink, 0, 0
+        return self.rawx, self.rawy, 0, newFrame2, 0, 0
     else:
         frame_gray = cv2.GaussianBlur(frame, (9, 9), 10)
 
@@ -365,9 +332,6 @@ def RANSAC3D(self, hsrac_en):
         _exm = ellipse_3d["center"][0]
         _eym = ellipse_3d["center"][1]
         _d = result_3d["diameter_3d"]
-        self.circle_crop_radius = int(float(self.last_projected_sphere["axes"][0]))
-        self.circle_crop_center_x = int(float(self.last_projected_sphere["center"][0]))
-        self.circle_crop_center_y = int(float(self.last_projected_sphere["center"][1]))
 
     except (KeyError, ValueError, TypeError, ZeroDivisionError, cv2.error) as e:
         logger.debug("3D pupil detection failed: %s", e)
@@ -381,61 +345,6 @@ def RANSAC3D(self, hsrac_en):
         else:
             cx = int(clamp(cx + ransac_lower_x, 0, csx))
             cy = int(clamp(cy + ransac_lower_y, 0, csy))
-
-    if self.settings.gui_RANSACBLINK and contours:
-        if self.ran_blink_check_for_file:
-            file_path = _ransac_blink_read_path(self.eye_id)
-            if os.path.exists(file_path):
-                try:
-                    with open(file_path, "r") as file:
-                        self.blink_list = [float(line) for line in file if line.strip()]
-                except (OSError, ValueError, UnicodeDecodeError) as e:
-                    logger.warning("Could not read RANSAC blink statistics '%s': %s", file_path, e)
-                    self.blink_list = []
-                self._ransac_blink_p92 = None
-            else:
-                logger.info(
-                    "RANSAC blink config '%s' not found. Waiting for calibration.",
-                    file_path,
-                )
-            self.ran_blink_check_for_file = False
-
-        # Bounding-box aspect delta per contour. Loop vars must not reuse w/h:
-        # those are the ellipse-fit axes returned as pupil_width/height.
-        blink_deltas = []
-        for cnt in contours:
-            (_bx, _by, box_w, box_h) = cv2.boundingRect(cnt)
-            blink_deltas.append(abs(box_w / csx - box_h / csy))
-
-        for delta in blink_deltas:
-            if len(self.blink_list) == 10000:
-                # Saved once; a failed write must not raise (that stopped all
-                # tracking output) nor be retried every frame.
-                try:
-                    with open(ransac_blink_file_path(self.eye_id), "w") as file:
-                        for item in self.blink_list:
-                            file.write(str(item) + "\n")
-                except OSError as e:
-                    logger.warning("Could not save RANSAC blink statistics: %s", e)
-                self.blink_list.append(delta)
-            elif len(self.blink_list) < 10000:
-                self.blink_list.append(delta)
-
-        # The 92nd percentile is O(n) over up to 10k samples: compute it at most
-        # once per frame (not per contour), every few frames while the list
-        # grows, and not at all once the list is frozen.
-        cached = getattr(self, "_ransac_blink_p92", None)
-        age = getattr(self, "_ransac_blink_p92_age", 0) + 1
-        if cached is None or (
-            cached[0] != len(self.blink_list)
-            and (len(self.blink_list) < _BLINK_PERCENTILE_EXACT_BELOW or age >= _BLINK_PERCENTILE_REFRESH_FRAMES)
-        ):
-            cached = (len(self.blink_list), float(np.percentile(self.blink_list, 92)))
-            self._ransac_blink_p92 = cached
-            age = 0
-        self._ransac_blink_p92_age = age
-        if max(blink_deltas) >= cached[1]:
-            blink = 0.0
 
     # Only newFrame2 is shown. Contours / pupil dot / sphere line used to be drawn
     # onto `frame` here, which is discarded below (and in whole-frame mode is
@@ -457,10 +366,10 @@ def RANSAC3D(self, hsrac_en):
     y, x = self.current_image_gray.shape
     thresh = cv2.resize(thresh, (x, y))
     if ranf and not hsrac_en:
-        # No fit and no HSF estimate to fall back on: (0, 0) would become a
+        # No fit and no AHSF estimate to fall back on: (0, 0) would become a
         # corner gaze. Repeat the previous point and let the next tracker slot
         # run (see EyeProcessor.ALGOSELECT).
         self.failed = self.failed + 1
-        return self.rawx, self.rawy, angle, thresh, blink, w, h
+        return self.rawx, self.rawy, angle, thresh, w, h
     self.failed = 0  # we have succeded, continue with this
-    return cx, cy, angle, thresh, blink, w, h
+    return cx, cy, angle, thresh, w, h

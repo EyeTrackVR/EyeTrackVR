@@ -144,7 +144,6 @@ class CameraWidget:
         self.is_mouse_up = True
         self.hover_pos = None
         self.in_roi_mode = False
-        self._tracking_photo = None
         self._roi_photo = None
         self.frame = None
         self._config_save_after_id = None
@@ -165,7 +164,6 @@ class CameraWidget:
         self._roi_display_scale = 1.0
         self._ROI_CANVAS_MAX_DIM = 320
         self._dpi_scale = 1.0
-        self._debug_image_visible = None  # None = uninitialized; True/False tracks current pack state
         self._preview_dim = 200
         self._eye_preview_photo = None
         # 'new' while drawing a fresh box; a handle id ('tl','tr','bl','br','t','b','l','r') while resizing
@@ -190,7 +188,6 @@ class CameraWidget:
 
     def build(self, parent, show_camera_controls=True, dpi_scale=1.0):
         self._dpi_scale = dpi_scale
-        self._tracking_photo = None
         self._roi_photo = None
         self._eye_preview_photo = None
         self.frame = ttk.Frame(parent)
@@ -250,29 +247,7 @@ class CameraWidget:
         # Output visualizer fills the preview width; its height follows (see output_viz).
         self._viz_canvas_w = self._preview_dim
         self._viz_canvas_h = OutputVisualizer.height_for(self._preview_dim, dpi_scale)
-        tw, th = self._tracking_display_size
-        self._ROI_CANVAS_MAX_DIM = tw - round(16 * dpi_scale)
-
-        # Reserve the final slot size up-front so the layout doesn't jitter when the first
-        # frame arrives (Label would otherwise start at 0x0 and suddenly grow to 300x150,
-        # shifting every widget below it, visible as "the right eye moves around at launch").
-        self._tracking_image_holder = tk.Frame(
-            self.tracking_frame,
-            width=tw,
-            height=th,
-            bg=color("surface"),
-            highlightthickness=0,
-            bd=0,
-        )
-        # Not packed here: render_tick packs it only when Show ET Debug is enabled.
-        self._tracking_image_holder.pack_propagate(False)
-        self.tracking_image_widget = tk.Label(
-            self._tracking_image_holder,
-            bg=color("surface"),
-            bd=0,
-            highlightthickness=0,
-        )
-        self.tracking_image_widget.pack(fill="both", expand=True)
+        self._ROI_CANVAS_MAX_DIM = self._tracking_display_size[0] - round(16 * dpi_scale)
 
         # Small always-visible eye preview (left half of the image stack = processed eye image).
         _dim = self._preview_dim
@@ -880,7 +855,6 @@ class CameraWidget:
         self.ransac.cal.ys = []
         self.ransac.cal.fitted = False
         self.ransac.calibration_start_time = time.time()
-        self.ransac.ibo.clear_filter()
         PlaySound(resource_path("assets/audio/start.wav"), SND_FILENAME | SND_ASYNC)
         if current_thread() is main_thread():
             self._sync_calibration_toggle_button()
@@ -1220,25 +1194,5 @@ class CameraWidget:
                 if _preview_photo is not None and _preview_photo is not self._eye_preview_photo:
                     self._eye_preview_photo = _preview_photo
                     self._eye_preview_widget.configure(image=self._eye_preview_photo)
-
-                # Full debug image, shown only when the setting is on.
-                debug_on = bool(self.settings_config.gui_show_et_debug)
-                if self._debug_image_visible != debug_on:
-                    self._debug_image_visible = debug_on
-                    if debug_on:
-                        self._tracking_image_holder.pack(padx=4, pady=2, anchor="center", before=self._graph_row)
-                    else:
-                        self._tracking_image_holder.pack_forget()
-
-                if debug_on:
-                    tw, th = self._tracking_display_size
-                    if maybe_image.shape[1] == tw and maybe_image.shape[0] == th:
-                        disp = maybe_image
-                    else:
-                        disp = cv2.resize(maybe_image, (tw, th), interpolation=cv2.INTER_LINEAR)
-                    photo = self._tk_photo_from_bgr(disp, self.tracking_image_widget, self._tracking_photo)
-                    if photo is not None and photo is not self._tracking_photo:
-                        self._tracking_photo = photo
-                        self.tracking_image_widget.configure(image=self._tracking_photo)
 
                 self._draw_output_visualization(eye_info)

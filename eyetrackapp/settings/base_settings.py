@@ -299,6 +299,11 @@ class BaseSettingsWidget:
         diagnostics_row = ttk.Frame(content)
         diagnostics_row.pack(fill="x", padx=8, pady=(6, 4), anchor="w")
         ttk.Button(diagnostics_row, text=tr("settings_base.open_logs"), command=open_logs).pack(side="left")
+        # Options a module wants at the bottom of the page, beside Open Logs.
+        for module in self.initialized_modules:
+            footer = getattr(module, "build_advanced_footer", None)
+            if footer is not None:
+                footer(diagnostics_row)
         self._sync_advanced_notice()
 
     def _build_advanced_notice(self, page):

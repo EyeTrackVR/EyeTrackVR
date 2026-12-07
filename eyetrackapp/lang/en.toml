@@ -308,8 +308,6 @@ use_overlay_cal = "Use SteamVR Overlay for Calibration"
 use_overlay_cal_tip = "Calibrate inside the headset. Turn off to use the on-screen calibration instead."
 vr_dashboard = "SteamVR dashboard panel"
 vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Recenter, Calibrate and foveated rendering."
-show_et_debug = "Show ET Debug in Tracking"
-show_et_debug_tip = "Show the processed eye and threshold images in the tracking view. Off by default."
 # Language selector (dropdown)
 language = "Language"
 language_tip = "Choose the app language. Restart to apply."
@@ -363,10 +361,10 @@ leap_tip = "LEAP: an older neural network tracker for eye tracking setups."
 ahrac_tip = "AHRAC: classic tracker that falls back to RANSAC if HSF loses the pupil."
 daddy_tip = "DADDY: the oldest tracker. May use more resources."
 ransac3d_tip = "RANSAC 3D: classic tracker that fits the pupil edge. Handles lighting changes but is slower than LEAP."
+gaze_scale_x = "Gaze Output Scale X"
+gaze_scale_y = "Gaze Output Scale Y"
+gaze_scale_tip = "Multiplies the final gaze output on this axis. 1 leaves it unchanged."
 next_tip = "NEXT: neural network tracker that outputs gaze, eyelids, eyebrows and squint directly from the camera image. Recommended for most users."
-ahsf_tip = "AHSF: fast classic tracker."
-hsrac_tip = "HSRAC: older classic tracker combining HSF and RANSAC."
-hsf_tip = "HSF: very fast classic tracker, less reliable."
 
 # ---------------------------------------------------------------------------
 # Blink / eyelid algorithm module (Algo Settings tab)
@@ -381,10 +379,8 @@ blink_point = "Blink point"
 blink_point_tip = "Below this value the eye counts as closed. Raise it if blinks don't register. Lower it if your eye reads closed when open."
 wide_eye_point = "Wide-eye point"
 wide_eye_point_tip = "Above this value the eye counts as wide open. Lower it to make wide-eyed looks easier."
-leap_lid = "LEAP Lid Blink Algo"
-leap_lid_tip = "Use LEAP to detect eyelid openness. Recommended. Turn off only if it struggles on your camera."
-intensity_based_openness = "Intensity Based Openness"
-intensity_based_openness_tip = "Detect blinks from image brightness instead of LEAP. A fallback for cameras where LEAP struggles."
+next_lid = "NEXT Lid Blink Algo"
+next_lid_tip = "Use the NEXT model to detect eyelid openness while DADDY, AHRAC or RANSAC 3D tracks the gaze. Without it these trackers send no blinks."
 hint = "↑ Blink point = blinks trigger easier · ↓ Wide-eye point = wide-eye triggers easier"
 left_eye = "Left Eye"
 right_eye = "Right Eye"
@@ -392,23 +388,16 @@ redo_eyelid_calib = "Redo Eyelid Calib"
 redo_eyelid_calib_tip = "Restart eyelid calibration. Use after moving the camera, changing IR brightness, or if blinks stop registering."
 restarting = "Restarting…"
 advanced_heading = "Eyelid calibration (advanced)"
-calibration_duration = "Calibration duration (seconds)"
-calibration_duration_tip = "Seconds spent learning your open and closed eyelids. Blink several times during it. Longer is more reliable."
-min_blink_size = "Min blink size during calibration"
+calibration_duration = "Calibration duration (s, not NEXT)"
+calibration_duration_tip = "Seconds LEAP spends learning your open and closed eyelids (blink several times during it), and the length of gaze calibration for LEAP, DADDY, AHRAC and RANSAC 3D. NEXT does not use it."
+min_blink_size = "Min blink size (LEAP only)"
 min_blink_size_tip = "Calibration restarts if your eyelids moved less than this. Catches runs where you didn't blink."
 
 # ---------------------------------------------------------------------------
 # Advanced tracking algorithm module (Advanced popup on Algo Settings)
 # ---------------------------------------------------------------------------
 [algo_advanced]
-binary_blink = "Binary Blink Algo"
-ransac_quick_blink = "RANSAC Quick Blink Algo"
-left_eye_circle_crop = "Left Eye Circle Crop"
-right_eye_circle_crop = "Right Eye Circle Crop"
-hsf_skip_auto_radius = "HSF: Skip Auto Radius"
 ellipse_pupil_dilation = "Ellipse Based Pupil Dilation"
-left_hsf_radius = "Left HSF Radius"
-right_hsf_radius = "Right HSF Radius"
 ransac_thresh_add = "RANSAC Thresh Add"
 
 # ---------------------------------------------------------------------------
@@ -426,8 +415,6 @@ right_eye = "Right Eye"
 [osc]
 mode_native = "VRC Native"
 mode_native_tip = "Send eye data using VRChat's built-in OSC parameters. For avatars set up with native eye tracking."
-mode_vrcft_v2 = "VRCFT (v2)"
-mode_vrcft_v2_tip = "Send using VRCFaceTracking v2 parameters. For VRCFT-based avatars and face tracking add-ons."
 mode_pyvrcft = "pyVRCFT"
 mode_pyvrcft_tip = "Send straight to VRChat with the built-in PY-VRCFT, no VRCFaceTracking app needed. Detects your avatar automatically. Don't run it with VRCFT."
 receive = "Receive"
@@ -455,6 +442,10 @@ recalibrate_address = "Recalibrate Address"
 [oneeuro]
 smoothing_intensity = "Smoothing Intensity"
 smoothing_intensity_tip = "How much eye movement is smoothed. Low is snappy but jittery. High is steady but laggy. Default is 70."
+manual_override = "Manual smoothing filter override"
+manual_override_tip = "Type the One Euro filter values in directly. While on, Smoothing Intensity is ignored."
+min_cutoff = "Min cutoff"
+speed_coefficient = "Speed coefficient (beta)"
 
 # ---------------------------------------------------------------------------
 # VRCFT module settings (VRCFT Module Settings tab)

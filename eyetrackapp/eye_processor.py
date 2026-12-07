@@ -57,12 +57,8 @@ from next_model import External_Run_NEXT, variant_from_settings
 from next_stereo_model import get_stereo_coordinator
 from quest_link import is_quest_source
 from frame_eye import models_paused_for_recording
-from haar_surround_feature import External_Run_HSF
 from ransac import RANSAC3D
-from blink import BLINK
-from utils.img_utils import circle_crop
 from eye import EyeId, EyeInfo, EyeInfoOrigin
-from intensity_based_openness import IntensityBasedOpeness
 from ellipse_based_pupil_dilation import EllipseBasedPupilDilation
 from one_euro_filter import OneEuroFilter
 from osc.osc_message import OSCMessageType, OSCMessage
@@ -79,6 +75,17 @@ logger = logging.getLogger(__name__)
 # no eye thread can draw into the instance both share.
 _NEXT_GRAY_PLACEHOLDER = np.zeros((1, 1), dtype=np.uint8)
 _NEXT_GRAY_PLACEHOLDER.setflags(write=False)
+
+
+def _scale_gaze(value, scale):
+    """``value`` times the user's output multiplier, kept in -1..1."""
+    try:
+        scaled = float(value) * float(scale)
+    except (TypeError, ValueError):
+        return value
+    if scaled != scaled:  # NaN passes through
+        return value
+    return min(max(scaled, -1.0), 1.0)
 
 
 class EyeProcessor(NextProcessingMixin):
@@ -110,9 +117,6 @@ class EyeProcessor(NextProcessingMixin):
 
         # Cross-algorithm state
         self.last_projected_sphere = None
-        self.circle_crop_center_x = 20
-        self.circle_crop_center_y = 20
-        self.circle_crop_radius = 40
 
         # Image state
         self.previous_image = None
@@ -143,12 +147,8 @@ class EyeProcessor(NextProcessingMixin):
         self.xmin = 69420
         self.ymax = -69420
         self.ymin = 69420
-        # Time-based warmup gates (previously frame counters tuned for a 50 fps
-        # source). Frame-counter versions silently broke on high-fps cameras
-        # (e.g. 120 fps cut the warmup in half) and low-fps files.
-        self._circle_crop_warmup_s = 4.0  # was circle_crop_delay_frames = 200 @ 50 fps
-        self._circle_crop_ready_at = time.perf_counter() + self._circle_crop_warmup_s
-        self._recenter_delay_s = 0.2  # was recenter_delay_frames = 10 @ 50 fps
+        # Time-based, not a frame count: frame counts skew with capture rate.
+        self._recenter_delay_s = 0.2
         self._recenter_armed_at = None  # perf_counter when recenter was requested
         # NEXT-model recenter: a fixed, in-memory gaze offset applied to the raw
         # NEXT output so the recenter button can zero it without calibration and
@@ -211,7 +211,6 @@ class EyeProcessor(NextProcessingMixin):
         self.previous_rotation = self.config.rotation_angle
         self.camera_model = None
         self.detector_3d = None
-        self.hsf_runner = None
         self.daddy_runner = None
         self.leap_runner = None
         self.next_runner = None
@@ -221,7 +220,6 @@ class EyeProcessor(NextProcessingMixin):
         self.current_raw_frame: np.ndarray | None = None
         self.next_eyebrow: float = float("nan")
         self.next_pupil: float | None = None
-        self.ibo = IntensityBasedOpeness(self.eye_id)
         self.ebpd = EllipseBasedPupilDilation(self.eye_id)
         self.roi_include_set = {"rotation_angle", "roi_window_x", "roi_window_y"}
         self.failed = 0
@@ -235,26 +233,17 @@ class EyeProcessor(NextProcessingMixin):
         self.rawx = 0.0
         self.rawy = 0.0
         self.eyeopen = 0.9
-        self.max_ints = []
-        self.max_int = 0
-        # Sentinel for "no minimum seen yet"; previously a magic 4e12 literal.
-        self.min_int = float("inf")
-        self.frames = 0
         # Preview output is for the GUI only; throttle to 60 Hz so trackers
         # running >60 fps don't waste cycles on cv2.resize / concatenate /
         # queue churn that the user can never see.
         self._preview_min_interval_s = 1.0 / 60.0
         self._preview_last_emit_ts = 0.0
-        self.blinkvalue = False
         self.radius = 10
         self.past_blink = 0.7
         self.prev_x = None
         self.prev_y = 0.1
         self.prev_x_list = []
         self.prev_y_list = []
-        self.blink_list = []
-        self.ran_blink_check_for_file = True
-        self.bd_blink = False
         self.current_algo = EyeInfoOrigin.HSRAC
         self.current_algorithm = EyeInfoOrigin.HSRAC
         self.pupil_width = 0.0
@@ -284,19 +273,13 @@ class EyeProcessor(NextProcessingMixin):
 
     def _needs_gray_clean_copy(self) -> bool:
         s = self.settings
-        if s.gui_BLINK or s.gui_LEAP or s.gui_LEAP_lid:
-            return True
-        if s.gui_HSRAC or s.gui_AHRAC or s.gui_RANSAC3D:
-            return True
-        return False
+        return bool(s.gui_LEAP or s.gui_AHRAC or s.gui_RANSAC3D)
 
     def _classical_tracker_selected(self) -> bool:
         """Any tracker that reads the gray working images. The GUI selects one
         tracker, but a hand-edited config can enable several."""
         s = self.settings
-        return bool(
-            s.gui_AHRAC or s.gui_AHSF or s.gui_HSF or s.gui_HSRAC or s.gui_DADDY or s.gui_LEAP or s.gui_RANSAC3D
-        )
+        return bool(s.gui_AHRAC or s.gui_DADDY or s.gui_LEAP or s.gui_RANSAC3D)
 
     def _record_tracking_metrics(self):
         now = time.perf_counter()
@@ -400,7 +383,6 @@ class EyeProcessor(NextProcessingMixin):
             "roi_window_x": self.config.roi_window_x,
             "roi_window_y": self.config.roi_window_y,
         }
-        self.ibo.change_roi(roi_info)
         self.ebpd.change_roi(roi_info)
         roi_x = self.config.roi_window_x
         roi_y = self.config.roi_window_y
@@ -503,7 +485,7 @@ class EyeProcessor(NextProcessingMixin):
     def _ensure_pupil_axes_for_dilation(self) -> None:
         """EBPD expects ellipse axes in pixels; RANSAC3D sets pupil_width/height, other trackers only set radius."""
         # Only trust stored axes when this frame's tracker measured them
-        # (RANSAC3D / HSRAC / AHRAC). Otherwise they are left over from an
+        # (RANSAC3D / AHRAC). Otherwise they are left over from an
         # earlier frame or tracker and would freeze the dilation input, so
         # re-derive them from the current radius every frame.
         if (
@@ -539,31 +521,10 @@ class EyeProcessor(NextProcessingMixin):
         except queue.Full:
             pass
 
-    def _apply_circular_crop_if_enabled(self) -> None:
-        circular_crop_enabled = (self.eye_id == EyeId.LEFT and self.settings.gui_circular_crop_left) or (
-            self.eye_id == EyeId.RIGHT and self.settings.gui_circular_crop_right
-        )
-        if not circular_crop_enabled:
-            return
-
-        if time.perf_counter() < self._circle_crop_ready_at:
-            return
-
-        self.current_image_gray = circle_crop(
-            self.current_image_gray,
-            self.circle_crop_center_x,
-            self.circle_crop_center_y,
-            self.circle_crop_radius,
-        )
-
-    def _ibo_filter_samples(self) -> int:
-        """IBO filter window size in frames, derived from the Eyelid
-        Calibration Duration (seconds) at the current capture FPS. Previously
-        a hand-tuned ``ibo_filter_samples`` field; folding it into the
-        calibration duration eliminates a duplicated setting and makes the
-        window track the actual frame rate (a 50 fps tune was silently too
-        short at 120 fps and too long at 30 fps). 60 fps is used as a safe
-        default before the first capture has set ``current_fps``."""
+    def _dilation_filter_samples(self) -> int:
+        """Pupil dilation filter window in frames: the calibration duration
+        (seconds) at the current capture FPS, so the window tracks the actual
+        frame rate. 60 fps until the first capture has set ``current_fps``."""
         fps = self.current_fps if self.current_fps and self.current_fps > 0 else 60.0
         seconds = max(1.0, float(self.settings.calibration_duration))
         return max(30, int(round(seconds * float(fps))))
@@ -572,7 +533,7 @@ class EyeProcessor(NextProcessingMixin):
     def _next_active(self) -> bool:
         """True when NEXT is the tracker (mono or stereo: NEXTM picks per frame).
         It produces its own gaze/eyelid/squeeze/eyebrow end-to-end, so the
-        classical BLINK/IBO/LEAP-lid estimators must be bypassed. gui_NEXT_BSB is the retired stereo tracker flag, kept here so
+        NEXT-lid estimator for the classical trackers is bypassed. gui_NEXT_BSB is the retired stereo tracker flag, kept here so
         an unmigrated config still reads as NEXT."""
         return bool(self.settings.gui_NEXT or self.settings.gui_NEXT_BSB)
 
@@ -580,55 +541,9 @@ class EyeProcessor(NextProcessingMixin):
         self.current_algo = self.current_algorithm
         next_frame = self._next_active or self.current_image_gray is _NEXT_GRAY_PLACEHOLDER
 
-        # NEXT produces its own eyelid openness (already remapped against the
-        # close/widen thresholds in NEXTM). The image-intensity BLINK/IBO
-        # estimators run on the eye-crop grayscale, which for NEXT is the full
-        # uncropped frame; feeding that here would overwrite the model's
-        # calibrated eyelid with garbage. Skip them for NEXT, mirroring the
-        # existing `not gui_NEXT` guard on the LEAP-lid block below.
-        if self.settings.gui_BLINK and not next_frame:
-            self.eyeopen = BLINK(self)
-
-        if self.settings.gui_IBO and self.eyeopen != 0.0 and not next_frame:
-            # TODO: Separate RANSAC blink state from the shared eye openness guard.
-            self.eyeopen = self.ibo.intense(
-                self.rawx,
-                self.rawy,
-                self.current_image_white,
-                self._ibo_filter_samples(),
-                self.settings.ibo_average_output_samples,
-            )
-            # Share the per-eye Lid Close Threshold with LEAP Lid, formerly a
-            # separate ibo_fully_close_eye_threshold field, now consolidated.
-            ibo_close_t, _ = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
-            if self.eyeopen < ibo_close_t:
-                self.eyeopen = 0.0
-
-            if self.bd_blink:
-                logger.debug("Blink detected")
-
-        if (
-            self.settings.gui_LEAP_lid
-            and self.eyeopen != 0.0
-            and not self.settings.gui_LEAP
-            and not next_frame
-            and self.leap_runner is not None
-        ):
-            (
-                self.current_image_gray,
-                leap_x,
-                leap_y,
-                leap_lid,
-            ) = self.leap_runner.run(
-                self.current_image_gray,
-                self.current_image_gray_clean,
-                self.settings.gui_use_gpu,
-            )
-            # None = LEAP has produced no result yet: keep the current values.
-            if leap_lid is not None:
-                self.rawx, self.rawy = leap_x, leap_y
-                close_t, wide_t = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
-                self.eyeopen = remap_leap_lid_openness(leap_lid, close_t, wide_t)
+        # Eyelid for DADDY / AHRAC / RANSAC 3D, which only track the pupil.
+        if not next_frame and self._next_lid_wanted():
+            self._next_lid_update()
 
         if len(self.prev_y_list) >= 100:
             self.prev_y_list.pop(0)
@@ -660,7 +575,7 @@ class EyeProcessor(NextProcessingMixin):
                 self.rawx,
                 self.rawy,
                 self.current_image_white,
-                self._ibo_filter_samples(),
+                self._dilation_filter_samples(),
                 self.settings.ibo_average_output_samples,
             )
         else:
@@ -671,12 +586,15 @@ class EyeProcessor(NextProcessingMixin):
         self.prev_y = self.out_y
 
         _brow = self._current_eyebrow()
+        # User gaze multipliers (Advanced). dfr_x / dfr_y stay unscaled.
+        out_x = _scale_gaze(self.out_x, self.settings.gui_gaze_scale_x)
+        out_y = _scale_gaze(self.out_y, self.settings.gui_gaze_scale_y)
         self.output_images_and_update(
             self.thresh,
             EyeInfo(
                 self.current_algo,
-                self.out_x,
-                self.out_y,
+                out_x,
+                out_y,
                 self.pupil_dilation,
                 self.eyeopen,
                 self.avg_velocity,
@@ -691,8 +609,8 @@ class EyeProcessor(NextProcessingMixin):
                 self.eye_id,
                 EyeInfo(
                     self.current_algo,
-                    self.out_x,
-                    self.out_y,
+                    out_x,
+                    out_y,
                     self.pupil_dilation,
                     self.eyeopen,
                     self.avg_velocity,
@@ -707,9 +625,6 @@ class EyeProcessor(NextProcessingMixin):
         self._enqueue_osc_message(osc_message)
         # TODO: Remove this reset after callers handle 0.0 openness explicitly.
         self.eyeopen = 0.8
-
-    def BLINKM(self):
-        self.eyeopen = BLINK(self)
 
     def LEAPM(self):
         if self.leap_runner is None:
@@ -736,9 +651,8 @@ class EyeProcessor(NextProcessingMixin):
         # Publish raw lid (pre-remap) so the settings UI visualizer can show
         # where the user's eye currently sits relative to the close/widen markers.
         _set_runtime_value(f"raw_lid_{int(self.eye_id)}", float(eyeopen))
-        if self.settings.gui_LEAP_lid:
-            close_t, wide_t = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
-            self.eyeopen = remap_leap_lid_openness(eyeopen, close_t, wide_t)
+        close_t, wide_t = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
+        self.eyeopen = remap_leap_lid_openness(eyeopen, close_t, wide_t)
         self.thresh = self.current_image_gray
         self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
 
@@ -749,8 +663,6 @@ class EyeProcessor(NextProcessingMixin):
         self.current_algorithm = EyeInfoOrigin.DADDY
 
     def AHRACM(self):
-        self._apply_circular_crop_if_enabled()
-
         (
             self.current_image_gray,
             resize_img,
@@ -766,70 +678,24 @@ class EyeProcessor(NextProcessingMixin):
             self.rawy,
             self.angle,
             self.thresh,
-            ranblink,
             self.pupil_width,
             self.pupil_height,
         ) = RANSAC3D(self, True)
-        if self.settings.gui_RANSACBLINK:  # might be redundant
-            self.eyeopen = ranblink
 
         self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
         self.current_algorithm = EyeInfoOrigin.HSRAC
-
-    def HSRACM(self):
-        self._apply_circular_crop_if_enabled()
-
-        self.rawx, self.rawy, self.thresh, self.radius = self.hsf_runner.run(self.current_image_gray)
-        (
-            self.rawx,
-            self.rawy,
-            self.angle,
-            self.thresh,
-            ranblink,
-            self.pupil_width,
-            self.pupil_height,
-        ) = RANSAC3D(self, True)
-        if self.settings.gui_RANSACBLINK:  # might be redundant
-            self.eyeopen = ranblink
-
-        self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
-        self.current_algorithm = EyeInfoOrigin.HSRAC
-
-    def HSFM(self):
-        self._apply_circular_crop_if_enabled()
-        # TODO: Reinitialize the HSF runner when the ROI resolution changes.
-        self.rawx, self.rawy, self.thresh, self.radius = self.hsf_runner.run(self.current_image_gray)
-        self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
-        self.current_algorithm = EyeInfoOrigin.HSF
 
     def RANSAC3DM(self):
-        self._apply_circular_crop_if_enabled()
         (
             self.rawx,
             self.rawy,
             self.angle,
             self.thresh,
-            ranblink,
             self.pupil_width,
             self.pupil_height,
-        ) = RANSAC3D(self, False)  # whole frame: no HSF estimate to crop around
-        if self.settings.gui_RANSACBLINK:
-            self.eyeopen = ranblink
+        ) = RANSAC3D(self, False)  # whole frame: no AHSF estimate to crop around
         self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
         self.current_algorithm = EyeInfoOrigin.RANSAC
-
-    def AHSFM(self):
-        self._apply_circular_crop_if_enabled()
-        (
-            self.current_image_gray,
-            resize_img,
-            self.rawx,
-            self.rawy,
-            self.radius,
-        ) = self.ahsf_runner.detect_etvr(self.current_image_gray)
-        self.thresh = self.current_image_gray
-        self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
-        self.current_algorithm = EyeInfoOrigin.HSF
 
     def ALGOSELECT(self):
         # Replaces an 8-way if/elif chain. Semantics preserved:
@@ -875,45 +741,6 @@ class EyeProcessor(NextProcessingMixin):
                 self.ahsf_runner = self._ahsf()
             enabled_algorithms.append(self.AHRACM)
 
-        if self.settings.gui_AHSF:
-            if self.ahsf_runner is None:
-                self.ahsf_runner = self._ahsf()
-            enabled_algorithms.append(self.AHSFM)
-
-        if self.settings.gui_HSF:
-            if self.hsf_runner is None:
-                if self.eye_id in [EyeId.LEFT]:
-                    self.hsf_runner = External_Run_HSF(
-                        self.settings.gui_skip_autoradius,
-                        self.settings.gui_HSF_radius_left,
-                    )
-                if self.eye_id in [EyeId.RIGHT]:
-                    self.hsf_runner = External_Run_HSF(
-                        self.settings.gui_skip_autoradius,
-                        self.settings.gui_HSF_radius_right,
-                    )
-            enabled_algorithms.append(self.HSFM)
-        else:
-            if self.hsf_runner is not None:
-                self.hsf_runner = None
-
-        if self.settings.gui_HSRAC:
-            if self.hsf_runner is None:
-                if self.eye_id in [EyeId.LEFT]:
-                    self.hsf_runner = External_Run_HSF(
-                        self.settings.gui_skip_autoradius,
-                        self.settings.gui_HSF_radius_left,
-                    )
-                if self.eye_id in [EyeId.RIGHT]:
-                    self.hsf_runner = External_Run_HSF(
-                        self.settings.gui_skip_autoradius,
-                        self.settings.gui_HSF_radius_right,
-                    )
-            enabled_algorithms.append(self.HSRACM)
-        else:
-            if not self.settings.gui_HSF and self.hsf_runner is not None:
-                self.hsf_runner = None
-
         if self.settings.gui_DADDY:
             if self.daddy_runner is None:
                 self.daddy_runner = External_Run_DADDY()
@@ -927,7 +754,8 @@ class EyeProcessor(NextProcessingMixin):
         # retired "NEXT BSB (stereo)" tracker; configs that still carry it are
         # migrated on load, and it's honored here so a stale flag can never
         # leave the user with no tracker at all.
-        if self.settings.gui_NEXT or self.settings.gui_NEXT_BSB:
+        next_tracks = bool(self.settings.gui_NEXT or self.settings.gui_NEXT_BSB)
+        if next_tracks or self._next_lid_wanted():
             variant = variant_from_settings(self.settings)
             use_gpu = bool(self.settings.gui_use_gpu)
             coord = get_stereo_coordinator(variant, use_gpu)
@@ -943,16 +771,16 @@ class EyeProcessor(NextProcessingMixin):
                     self.next_runner = None
                 if self.next_runner is None:
                     self.next_runner = External_Run_NEXT(variant, use_gpu, self.eye_id)
-            enabled_algorithms.append(self.NEXTM)
+            if next_tracks:
+                enabled_algorithms.append(self.NEXTM)
         else:
             if self.next_runner is not None:
                 self.next_runner = None
 
-        if self.settings.gui_LEAP or self.settings.gui_LEAP_lid:
+        if self.settings.gui_LEAP:
             if self.leap_runner is None:
                 self.leap_runner = External_Run_LEAP(self.config, self.baseconfig)
-            if self.settings.gui_LEAP:
-                enabled_algorithms.append(self.LEAPM)
+            enabled_algorithms.append(self.LEAPM)
         else:
             if self.leap_runner is not None:
                 self.leap_runner.shutdown()
@@ -969,19 +797,12 @@ class EyeProcessor(NextProcessingMixin):
         s = self.settings
         return (
             s.gui_AHRAC,
-            s.gui_AHSF,
-            s.gui_HSF,
-            s.gui_HSRAC,
             s.gui_DADDY,
             s.gui_NEXT,
             s.gui_NEXT_BSB,
             s.gui_LEAP,
-            s.gui_LEAP_lid,
             s.gui_RANSAC3D,
-            s.gui_skip_autoradius,
-            s.gui_HSF_radius_left,
-            s.gui_HSF_radius_right,
-            variant_from_settings(s) if (s.gui_NEXT or s.gui_NEXT_BSB) else None,
+            variant_from_settings(s) if (s.gui_NEXT or s.gui_NEXT_BSB or self._next_lid_wanted()) else None,
             bool(s.gui_use_gpu),
         )
 
@@ -1000,9 +821,6 @@ class EyeProcessor(NextProcessingMixin):
         return self.next_eyebrow if self._next_active else float("nan")
 
     def run(self):
-        # Reset HSF runner on each thread start so a fresh runner is built from
-        # current settings rather than inheriting stale state from a prior run.
-        self.hsf_runner = None
         self._algorithm_slots_cache_key = None
         self._last_frame_error_log = -1e9
         try:

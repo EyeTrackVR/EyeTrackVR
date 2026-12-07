@@ -55,7 +55,7 @@ _PREVIEW_BOX = 200
 _FRAME_WAIT_MS = 5000
 
 # Tracker flags in the order the bug report lists them.
-_TRACKERS = ("NEXT", "LEAP", "DADDY", "AHRAC", "RANSAC3D", "AHSF", "HSRAC", "HSF")
+_TRACKERS = ("NEXT", "LEAP", "DADDY", "AHRAC", "RANSAC3D")
 _SIDE_RES = {side: re.compile(rf"(?<![a-z]){side}(?![a-z])") for side in SIDES}
 _BIGSCREEN_RE = re.compile(r"bigeye|bigscreen|beyond")
 _KIND_ORDER = {"network": 0, "serial": 1, "uvc": 2, "frame": 3, "other": 4}

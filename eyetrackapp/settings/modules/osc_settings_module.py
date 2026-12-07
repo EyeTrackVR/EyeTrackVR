@@ -93,10 +93,11 @@ class OSCSettingsModule(BaseSettingsModule):
         osc_bar.grid(row=0, column=0, sticky="w", pady=2)
         mode_var = tk.StringVar(value=osc_out_initial)
         self.tk_vars[self.gui_osc_output_mode] = mode_var
-        # pyVRCFT here; VRC Native and VRCFT v2 are the same choice, under
-        # Advanced (build_advanced). VRCFT v1 (legacy) is hidden from the GUI but
-        # kept in the backend: get_values_map still maps a saved "vrcft_v1" mode,
-        # and output_v1_params still runs, so existing v1 configs keep working.
+        # pyVRCFT here; VRC Native is the same choice, under Advanced
+        # (build_advanced). VRCFT v1 and v2 (the VRCFT module) are hidden from the
+        # GUI but kept in the backend: get_values_map still maps a saved
+        # "vrcft_v1" / "vrcft_v2" mode and their outputs still run, so existing
+        # configs keep working.
         pyvrcft_rb = ttk.Radiobutton(osc_bar, text=tr("osc.mode_pyvrcft"), variable=mode_var, value="pyvrcft")
         pyvrcft_rb.pack(side="left", padx=(8, 4))
         attach_tooltip(pyvrcft_rb, tr("osc.mode_pyvrcft_tip"))
@@ -108,7 +109,7 @@ class OSCSettingsModule(BaseSettingsModule):
         attach_tooltip(receive_cb, tr("osc.receive_tip"))
 
     def build_advanced(self, parent):
-        """The other output modes: one choice with pyVRCFT (same variable)."""
+        """The other output mode: one choice with pyVRCFT (same variable)."""
         mode_var = self.tk_vars[self.gui_osc_output_mode]
         row = ttk.Frame(parent)
         row.grid(row=0, column=0, sticky="w", padx=8, pady=2)
@@ -116,13 +117,10 @@ class OSCSettingsModule(BaseSettingsModule):
         native_rb = ttk.Radiobutton(row, text=tr("osc.mode_native"), variable=mode_var, value="native")
         native_rb.pack(side="left", padx=4)
         attach_tooltip(native_rb, tr("osc.mode_native_tip"))
-        v2_rb = ttk.Radiobutton(row, text=tr("osc.mode_vrcft_v2"), variable=mode_var, value="vrcft_v2")
-        v2_rb.pack(side="left", padx=4)
-        attach_tooltip(v2_rb, tr("osc.mode_vrcft_v2_tip"))
 
         # On by default; off to receive on the fixed Receiver Port (Advanced OSC).
         oscquery_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_osc_oscquery", True)))
         self.tk_vars[self.gui_osc_oscquery] = oscquery_var
-        oscquery_cb = ttk.Checkbutton(parent, text=tr("osc.oscquery"), variable=oscquery_var)
-        oscquery_cb.grid(row=1, column=0, sticky="w", padx=8, pady=2)
+        oscquery_cb = ttk.Checkbutton(row, text=tr("osc.oscquery"), variable=oscquery_var)
+        oscquery_cb.pack(side="left", padx=(24, 4))
         attach_tooltip(oscquery_cb, tr("osc.oscquery_tip"))
