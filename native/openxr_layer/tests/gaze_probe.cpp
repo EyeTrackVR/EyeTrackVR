@@ -99,6 +99,7 @@ namespace {
 
     // --direct: what the loader would do for one layer on top of one runtime.
     PFN_xrGetInstanceProcAddr g_runtimeGipa;
+    PFN_xrGetInstanceProcAddr g_layerGipa;
     PFN_xrCreateApiLayerInstance g_layerCreate;
     PFN_xrEnumerateInstanceExtensionProperties g_runtimeEnumerate;
 
@@ -113,9 +114,14 @@ namespace {
         std::strcpy(next.layerName, "XR_APILAYER_EYETRACKVR_eye_gaze");
         next.nextGetInstanceProcAddr = g_runtimeGipa;
         next.nextCreateApiLayerInstance = terminatorCreate;
+        // ETVR_PROBE_LAYER_TWICE: the layer in the chain twice, as when the loader finds its manifest twice.
+        XrApiLayerNextInfo twice = next;
+        twice.nextGetInstanceProcAddr = g_layerGipa;
+        twice.nextCreateApiLayerInstance = g_layerCreate;
+        twice.next = &next;
         XrApiLayerCreateInfo create{XR_LOADER_INTERFACE_STRUCT_API_LAYER_CREATE_INFO,
                                     XR_API_LAYER_CREATE_INFO_STRUCT_VERSION, sizeof(XrApiLayerCreateInfo)};
-        create.nextInfo = &next;
+        create.nextInfo = std::getenv("ETVR_PROBE_LAYER_TWICE") ? &twice : &next;
         return g_layerCreate(info, &create, instance);
     }
     // The loader adds the extensions a layer's manifest declares.
@@ -160,6 +166,7 @@ namespace {
                 return false;
             }
             g_runtimeGipa = rt.getInstanceProcAddr;
+            g_layerGipa = ly.getInstanceProcAddr;
             g_layerCreate = ly.createApiLayerInstance;
             g_runtimeGipa(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties",
                           reinterpret_cast<PFN_xrVoidFunction*>(&g_runtimeEnumerate));

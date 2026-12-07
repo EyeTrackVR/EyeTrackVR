@@ -35,6 +35,7 @@ class AvatarInfo:
 
 
 _JSON_TYPE_MAP = {"Float": float, "Int": int, "Bool": bool, "String": str}
+_UNSAFE_ID_CHARS = frozenset("/\\*?[]\0")
 _OSC_TAG_MAP = {"f": float, "d": float, "i": int, "h": int, "T": bool, "F": bool, "s": str}
 
 
@@ -65,6 +66,8 @@ def load_avatar_config(avatar_id: str) -> AvatarInfo | None:
     Only parameters with an "input" block are addressable (same filter VRCFT
     applies). VRChat writes these files as UTF-8 with a BOM.
     """
+    if not _is_safe_avatar_id(avatar_id):
+        return None
     for osc_dir in vrchat_osc_directories():
         for config_path in osc_dir.glob(f"usr_*/Avatars/{avatar_id}.json"):
             try:
@@ -72,20 +75,47 @@ def load_avatar_config(avatar_id: str) -> AvatarInfo | None:
                     config = json.load(f)
             except (OSError, json.JSONDecodeError):
                 continue
-            if config.get("id") != avatar_id:
+            if not isinstance(config, dict) or config.get("id") != avatar_id:
                 continue
             params = []
-            for p in config.get("parameters", []):
-                inp = p.get("input")
-                if not inp:
+            entries = config.get("parameters")
+            for p in entries if isinstance(entries, list) else ():
+                inp = p.get("input") if isinstance(p, dict) else None
+                if not isinstance(inp, dict):
                     continue
                 py_type = _JSON_TYPE_MAP.get(inp.get("type"))
                 if py_type is None:
                     continue
                 address = inp.get("address", "")
+                if not _utf8_address(address):
+                    continue
                 params.append(AvatarParameter(name=address.rsplit("/", 1)[-1], address=address, type=py_type))
             return AvatarInfo(id=avatar_id, name=config.get("name", ""), parameters=params)
     return None
+
+
+def _utf8_address(address) -> bool:
+    if not isinstance(address, str):
+        return False
+    try:
+        address.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_safe_avatar_id(avatar_id) -> bool:
+    return (
+        isinstance(avatar_id, str)
+        and bool(avatar_id)
+        and ".." not in avatar_id
+        and not _UNSAFE_ID_CHARS.intersection(avatar_id)
+    )
+
+
+def _child(node, key: str) -> dict:
+    value = node.get(key) if isinstance(node, dict) else None
+    return value if isinstance(value, dict) else {}
 
 
 def load_avatar_name(avatar_id: str) -> str:
@@ -104,17 +134,17 @@ def fetch_avatar_oscquery(host: str, port: int, timeout: float = 3.0) -> AvatarI
         return None
 
     info = AvatarInfo()
-    change = tree.get("CONTENTS", {}).get("change", {})
-    values = change.get("VALUE")
+    contents = _child(tree, "CONTENTS")
+    values = _child(contents, "change").get("VALUE")
     if isinstance(values, list) and values and isinstance(values[0], str):
         info.id = values[0]
         info.name = load_avatar_name(info.id)
 
-    full_face = tree.get("CONTENTS", {}).get("avatarfullfacetracking", {}).get("VALUE")
+    full_face = _child(contents, "avatarfullfacetracking").get("VALUE")
     if isinstance(full_face, list) and full_face and isinstance(full_face[0], bool):
         info.full_face_tracking = full_face[0]
 
-    params_node = tree.get("CONTENTS", {}).get("parameters")
+    params_node = _child(contents, "parameters")
     if params_node:
         _walk_oscquery_node(params_node, info.parameters)
     return info
@@ -132,21 +162,22 @@ def fetch_avatar_id_oscquery(host: str, port: int, timeout: float = 1.0) -> str 
             tree = json.load(resp)
     except (OSError, ValueError):
         return None
-    node = tree.get("CONTENTS", {}).get("change", {}) if isinstance(tree, dict) else {}
-    values = node.get("VALUE") if isinstance(node, dict) else None
+    values = _child(_child(tree, "CONTENTS"), "change").get("VALUE")
     if isinstance(values, list) and values and isinstance(values[0], str):
         return values[0]
     return ""
 
 
 def _walk_oscquery_node(node: dict, out: list) -> None:
+    if not isinstance(node, dict):
+        return
     contents = node.get("CONTENTS")
-    if contents:
+    if isinstance(contents, dict) and contents:
         for child in contents.values():
             _walk_oscquery_node(child, out)
         return
     address = node.get("FULL_PATH")
-    tag = node.get("TYPE") or ""
-    py_type = _OSC_TAG_MAP.get(tag[:1])
-    if address and py_type:
+    tag = node.get("TYPE")
+    py_type = _OSC_TAG_MAP.get(tag[:1]) if isinstance(tag, str) else None
+    if _utf8_address(address) and address and py_type:
         out.append(AvatarParameter(name=address.rsplit("/", 1)[-1], address=address, type=py_type))

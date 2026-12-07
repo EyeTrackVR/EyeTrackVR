@@ -50,6 +50,60 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", ctypes.c_ulong),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIconOrMonitor", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        ]
+
+    class _MODULEENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("th32ModuleID", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("GlblcntUsage", wintypes.DWORD),
+            ("ProccntUsage", wintypes.DWORD),
+            ("modBaseAddr", ctypes.c_void_p),
+            ("modBaseSize", wintypes.DWORD),
+            ("hModule", wintypes.HMODULE),
+            ("szModule", ctypes.c_wchar * 256),
+            ("szExePath", ctypes.c_wchar * 260),
+        ]
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    _kernel32.Module32FirstW.restype = wintypes.BOOL
+    _kernel32.Module32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_MODULEENTRY32W))
+    _kernel32.Module32NextW.restype = wintypes.BOOL
+    _kernel32.Module32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_MODULEENTRY32W))
+    _kernel32.OpenMutexW.restype = wintypes.HANDLE
+    _kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    _kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    _kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    _shell32.ShellExecuteExW.restype = wintypes.BOOL
+    _shell32.ShellExecuteExW.argtypes = (ctypes.POINTER(_SHELLEXECUTEINFOW),)
+
 MODE_OFF = 0
 MODES = {"maximum": 1, "balanced": 2, "minimum": 3, "debug": 4}  # FR-Utility "mode" values
 DEFAULT_MODE = "balanced"
@@ -201,13 +255,28 @@ def _system32() -> Path:
     return Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 
+_verified_pairs: dict[tuple[str, str], tuple[tuple[int, int], tuple[int, int]]] = {}
+
+
+def _file_signature(path: Path) -> tuple[int, int]:
+    st = path.stat()
+    return st.st_size, st.st_mtime_ns
+
+
 def _same_file(a: Path, b: Path) -> bool:
+    key = (str(a), str(b))
     try:
-        if a.stat().st_size != b.stat().st_size:
+        signature = (_file_signature(a), _file_signature(b))
+        if signature[0][0] != signature[1][0]:
             return False
-        return a.read_bytes() == b.read_bytes()
+        if _verified_pairs.get(key) == signature:
+            return True
+        same = a.read_bytes() == b.read_bytes()
     except OSError:
         return False
+    if same:
+        _verified_pairs[key] = signature
+    return same
 
 
 def system_files_installed(tool_dir: str, system32: Path | None = None) -> bool:
@@ -262,41 +331,18 @@ def install_system_files(tool_dir: str) -> bool:
 def run_elevated(parameters: str, timeout_ms: int = 60_000) -> bool:
     """Run cmd.exe with these arguments elevated (one UAC prompt), hidden, and wait.
     Returns False when the prompt was declined or cmd could not start."""
-    import ctypes
-    from ctypes import wintypes
-
-    class SHELLEXECUTEINFOW(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", wintypes.DWORD),
-            ("fMask", ctypes.c_ulong),
-            ("hwnd", wintypes.HWND),
-            ("lpVerb", wintypes.LPCWSTR),
-            ("lpFile", wintypes.LPCWSTR),
-            ("lpParameters", wintypes.LPCWSTR),
-            ("lpDirectory", wintypes.LPCWSTR),
-            ("nShow", ctypes.c_int),
-            ("hInstApp", wintypes.HINSTANCE),
-            ("lpIDList", ctypes.c_void_p),
-            ("lpClass", wintypes.LPCWSTR),
-            ("hkeyClass", wintypes.HKEY),
-            ("dwHotKey", wintypes.DWORD),
-            ("hIconOrMonitor", wintypes.HANDLE),
-            ("hProcess", wintypes.HANDLE),
-        ]
-
     SEE_MASK_NOCLOSEPROCESS = 0x40
-    info = SHELLEXECUTEINFOW()
+    info = _SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = SEE_MASK_NOCLOSEPROCESS
     info.lpVerb = "runas"
     info.lpFile = "cmd.exe"
     info.lpParameters = parameters
     info.nShow = 0  # SW_HIDE
-    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+    if not _shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
         return False  # declined at the UAC prompt, or could not start
-    kernel32 = ctypes.windll.kernel32
-    kernel32.WaitForSingleObject(info.hProcess, timeout_ms)
-    kernel32.CloseHandle(info.hProcess)
+    _kernel32.WaitForSingleObject(info.hProcess, timeout_ms)
+    _kernel32.CloseHandle(info.hProcess)
     return True
 
 
@@ -429,70 +475,46 @@ def gaze_output_ready() -> bool:
     for when it picks its eye tracker."""
     if sys.platform != "win32":
         return False
-    import ctypes
-    from ctypes import wintypes
-
     from osc.foveation_gaze_sender import FOVEATION_MUTEX
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenMutexW.restype = wintypes.HANDLE
-    kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
-    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel32.OpenMutexW(0x00100000, False, FOVEATION_MUTEX)  # SYNCHRONIZE
+    handle = _kernel32.OpenMutexW(0x00100000, False, FOVEATION_MUTEX)  # SYNCHRONIZE
     if not handle:
         return False
-    kernel32.CloseHandle(handle)
+    _kernel32.CloseHandle(handle)
     return True
 
 
-def process_has_module(pid: int, names=INJECTED_MODULES) -> bool | None:
-    """Whether a process has one of these DLLs loaded. None when its module list can't
-    be read (elevated or protected process, or it just exited)."""
+def process_modules(pid: int) -> set[str] | None:
     if sys.platform != "win32" or pid <= 0:
         return None
-    import ctypes
-    from ctypes import wintypes
-
-    class MODULEENTRY32W(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("th32ModuleID", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("GlblcntUsage", wintypes.DWORD),
-            ("ProccntUsage", wintypes.DWORD),
-            ("modBaseAddr", ctypes.c_void_p),
-            ("modBaseSize", wintypes.DWORD),
-            ("hModule", wintypes.HMODULE),
-            ("szModule", ctypes.c_wchar * 256),
-            ("szExePath", ctypes.c_wchar * 260),
-        ]
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
-    kernel32.Module32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(MODULEENTRY32W))
-    kernel32.Module32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(MODULEENTRY32W))
-    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     invalid = wintypes.HANDLE(-1).value
     snapshot = invalid
     for _ in range(5):  # ERROR_BAD_LENGTH: the module list changed under us, ask again
-        snapshot = kernel32.CreateToolhelp32Snapshot(0x8 | 0x10, pid)  # SNAPMODULE | SNAPMODULE32
+        snapshot = _kernel32.CreateToolhelp32Snapshot(0x8 | 0x10, pid)  # SNAPMODULE | SNAPMODULE32
         if snapshot not in (None, invalid) or ctypes.get_last_error() != 24:
             break
     if snapshot in (None, invalid):
         return None
     try:
-        wanted = {name.lower() for name in names}
-        entry = MODULEENTRY32W()
-        entry.dwSize = ctypes.sizeof(MODULEENTRY32W)
-        ok = kernel32.Module32FirstW(snapshot, ctypes.byref(entry))
+        modules = set()
+        entry = _MODULEENTRY32W()
+        entry.dwSize = ctypes.sizeof(_MODULEENTRY32W)
+        ok = _kernel32.Module32FirstW(snapshot, ctypes.byref(entry))
         while ok:
-            if entry.szModule.lower() in wanted:
-                return True
-            ok = kernel32.Module32NextW(snapshot, ctypes.byref(entry))
-        return False
+            modules.add(entry.szModule.lower())
+            ok = _kernel32.Module32NextW(snapshot, ctypes.byref(entry))
+        return modules
     finally:
-        kernel32.CloseHandle(snapshot)
+        _kernel32.CloseHandle(snapshot)
+
+
+def process_has_module(pid: int, names=INJECTED_MODULES) -> bool | None:
+    """Whether a process has one of these DLLs loaded. None when its module list can't
+    be read (elevated or protected process, or it just exited)."""
+    modules = process_modules(pid)
+    if modules is None:
+        return None
+    return any(name.lower() in modules for name in names)
 
 
 def tool_log_path() -> Path:
@@ -604,7 +626,7 @@ class DfrController:
         has_module=None,
         tracking=None,
         is_active=None,
-        module_loaded=None,
+        modules=None,
         quad_views_ok=None,
         xr_apps=None,
         xr_gaze_ready=None,
@@ -620,7 +642,7 @@ class DfrController:
         self._gaze_ready = gaze_ready or gaze_output_ready
         self._has_module = has_module or process_has_module
         self._is_active = is_active or (lambda pid: process_has_module(pid, ACTIVE_MODULES))
-        self._module_loaded = module_loaded or (lambda pid, dll: process_has_module(pid, (dll,)))
+        self._modules = modules or process_modules
         self._tracking = tracking or tracking_from_log
         self._xr_apps = xr_apps or _read_xr_apps
         self._xr_gaze_ready = xr_gaze_ready or _xr_gaze_published
@@ -748,6 +770,11 @@ class DfrController:
     def stop(self) -> None:
         """App exit: turn DFR off in a running game (the user's switch lives in this app)."""
         self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1)
+            if not thread.is_alive():
+                self._thread = None
         with self._lock:
             # Closing the socket is enough: the monitor shuts its own OpenVR session
             # down and exits. Waiting on that stalled app exit, then killed it anyway.
@@ -835,22 +862,30 @@ class DfrController:
             listener.close()
         with self._lock:
             if self._monitor is monitor:
-                self._monitor_socket = connection
+                previous, self._monitor_socket = self._monitor_socket, connection
                 self._sent_state = None
             else:  # stopped meanwhile
                 connection.close()
                 return
+        if previous is not None:
+            try:
+                previous.close()
+            except OSError:
+                pass
         try:
-            for line in connection.makefile("r", encoding="utf-8"):
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(message, dict):
-                    self.on_monitor_message(message)
+            with connection, connection.makefile("r", encoding="utf-8") as lines:
+                for line in lines:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(message, dict):
+                        self.on_monitor_message(message)
         except OSError:
             pass
         with self._lock:
+            if self._monitor_socket is connection:
+                self._monitor_socket = None
             current = self._monitor is monitor
         if current:  # a monitor that was replaced must not clear its successor's game
             self.on_monitor_message({"type": "scene", "pid": 0})
@@ -1036,8 +1071,9 @@ class DfrController:
         if self._xr_app_for(process.pid) is not None:
             return METHOD_OPENXR, ""  # the OpenXR layer is in it: certain, unlike the module check
         if not process.method or time.monotonic() - process.first_seen < self.METHOD_SETTLE_S:
+            modules = self._modules(process.pid)
             process.method, process.method_reason = detect_method(
-                scene.key, scene.exe, lambda dll: self._module_loaded(process.pid, dll)
+                scene.key, scene.exe, lambda dll: None if modules is None else dll in modules
             )
         return process.method, process.method_reason
 
@@ -1099,9 +1135,14 @@ class DfrController:
         """Re-evaluate the current game, apply its DFR choice and refresh the dashboard
         panel. Thread-safe."""
         with self._lock:
+            if self._stop.is_set():
+                return self._status
             status = self._evaluate()
             self._send_dashboard_state(status)
             return self._set_status(status)
+
+    def _system_files_verified(self, tool_dir: str) -> bool:
+        return bool(self._cached("system", self.SYSTEM_CHECK_S, lambda: bool(self._system_files_ok(tool_dir))))
 
     def _companion_for_dashboard(self) -> bool:
         """With DFR not usable (not set up, or not Windows) the companion process still
@@ -1161,7 +1202,7 @@ class DfrController:
         setup = None
         if missing:
             setup = TOOL_MISSING
-        elif not self._cached("system", self.SYSTEM_CHECK_S, lambda: bool(self._system_files_ok(tool_dir))):
+        elif not self._system_files_verified(tool_dir):
             setup = NEEDS_SYSTEM_FILES
         if setup:
             steamvr = self._companion_for_dashboard()

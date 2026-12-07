@@ -17,7 +17,7 @@ Formulas are ported 1:1 from:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # The UnifiedExpressions enum (VRCFT's ~70 base shapes), same names.
 # ("Max" is a C# sentinel, not a real shape, and is omitted.)
@@ -211,6 +211,16 @@ class SingleEyeData:
         return math.degrees(math.atan(self.gaze_x))
 
 
+class _PupilRange:
+    __slots__ = ("max_dilation", "min_dilation", "left_diameter", "right_diameter")
+
+    def __init__(self):
+        self.max_dilation = 0.0
+        self.min_dilation = 999.0
+        self.left_diameter = 0.0
+        self.right_diameter = 0.0
+
+
 class EyeData:
     """Both eyes plus VRCFT's stateful pupil-dilation normalization
     (UnifiedEyeData.Combined): running min/max of the average diameter,
@@ -219,28 +229,33 @@ class EyeData:
     def __init__(self):
         self.left = SingleEyeData()
         self.right = SingleEyeData()
-        self._max_dilation = 0.0
-        self._min_dilation = 999.0
-        self._left_diameter = 0.0
-        self._right_diameter = 0.0
+        self._range = _PupilRange()
+
+    def snapshot(self) -> "EyeData":
+        copy = EyeData.__new__(EyeData)
+        copy.left = replace(self.left)
+        copy.right = replace(self.right)
+        copy._range = self._range
+        return copy
 
     def combined(self) -> SingleEyeData:
+        r = self._range
         average = (self.left.pupil_diameter_mm + self.right.pupil_diameter_mm) / 2.0
-        left_diff = self._left_diameter != self.left.pupil_diameter_mm
-        right_diff = self._right_diameter != self.right.pupil_diameter_mm
+        left_diff = r.left_diameter != self.left.pupil_diameter_mm
+        right_diff = r.right_diameter != self.right.pupil_diameter_mm
 
         if left_diff or right_diff:
-            if average > self._max_dilation:
-                self._max_dilation = average
-            elif average < self._min_dilation:
-                self._min_dilation = average
+            if average > r.max_dilation:
+                r.max_dilation = average
+            elif average < r.min_dilation:
+                r.min_dilation = average
         if left_diff:
-            self._left_diameter = self.left.pupil_diameter_mm
+            r.left_diameter = self.left.pupil_diameter_mm
         if right_diff:
-            self._right_diameter = self.right.pupil_diameter_mm
+            r.right_diameter = self.right.pupil_diameter_mm
 
-        span = self._max_dilation - self._min_dilation
-        normalized = (average - self._min_dilation) / span if span > 0 else 0.5
+        span = r.max_dilation - r.min_dilation
+        normalized = (average - r.min_dilation) / span if span > 0 else 0.5
 
         return SingleEyeData(
             gaze_x=(self.left.gaze_x + self.right.gaze_x) / 2.0,
@@ -288,6 +303,14 @@ class UnifiedTrackingData:
         self.gaze_yaw_max_deg = None
         self.gaze_pitch_up_deg = None
         self.gaze_pitch_down_deg = None
+
+    def snapshot(self) -> "UnifiedTrackingData":
+        copy = UnifiedTrackingData.__new__(UnifiedTrackingData)
+        copy.__dict__.update(self.__dict__)
+        copy.shapes = ShapeWeights(self.shapes)
+        copy.eye = self.eye.snapshot()
+        copy.head = replace(self.head)
+        return copy
 
 
 # --------------------------------------------------------------------------

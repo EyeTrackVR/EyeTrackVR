@@ -143,9 +143,9 @@ def download_dir() -> Path:
 def _open_stream(url: str):
     import requests
 
-    response = requests.get(url, stream=True, timeout=(5, 30))
-    response.raise_for_status()
-    return response.iter_content(CHUNK)
+    with requests.get(url, stream=True, timeout=(5, 30)) as response:
+        response.raise_for_status()
+        yield from response.iter_content(CHUNK)
 
 
 def download_installer(
@@ -174,15 +174,21 @@ def download_installer(
     digest, done = hashlib.sha256(), 0
     try:
         with open(partial, "wb") as file:
-            for chunk in open_stream(update.installer_url):
-                if cancel is not None and cancel.is_set():
-                    raise Cancelled("cancelled")
-                done += len(chunk)
-                if done > max(update.installer_size, 1) or done > MAX_INSTALLER_BYTES:
-                    raise UpdateError("download is larger than the release lists")
-                digest.update(chunk)
-                file.write(chunk)
-                progress(done, update.installer_size)
+            stream = open_stream(update.installer_url)
+            try:
+                for chunk in stream:
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled("cancelled")
+                    done += len(chunk)
+                    if done > max(update.installer_size, 1) or done > MAX_INSTALLER_BYTES:
+                        raise UpdateError("download is larger than the release lists")
+                    digest.update(chunk)
+                    file.write(chunk)
+                    progress(done, update.installer_size)
+            finally:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    close()
         if done != update.installer_size or digest.hexdigest() != update.installer_sha256:
             raise UpdateError("download does not match the published checksum")
         os.replace(partial, target)

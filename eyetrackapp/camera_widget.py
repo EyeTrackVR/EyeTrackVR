@@ -28,7 +28,7 @@ import logging
 import tkinter as tk
 from tkinter import ttk
 from config import EyeTrackConfig
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, current_thread, main_thread
 import math
 import time
 from eye import EyeId, EyeInfo
@@ -36,6 +36,8 @@ from eye_processor import EyeProcessor
 from queue import Queue, Empty
 from camera import Camera, CameraState
 from frame_eye import frame_eye_service, is_frame_capture_source
+import quest_next
+from quest_link import is_quest_source
 import cv2
 from osc.osc_message import OSCMessage
 from utils.misc_utils import PlaySound, SND_FILENAME, SND_ASYNC, resource_path
@@ -151,6 +153,7 @@ class CameraWidget:
         self._last_mode_readout = ""
         self._last_calibration_btn_text = None
         self._roi_canvas_image_id = None
+        self._last_roi_padded_size = None
         self._roi_overlay_tag = "roi_overlay"
         # Display scale used to fit the (warped/padded) ROI image into a
         # compact preview canvas. xy0/xy1 are kept in IMAGE coordinates; we
@@ -178,6 +181,7 @@ class CameraWidget:
         # Bumped by start() and request_stop() so a deferred start that has
         # been superseded or cancelled never fires.
         self._start_generation = 0
+        self._run_camera_thread = True
         # Called on the GUI thread as fn(eye_id, new_source) after the capture
         # thread rebinds a uvc:Name@Address source to a new device address, so
         # the app can update its own source fields (which would otherwise write
@@ -186,6 +190,9 @@ class CameraWidget:
 
     def build(self, parent, show_camera_controls=True, dpi_scale=1.0):
         self._dpi_scale = dpi_scale
+        self._tracking_photo = None
+        self._roi_photo = None
+        self._eye_preview_photo = None
         self.frame = ttk.Frame(parent)
 
         if show_camera_controls:
@@ -301,6 +308,7 @@ class CameraWidget:
         self.output_canvas.pack(side="left", expand=True)
         self.roi_message_var = tk.StringVar(value=tr("camera.roi_prompt"))
         self.roi_message_label = ttk.Label(graph_row, textvariable=self.roi_message_var)
+        self._roi_message_shown = False
         # roi_message_label is packed/unpacked dynamically in render_tick; the fixed-height
         # parent absorbs the change so nothing downstream moves.
 
@@ -370,7 +378,16 @@ class CameraWidget:
         """No-op: mode buttons moved to a global pair in eyetrackapp.py."""
         return
 
-    def _tk_photo_from_bgr(self, image: np.ndarray, master: tk.Misc):
+    def _set_roi_message_shown(self, shown: bool) -> None:
+        if shown == self._roi_message_shown:
+            return
+        self._roi_message_shown = shown
+        if shown:
+            self.roi_message_label.pack(side="left", padx=10)
+        else:
+            self.roi_message_label.pack_forget()
+
+    def _tk_photo_from_bgr(self, image: np.ndarray, master: tk.Misc, previous=None):
         if image is None or image.size == 0 or image.shape[0] < 1 or image.shape[1] < 1:
             return None
         try:
@@ -382,7 +399,7 @@ class CameraWidget:
                 rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             else:
                 return None
-            return tk_photo_from_rgb(rgb, master)
+            return tk_photo_from_rgb(rgb, master, previous)
         except (ValueError, TypeError, tk.TclError):
             return None
 
@@ -746,6 +763,7 @@ class CameraWidget:
                 return
             self._start_generation += 1
             generation = self._start_generation
+            self._run_camera_thread = run_camera_thread
             self._stale_threads = [t for t in self._stale_threads if t.is_alive()]
             stale = list(self._stale_threads)
             if not stale:
@@ -827,12 +845,32 @@ class CameraWidget:
             self._stale_threads.append(thread)
 
     def on_config_update(self, data):
-        keys = set(data.keys())
-        model_keys = set(self.config.model_fields.keys())
-        # Restart only when this eye's camera config changed.
-        if model_keys.intersection(keys):
+        if not set(self.config.model_fields.keys()).intersection(data.keys()):
+            return
+        if not self.started():
             self.stop()
             self.start()
+            return
+        run_camera_thread = self._run_camera_thread
+        shared_source = self._shared_capture_source if self.uses_shared_capture_event else None
+        if (
+            shared_source is not None
+            and "capture_source" in data
+            and self.config.capture_source != shared_source.config.capture_source
+        ):
+            shared_source.remove_extra_output_queue(self.capture_queue)
+            shared_source = None
+            run_camera_thread = True
+        shared_event = self.capture_event
+        extra_queues = list(self.camera._extra_output_queues)
+        self.stop()
+        if shared_source is not None:
+            self.capture_event = shared_event
+            self.ransac.capture_event = shared_event
+            self.uses_shared_capture_event = True
+            self._shared_capture_source = shared_source
+        self.camera.set_extra_output_queues(extra_queues)
+        self.start(run_camera_thread=run_camera_thread)
 
     def recenter_eyes(self):
         self.settings.gui_recenter_eyes = True
@@ -844,7 +882,8 @@ class CameraWidget:
         self.ransac.calibration_start_time = time.time()
         self.ransac.ibo.clear_filter()
         PlaySound(resource_path("assets/audio/start.wav"), SND_FILENAME | SND_ASYNC)
-        self._sync_calibration_toggle_button()
+        if current_thread() is main_thread():
+            self._sync_calibration_toggle_button()
 
     def osc_recenter_eyes(self, osc_message: OSCMessage):
         if not isinstance(osc_message.data, bool):
@@ -901,12 +940,24 @@ class CameraWidget:
         latency_readout = ""
         if self.config.capture_source is None or self.config.capture_source == "":
             mode_readout = tr("camera.status_no_camera")
-            self.roi_message_label.pack_forget()
+            self._set_roi_message_shown(False)
             # Don't pack_forget the canvas: the fixed-height graph_row absorbs size
             # changes but the canvas would still briefly vanish and reappear, which
             # reads as "the widget is moving" when it's not. Hide its viz contents
             # instead so the area stays reserved and visually stable.
             self._hide_output_viz()
+        elif is_quest_source(self.config.capture_source):
+            connected = self._effective_camera_status() == CameraState.CONNECTED
+            settings = self.main_config.settings
+            if not (settings.gui_NEXT or settings.gui_NEXT_BSB):
+                mode_readout = tr("camera.status_quest_needs_next")
+            elif connected and quest_next.model_mismatch:
+                mode_readout = tr("camera.status_quest_model")
+            else:
+                mode_readout = tr("camera.status_quest_tracking" if connected else "camera.status_quest_waiting")
+            self._set_roi_message_shown(False)
+            if not connected:
+                self._hide_output_viz()
         elif self._effective_camera_status() == CameraState.CONNECTING:
             if is_frame_capture_source(self.config.capture_source) and frame_eye_service.waiting:
                 mode_readout = tr("camera.status_frame_waiting")
@@ -971,7 +1022,7 @@ class CameraWidget:
                 if maybe_image:
                     image = maybe_image[0]
 
-                    img_h, img_w, _ = image.shape
+                    img_h, img_w = image.shape[:2]
 
                     hyp = math.ceil((img_w**2 + img_h**2) ** 0.5)
                     rotation_matrix = cv2.getRotationMatrix2D(((img_w / 2), (img_h / 2)), self.config.rotation_angle, 1)
@@ -1049,7 +1100,7 @@ class CameraWidget:
 
                     maybe_image = (image, *maybe_image[1:])
 
-                    if getattr(self, "_last_roi_padded_size", None) != canvas_size:
+                    if self._last_roi_padded_size != canvas_size:
                         self.roi_canvas.delete("all")
                         self._roi_canvas_image_id = None
                         self._last_roi_padded_size = canvas_size
@@ -1057,8 +1108,8 @@ class CameraWidget:
                     else:
                         self.roi_canvas.delete(self._roi_overlay_tag)
 
-                    photo = self._tk_photo_from_bgr(maybe_image[0], self.roi_canvas)
-                    if photo is not None:
+                    photo = self._tk_photo_from_bgr(maybe_image[0], self.roi_canvas, self._roi_photo)
+                    if photo is not None and (photo is not self._roi_photo or self._roi_canvas_image_id is None):
                         self._roi_photo = photo
                         if self._roi_canvas_image_id is None:
                             self._roi_canvas_image_id = self.roi_canvas.create_image(
@@ -1144,24 +1195,29 @@ class CameraWidget:
                 # Pace the capture thread to the GUI tick; only the ROI branch should signal while in ROI mode.
                 self.capture_event.set()
         else:
-            if needs_roi_set:
+            if needs_roi_set and not is_quest_source(self.config.capture_source):
                 # Keep the canvas mapped (fixed-height row, no layout shift). Hide its
                 # viz contents and show the hint label next to it.
                 self._hide_output_viz()
-                if not self.roi_message_label.winfo_ismapped():
-                    self.roi_message_label.pack(side="left", padx=10)
+                self._set_roi_message_shown(True)
                 return
+            self._set_roi_message_shown(False)
+            latest = None
             try:
-                self.roi_message_label.pack_forget()
-                (maybe_image, eye_info) = self.image_queue.get(block=False)
+                while True:
+                    latest = self.image_queue.get_nowait()
+            except Empty:
+                pass
+            if latest is not None:
+                (maybe_image, eye_info) = latest
 
                 # Always update the small eye preview (left half = processed eye image).
                 _dim = self._preview_dim
                 _eye_img = maybe_image[:, : maybe_image.shape[1] // 2] if maybe_image.ndim == 2 else maybe_image
                 _interp = cv2.INTER_AREA if _eye_img.shape[0] > _dim else cv2.INTER_LINEAR
                 _preview = cv2.resize(_eye_img, (_dim, _dim), interpolation=_interp)
-                _preview_photo = self._tk_photo_from_bgr(_preview, self._eye_preview_widget)
-                if _preview_photo is not None:
+                _preview_photo = self._tk_photo_from_bgr(_preview, self._eye_preview_widget, self._eye_preview_photo)
+                if _preview_photo is not None and _preview_photo is not self._eye_preview_photo:
                     self._eye_preview_photo = _preview_photo
                     self._eye_preview_widget.configure(image=self._eye_preview_photo)
 
@@ -1180,12 +1236,9 @@ class CameraWidget:
                         disp = maybe_image
                     else:
                         disp = cv2.resize(maybe_image, (tw, th), interpolation=cv2.INTER_LINEAR)
-                    photo = self._tk_photo_from_bgr(disp, self.tracking_image_widget)
-                    if photo is not None:
+                    photo = self._tk_photo_from_bgr(disp, self.tracking_image_widget, self._tracking_photo)
+                    if photo is not None and photo is not self._tracking_photo:
                         self._tracking_photo = photo
                         self.tracking_image_widget.configure(image=self._tracking_photo)
 
                 self._draw_output_visualization(eye_info)
-
-            except Empty:
-                pass

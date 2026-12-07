@@ -375,18 +375,18 @@ def marker_transform(direction: tuple[float, float, float], distance: float = MA
     )
 
 
-def _read_gaze_sample() -> dict | None:
-    from ovr.gaze_selftest import read_gaze_block
-
-    return read_gaze_block().sample
-
-
 class GazeMarker:
     """A ring in the headset at the published gaze direction."""
 
-    def __init__(self, openvr, read_sample=_read_gaze_sample, clock=time.monotonic):
+    def __init__(self, openvr, read_sample=None, clock=time.monotonic):
         self.openvr = openvr
         self.overlay = openvr.VROverlay()
+        self._reader = None
+        if read_sample is None:
+            from ovr.gaze_selftest import GazeBlockReader
+
+            self._reader = GazeBlockReader()
+            read_sample = self._reader.read
         self.read_sample = read_sample
         self.clock = clock
         self.handle = self.overlay.createOverlay(MARKER_KEY, "EyeTrackVR gaze marker")
@@ -421,6 +421,8 @@ class GazeMarker:
             self.visible = visible
 
     def close(self) -> None:
+        if self._reader is not None:
+            self._reader.close()
         try:
             self.overlay.destroyOverlay(self.handle)
         except Exception:
@@ -433,7 +435,7 @@ class GazeMarker:
 class Dashboard:
     """The dashboard overlay. ``emit`` sends a message to the app."""
 
-    def __init__(self, openvr, emit, icon_path: str = "", read_sample=_read_gaze_sample):
+    def __init__(self, openvr, emit, icon_path: str = "", read_sample=None):
         self.openvr = openvr
         self.emit = emit
         self.overlay = openvr.VROverlay()

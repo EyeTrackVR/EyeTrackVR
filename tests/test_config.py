@@ -376,3 +376,29 @@ def test_one_camera_cannot_feed_both_eyes():
     assert cfg.update_eye_model_config(EyeId.RIGHT, {"capture_source": "COM5"}, should_save=False) is False
     assert (cfg.left_eye.capture_source, cfg.right_eye.capture_source) == ("COM5", None)
     assert seen == [{"capture_source": "COM5"}]  # the refused change reached no listener
+
+
+def test_an_eye_listener_only_hears_its_own_camera():
+    cfg = EyeTrackConfig()
+    left, right, everyone = [], [], []
+    cfg.register_listener_callback(left.append, eye_id=EyeId.LEFT)
+    cfg.register_listener_callback(right.append, eye_id=EyeId.RIGHT)
+    cfg.register_listener_callback(everyone.append)
+    cfg.update_eye_model_config(EyeId.LEFT, {"rotation_angle": 90}, should_save=False)
+    cfg.update({"gui_osc_port": 9001})
+    assert left == [{"rotation_angle": 90}, {"gui_osc_port": 9001}]
+    assert right == [{"gui_osc_port": 9001}]
+    assert everyone == left
+
+
+def test_saving_unchanged_settings_leaves_the_file_alone(cfg_paths):
+    main, _backup = cfg_paths
+    cfg = EyeTrackConfig()
+    cfg.save()
+    cfg.save()
+    written = main.stat().st_mtime_ns
+    cfg.save()
+    assert main.stat().st_mtime_ns == written
+    cfg.settings.gui_osc_port = 9123
+    cfg.save()
+    assert json.loads(main.read_text(encoding="utf-8"))["settings"]["gui_osc_port"] == 9123

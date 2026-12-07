@@ -56,6 +56,10 @@ namespace etvr {
         vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override {
             VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
             Log("EyeTrackVR gaze driver starting");
+            {
+                std::lock_guard lock(m_mutex);
+                m_cleanedUp = false;
+            }
 
             const bool hooked = shim::install(
                 vr::VRServerDriverHost(),
@@ -70,6 +74,10 @@ namespace etvr {
 
         void Cleanup() override {
             shim::uninstall();
+            {
+                std::lock_guard lock(m_mutex);
+                m_cleanedUp = true;
+            }
             VR_CLEANUP_SERVER_DRIVER_CONTEXT();
         }
 
@@ -78,12 +86,18 @@ namespace etvr {
         }
 
         void RunFrame() override {
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_cleanedUp)
+                    return;
+            }
             if (!m_attached.load()) {
                 tryDirectAttach();
                 return;
             }
-            updateGaze();
-            updateSupportProperty();
+            const int64_t now = m_gaze.nowNs();
+            updateGaze(now);
+            updateSupportProperty(now);
         }
 
         bool ShouldBlockStandbyMode() override {
@@ -96,8 +110,11 @@ namespace etvr {
 
       private:
         void tryDirectAttach() {
-            if (m_directTried || m_attached.load())
-                return;
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_cleanedUp || m_directTried || m_attached.load())
+                    return;
+            }
             vr::ETrackedPropertyError error = vr::TrackedProp_Success;
             const vr::PropertyContainerHandle_t container =
                 vr::VRProperties()->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
@@ -105,13 +122,18 @@ namespace etvr {
                 vr::VRProperties()->GetInt32Property(container, vr::Prop_DeviceClass_Int32, &error);
             if (error != vr::TrackedProp_Success || deviceClass != vr::TrackedDeviceClass_HMD)
                 return; // no HMD yet
-            m_directTried = true;
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_directTried)
+                    return;
+                m_directTried = true;
+            }
             attach(vr::k_unTrackedDeviceIndex_Hmd, "direct");
         }
 
         void attach(uint32_t deviceIndex, const char* route) {
             std::lock_guard lock(m_mutex);
-            if (m_attached.load())
+            if (m_cleanedUp || m_attached.load())
                 return;
             m_container = vr::VRProperties()->TrackedDeviceToPropertyContainer(deviceIndex);
             vr::VRInputComponentHandle_t handle = vr::k_ulInvalidInputComponentHandle;
@@ -127,26 +149,48 @@ namespace etvr {
             m_component = handle;
             m_supportAdvertised = -1;
             m_nextPropertyCheckNs = 0;
+            resetReported();
             m_attached = true;
         }
 
         void detach() {
             std::lock_guard lock(m_mutex);
+            if (m_cleanedUp)
+                return;
             m_attached = false;
             m_component = vr::k_ulInvalidInputComponentHandle;
             m_directTried = false;
+            resetReported();
         }
 
-        void updateGaze() {
+        void resetReported() {
+            m_lastSample = 0;
+            m_lastValid = false;
+            m_lastActive = false;
+        }
+
+        void updateGaze(int64_t now) {
             etvr_gaze gaze;
             const bool valid = m_gaze.read(gaze);
-            if (valid && gaze.sample_count == m_lastSample)
-                return; // nothing new since the last frame
-            if (!valid && !m_lastValid)
-                return; // still no gaze; already reported
+            const bool active = m_gaze.published();
+            vr::VRInputComponentHandle_t component;
+            {
+                std::lock_guard lock(m_mutex);
+                if (valid && gaze.sample_count == m_lastSample)
+                    return; // nothing new since the last frame
+                if (!valid && !m_lastValid && active == m_lastActive)
+                    return; // still no gaze; already reported
+                component = m_component;
+                if (component == vr::k_ulInvalidInputComponentHandle)
+                    return;
+                if (valid)
+                    m_lastSample = gaze.sample_count;
+                m_lastValid = valid;
+                m_lastActive = active;
+            }
 
             vr::VREyeTrackingData_t data{};
-            data.bActive = m_gaze.published();
+            data.bActive = active;
             data.bValid = valid;
             data.bTracked = valid;
             double timeOffset = 0.0;
@@ -158,14 +202,12 @@ namespace etvr {
                                      eye.direction[1] * kTargetDistanceM,
                                      eye.direction[2] * kTargetDistanceM}};
                 // Negative: the sample is from the camera frame's capture time, in the past.
-                timeOffset = -double(m_gaze.nowNs() - gaze.sample_time_ns) / 1e9;
+                timeOffset = -double(now - gaze.sample_time_ns) / 1e9;
                 if (!(timeOffset <= 0.0) || timeOffset < -0.25)
                     timeOffset = 0.0;
-                m_lastSample = gaze.sample_count;
             }
-            m_lastValid = valid;
 
-            const vr::EVRInputError error = vr::VRDriverInput()->UpdateEyeTrackingComponent(m_component, &data, timeOffset);
+            const vr::EVRInputError error = vr::VRDriverInput()->UpdateEyeTrackingComponent(component, &data, timeOffset);
             if (error != vr::VRInputError_None && error != m_lastUpdateError)
                 Log("UpdateEyeTrackingComponent -> %s (%d)", inputErrorName(error), int(error));
             m_lastUpdateError = error;
@@ -173,28 +215,37 @@ namespace etvr {
 
         // Advertise eye gaze support only while EyeTrackVR publishes gaze, so apps started without
         // it keep their usual (fixed foveation) path. Apps read this when they start.
-        void updateSupportProperty() {
-            const int64_t now = m_gaze.nowNs();
-            if (now < m_nextPropertyCheckNs)
-                return;
-            m_nextPropertyCheckNs = now + kPropertyCheckIntervalNs;
+        void updateSupportProperty(int64_t now) {
+            {
+                std::lock_guard lock(m_mutex);
+                if (now < m_nextPropertyCheckNs)
+                    return;
+                m_nextPropertyCheckNs = now + kPropertyCheckIntervalNs;
+            }
             const int supported = m_gaze.published() ? 1 : 0;
-            if (supported == m_supportAdvertised)
-                return;
+            vr::PropertyContainerHandle_t container;
+            {
+                std::lock_guard lock(m_mutex);
+                if (supported == m_supportAdvertised)
+                    return;
+                container = m_container;
+                m_supportAdvertised = supported;
+            }
             const vr::ETrackedPropertyError error =
-                vr::VRProperties()->SetBoolProperty(m_container, vr::Prop_SupportsXrEyeGazeInteraction_Bool, supported != 0);
+                vr::VRProperties()->SetBoolProperty(container, vr::Prop_SupportsXrEyeGazeInteraction_Bool, supported != 0);
             Log("Prop_SupportsXrEyeGazeInteraction_Bool = %d -> %d", supported, int(error));
-            m_supportAdvertised = supported;
         }
 
         std::mutex m_mutex;
         std::atomic<bool> m_attached{false};
+        bool m_cleanedUp{false};
         bool m_directTried{false};
         vr::PropertyContainerHandle_t m_container{vr::k_ulInvalidPropertyContainer};
         vr::VRInputComponentHandle_t m_component{vr::k_ulInvalidInputComponentHandle};
         GazeSource m_gaze;
         uint32_t m_lastSample{0};
         bool m_lastValid{false};
+        bool m_lastActive{false};
         vr::EVRInputError m_lastUpdateError{vr::VRInputError_None};
         int m_supportAdvertised{-1};
         int64_t m_nextPropertyCheckNs{0};

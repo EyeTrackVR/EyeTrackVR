@@ -93,7 +93,7 @@ def make(
         has_module=has_module,
         tracking=lambda exe: c.tracker,
         is_active=lambda pid: c.in_use,
-        module_loaded=lambda pid, dll: dll in c.modules,
+        modules=lambda pid: c.modules,
         quad_views_ok=lambda: c.quad_views,
         xr_apps=lambda: c.xr,
         xr_gaze_ready=lambda: c.gaze,
@@ -461,6 +461,7 @@ def test_stop_turns_dfr_off_only_if_it_was_on(tool):
     scene(c, 100)
     c.stop()
     assert c.registry.writes == []
+    c, _ = make(tool)
     scene(c, 100)
     c.set_game(GAME, enabled=True)
     c.stop()

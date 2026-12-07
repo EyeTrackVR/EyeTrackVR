@@ -1,4 +1,5 @@
 import logging
+import threading
 from settings.modules.base_module import BaseSettingsModule, BaseValidationModel
 import tkinter as tk
 from tkinter import ttk
@@ -311,10 +312,23 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         if var is None:
             return
         value, _size = split_variant(data["gui_model_variant"])
+
+        def apply():
+            try:
+                if var.get() != value:
+                    var.set(value)
+            except tk.TclError:
+                pass
+
+        if threading.current_thread() is threading.main_thread():
+            apply()
+            return
+        widget = getattr(self, "_model_combo", None)
+        if widget is None:
+            return
         try:
-            if var.get() != value:
-                var.set(value)
-        except tk.TclError:
+            widget.after(0, apply)
+        except (tk.TclError, RuntimeError):
             pass
 
     def build_advanced(self, parent):
@@ -415,6 +429,9 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         values = super().get_values_map()
         selected = self.selected_algo.get()
         for _label, name, key, _config_field in self._algo_entries:
-            values[key] = name == selected
-            self.tk_vars[key].set(name == selected)
+            is_selected = name == selected
+            values[key] = is_selected
+            var = self.tk_vars[key]
+            if var.get() != is_selected:
+                var.set(is_selected)
         return values

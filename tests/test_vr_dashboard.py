@@ -367,7 +367,7 @@ def controller(tmp_path, dashboard=True, complete=True):
         has_module=lambda pid: False,
         tracking=lambda exe: "",
         is_active=lambda pid: True,
-        module_loaded=lambda pid, dll: dll in ("d3d11.dll", "openvr_api.dll"),
+        modules=lambda pid: {"d3d11.dll", "openvr_api.dll"},
         xr_apps=lambda: [],
     )
     c.monitors = []

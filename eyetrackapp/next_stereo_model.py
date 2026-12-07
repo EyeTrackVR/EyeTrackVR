@@ -270,7 +270,8 @@ class NEXT_Stereo_cls:
         # Trained missing-eye sentinel: a spatially constant black frame, in
         # whatever input space this export expects.
         black = np.zeros((3, self.input_size, self.input_size), dtype=np.float32)
-        self.black = black if self.raw_input else ((black - _MEAN) / _STD)
+        self.black = (black if self.raw_input else ((black - _MEAN) / _STD)).astype(self.input_dtype)
+        self._input_buf = None
 
         # Fixed-step filter and time-span medians: one eye (one pass per frame)
         # and two eyes (a pass per frame of either eye) respond identically.
@@ -298,6 +299,8 @@ class NEXT_Stereo_cls:
             beta=0.0,
             step_s=NEXT_FILTER_STEP_S,
         )
+        self.eye_gaze_filter.min_cutoff[:] = _DFR_CUTOFF * _EYE_GAZE_FILTER_MUL
+        self.eye_gaze_filter.beta[:] = _DFR_BETA * _EYE_GAZE_FILTER_MUL
         self._eye_gaze_windows = [TimedMedian(_GAZE_MEDIAN_WINDOW) for _ in range(4)]
         # VRChat gaze goes through next_smooth (steady on a still eye, immediate
         # on a move, held through blinks, one-eye passes bridged). The median +
@@ -327,8 +330,8 @@ class NEXT_Stereo_cls:
             snap.tau, snap.d0, snap.d1 = tau, d0, d1
 
     def chw(self, frame: _Frame) -> np.ndarray:
-        """One BGR eye frame -> [3, H, W] float32 (raw 0..255 RGB, or normalized
-        for the legacy non-baked case). Cached on the frame."""
+        """One BGR eye frame -> [3, H, W] in the model's input dtype (raw 0..255
+        RGB, or normalized for the legacy non-baked case). Cached on the frame."""
         if frame.chw is None:
             img = cv2.resize(
                 frame.bgr,
@@ -336,12 +339,22 @@ class NEXT_Stereo_cls:
                 # Area averaging matches the antialiased downscale the models were trained on.
                 interpolation=cv2.INTER_AREA,
             )
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32)
-            img = img.transpose(2, 0, 1)
-            if not self.raw_input:
-                img = (img / 255.0 - _MEAN) / _STD
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)
+            dtype = getattr(self, "input_dtype", np.float32)
+            if self.raw_input:
+                img = img.astype(dtype)
+            else:
+                img = ((img.astype(np.float32) / 255.0 - _MEAN) / _STD).astype(dtype, copy=False)
             frame.chw = img
         return frame.chw
+
+    def input_buffer(self, channels: int) -> np.ndarray:
+        shape = (1, channels, self.input_size, self.input_size)
+        buf = getattr(self, "_input_buf", None)
+        if buf is None or buf.shape != shape:
+            buf = np.empty(shape, dtype=getattr(self, "input_dtype", np.float32))
+            self._input_buf = buf
+        return buf
 
     def thumb(self, frame: _Frame) -> np.ndarray:
         """Small grayscale copy used for the stationary-eye test."""
@@ -434,7 +447,7 @@ class NEXT_Stereo_cls:
         vec[:6] = raw[:6]
         vec[6:8] = model_gaze
         vec[8:12] = eye_raw if eye_raw is not None else np.tile(model_gaze, 2)
-        out[6:8] = self._gaze_smoother(now, vec, valid_l, valid_r)[6:8]
+        out[6:8] = self._gaze_smoother(now, vec, valid_l, valid_r, gaze_only=True)[6:8]
         if eye_raw is not None:
             self._filter_eye_gaze(eye_raw, valid, float(raw[1]), float(raw[4]), now)
         return out
@@ -470,8 +483,6 @@ class NEXT_Stereo_cls:
         dfr = eye.copy()
         for i, window in enumerate(self._eye_gaze_windows):
             dfr[i] = window(float(dfr[i]), now)
-        self.eye_gaze_filter.min_cutoff[:] = _DFR_CUTOFF * _EYE_GAZE_FILTER_MUL
-        self.eye_gaze_filter.beta[:] = _DFR_BETA * _EYE_GAZE_FILTER_MUL
         self.last_dfr_eye_gaze = self.eye_gaze_filter(dfr).astype(np.float32)
         # VRChat: an eye rebuilt from its peer is as trustworthy as the peer.
         trust_l, trust_r = self._gaze_smoother.trust
@@ -498,6 +509,8 @@ class SharedPass(NamedTuple):
     # Filtered (left, right) pupil dilation, 0..1, each None until that eye
     # was seen; None for exports without a pupil head.
     pupil: tuple | None = None
+    raw_gaze: tuple | None = None
+    dfr_gaze: tuple | None = None
 
 
 def slice_stereo_result(result: np.ndarray, eye_id) -> tuple:
@@ -609,12 +622,14 @@ class StereoNextCoordinator:
             valid, skew, mode = self._policy(snapshot, time.perf_counter())
             x = self._build_input(snapshot, valid)
             raw = self.runner.forward(x)
+            out = self.runner.postprocess(raw, valid, base_cutoff, base_beta)
+            raw_gaze = getattr(self.runner, "last_raw_gaze", None)
+            dfr_gaze = getattr(self.runner, "last_dfr_gaze", None)
 
             with self._state_lock:
-                out = self.runner.postprocess(raw, valid, base_cutoff, base_beta)
                 self._result = out
-                self._raw_gaze = getattr(self.runner, "last_raw_gaze", None)
-                self._dfr_gaze = getattr(self.runner, "last_dfr_gaze", None)
+                self._raw_gaze = raw_gaze
+                self._dfr_gaze = dfr_gaze
                 self._result_ver = version
                 for eye in (EyeId.LEFT, EyeId.RIGHT):
                     self._result_ts[eye] = snapshot[eye][-1].ts if valid[eye] and snapshot[eye] else None
@@ -628,6 +643,8 @@ class StereoNextCoordinator:
                     getattr(self.runner, "last_raw_eye_gaze", None),
                     getattr(self.runner, "last_dfr_eye_gaze", None),
                     getattr(self.runner, "last_pupil", None),
+                    raw_gaze,
+                    dfr_gaze,
                 )
                 self._served[eye_id] = self._pass
                 self.last_mode = mode
@@ -726,13 +743,22 @@ class StereoNextCoordinator:
         """[1, 6*T, H, W], left then right within each time step."""
         left = self._eye_stack(snapshot[EyeId.LEFT], valid[EyeId.LEFT])
         right = self._eye_stack(snapshot[EyeId.RIGHT], valid[EyeId.RIGHT])
-        steps = [part for k in range(self.runner.temporal_frames) for part in (left[k], right[k])]
-        return np.ascontiguousarray(np.concatenate(steps, axis=0))[np.newaxis]
+        frames = self.runner.temporal_frames
+        buf = self.runner.input_buffer(6 * frames)
+        for k in range(frames):
+            buf[0, 6 * k : 6 * k + 3] = left[k]
+            buf[0, 6 * k + 3 : 6 * k + 6] = right[k]
+        return buf
 
 
 _coordinator: StereoNextCoordinator | None = None
 _coordinator_key = None
+_coordinator_generation = 0
 _coordinator_lock = threading.Lock()
+
+
+def coordinator_generation() -> int:
+    return _coordinator_generation
 
 
 def current_coordinator():
@@ -747,7 +773,7 @@ def get_stereo_coordinator(variant: str, use_gpu: bool = False):
     be created. A None result selects the per-eye NEXT fallback.
 
     Rebuilt when the headset, model size or execution device changes."""
-    global _coordinator, _coordinator_key
+    global _coordinator, _coordinator_key, _coordinator_generation
     hmd, size = split_variant(variant)
     key = (hmd, size, bool(use_gpu))
     with _coordinator_lock:
@@ -772,4 +798,5 @@ def get_stereo_coordinator(variant: str, use_gpu: bool = False):
         # Cached even when None so a missing model isn't retried every frame.
         _coordinator_key = key
         _coordinator = coordinator
+        _coordinator_generation += 1
         return coordinator

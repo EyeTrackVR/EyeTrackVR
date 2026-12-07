@@ -227,8 +227,10 @@ class AlgoSettingsWidget(BaseSettingsWidget):
                 else:
                     rgb = cv2.cvtColor(preview, cv2.COLOR_BGRA2RGB)
 
-                photo = tk_photo_from_rgb(rgb, lbl)
-                self._preview_photos[i] = photo
-                lbl.configure(image=photo)
+                previous = self._preview_photos[i]
+                photo = tk_photo_from_rgb(rgb, lbl, previous)
+                if photo is not previous:
+                    self._preview_photos[i] = photo
+                    lbl.configure(image=photo)
             except Exception:
                 logger.debug("Preview update failed", exc_info=True)

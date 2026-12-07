@@ -110,7 +110,7 @@ def _coarse_search(
     bw: int,
     bh: int,
 ):
-    best_f = -255
+    best_f = -1e9
     best_pupil = (0, 0, 0, 0)
     best_outer = (0, 0, 0, 0)
     best_mu_in = best_mu_out = 0.0
@@ -222,28 +222,26 @@ class PupilDetectorHaar:
         radius = (pw + ph) / 4.0
 
         # 4. Create the visualization image
-        # Convert the original grayscale image to BGR for color drawing
-        vis_img = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
+        vis_img = img_gray.copy()
 
         # Draw coarse pupil rect (Green)
         x, y, w, h = self.pupil_rect_coarse
         if w > 0 and h > 0:
-            cv2.rectangle(vis_img, (x, y), (x + w, y + h), (0, 255, 0), 1)
+            cv2.rectangle(vis_img, (x, y), (x + w, y + h), 150, 1)
 
         # Draw coarse outer rect (Yellow)
         x, y, w, h = self.outer_rect_coarse
         if w > 0 and h > 0:
-            cv2.rectangle(vis_img, (x, y), (x + w, y + h), (0, 255, 255), 1)
+            cv2.rectangle(vis_img, (x, y), (x + w, y + h), 226, 1)
 
         # Draw fine pupil rect (Red)
         x, y, w, h = self.pupil_rect_fine
         if w > 0 and h > 0:
-            cv2.rectangle(vis_img, (x, y), (x + w, y + h), (0, 0, 255), 1)
+            cv2.rectangle(vis_img, (x, y), (x + w, y + h), 76, 1)
 
         # Draw fine center (Red)
-        cv2.circle(vis_img, (int(round(rawx)), int(round(rawy))), 3, (0, 0, 255), -1)
+        cv2.circle(vis_img, (int(round(rawx)), int(round(rawy))), 3, 76, -1)
 
-        vis_img = cv2.cvtColor(vis_img, cv2.COLOR_BGR2GRAY)
         # 5. Return the requested 5-tuple
         return vis_img, resize_img, rawx, rawy, radius
 

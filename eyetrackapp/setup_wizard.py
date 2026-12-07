@@ -25,6 +25,7 @@ import tkinter.font as tkfont
 from dataclasses import dataclass
 from tkinter import ttk
 
+from quest_link import is_quest_source
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE, is_frame_capture_source, is_steam_frame
 from localization import tr
 import ui_dialog
@@ -1051,11 +1052,16 @@ class SetupWizard:
         elif self.step == STEP_DONE:
             self.finish()
             return
-        self.show_step(self.step + 1)
+        self.show_step(self.step + (2 if self.step + 1 == STEP_ROTATE and self._quest_tracks() else 1))
 
     def back(self) -> None:
         if not self._closed and self.step > STEP_LANGUAGE:
-            self.show_step(self.step - 1)
+            self.show_step(self.step - (2 if self.step - 1 == STEP_ROTATE and self._quest_tracks() else 1))
+
+    def _quest_tracks(self) -> bool:
+        """The Quest app tracks (quest_link): there is no picture here to turn."""
+        used = [s for s in self.adapter.current_sources() if _is_set(s)]
+        return bool(used) and all(is_quest_source(s) for s in used)
 
     def skip(self) -> None:
         """Skip setup: never open by itself again."""
@@ -1409,7 +1415,9 @@ class SetupWizard:
             self.cam_status.configure(text=tr("wizard.cameras_none_found"))
             help_key = self._mode() == "bigscreen"
             self.cam_help.configure(
-                text=tr("wizard.cameras_help_bigscreen") if help_key else tr("wizard.cameras_help_etvr")
+                text=tr("wizard.cameras_help_bigscreen")
+                if help_key
+                else tr("wizard.cameras_help_etvr") + "\n" + tr("wizard.cameras_help_quest")
             )
             self.cam_help.pack(anchor="w", pady=(0, 8), before=self.cam_grid)
             return

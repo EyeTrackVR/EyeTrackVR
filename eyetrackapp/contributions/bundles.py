@@ -7,7 +7,6 @@ every decrypted archive; the app's own packaging is never trusted. No auto log d
 
 import json
 import re
-import shutil
 import struct
 import unicodedata
 import zipfile
@@ -137,10 +136,31 @@ def write_member(target, name, data):
     target.writestr(member_info(name), data)
 
 
-def small_json(archive, entry, maximum=65536):
+class _UnpackBudget:
+    def __init__(self, limit=MAX_UNPACKED):
+        self.left = limit
+
+    def take(self, size):
+        self.left -= size
+        if self.left < 0:
+            raise ValueError("Archive exceeds safe member/expanded-size limits")
+
+
+def read_bounded(archive, entry, maximum, budget=None, error=None):
+    error = error or f"{entry.filename[:80]!r} is too large"
     if entry.file_size > maximum:
-        raise ValueError(f"{entry.filename[:80]!r} is too large")
-    return json.loads(archive.read(entry).decode("utf-8"))
+        raise ValueError(error)
+    with archive.open(entry) as reader:
+        data = reader.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError(error)
+    if budget is not None:
+        budget.take(len(data))
+    return data
+
+
+def small_json(archive, entry, maximum=65536, budget=None):
+    return json.loads(read_bounded(archive, entry, maximum, budget).decode("utf-8"))
 
 
 def dataset_bundle(source, destination, submission=None):
@@ -150,6 +170,7 @@ def dataset_bundle(source, destination, submission=None):
         if not entries or len(entries) > MAX_MEMBERS or sum(e.file_size for e in entries) > MAX_UNPACKED:
             raise ValueError("Capture archive exceeds safe member/expanded-size limits")
         names, manifest = set(), False
+        budget = _UnpackBudget()
         with zipfile.ZipFile(destination, "w") as target:
             if submission is not None:
                 check_submission(json.loads(submission))
@@ -167,43 +188,53 @@ def dataset_bundle(source, destination, submission=None):
                     raise ValueError("Duplicate archive member")
                 names.add(name)
                 if name == "capture_manifest.json":
-                    data = json.dumps(check_manifest(small_json(archive, entry)), sort_keys=True).encode()
+                    data = json.dumps(check_manifest(small_json(archive, entry, budget=budget)), sort_keys=True).encode()
                     manifest = True
                 elif not CAPTURE.fullmatch(name):
                     raise ValueError(f"Unrecognized capture member: {name!r}; export a clean capture ZIP")
                 elif name.endswith("_timestamps.txt"):
-                    text = archive.read(entry).decode("utf-8")
+                    text = read_bounded(archive, entry, 64 * 1024**2, budget).decode("utf-8")
                     data = "\n".join(
                         line for line in text.splitlines() if not line.startswith("# Recorded on:")
                     ).encode()
                 else:
                     # Stream recordings: a capture can be far larger than comfortable memory.
                     with archive.open(entry) as reader, target.open(member_info(name, entry.file_size), "w") as writer:
-                        shutil.copyfileobj(reader, writer, 1024 * 1024)
+                        while chunk := reader.read(1024 * 1024):
+                            budget.take(len(chunk))
+                            writer.write(chunk)
                     continue
                 write_member(target, name, data)
             if not manifest:
                 raise ValueError("Capture manifest is required; legacy import needs separate review")
 
 
-def check_text(archive, entry, maximum):
-    if entry.file_size > maximum:
-        raise ValueError(f"Text member too large: {entry.filename[:80]!r}")
-    if "\x00" in archive.read(entry).decode("utf-8"):
+def check_text(archive, entry, maximum, budget=None):
+    data = read_bounded(archive, entry, maximum, budget, f"Text member too large: {entry.filename[:80]!r}")
+    if "\x00" in data.decode("utf-8"):
         raise ValueError(f"Binary data in text member: {entry.filename[:80]!r}")
 
 
-def check_capture(archive, entry, match, eyes):
+def check_capture(archive, entry, match, eyes, budget=None):
     """Stream one recording member; zipfile verifies its declared size and CRC at EOF."""
-    with archive.open(entry) as reader:
-        header = reader.read(32)
-        while reader.read(1024 * 1024):
-            pass
     name = entry.filename.lower()
     eye = eyes.setdefault(
         (match["video_eye"] or match["eye"]).capitalize(),
         {"frames": 0, "frame_sizes": [], "videos": 0, "video_bytes": 0, "timestamps": False},
     )
+    if name.endswith(".txt"):
+        check_text(archive, entry, 64 * 1024**2, budget)
+        eye["timestamps"] = True
+        return
+    with archive.open(entry) as reader:
+        header = reader.read(32)
+        size = len(header)
+        while chunk := reader.read(1024 * 1024):
+            size += len(chunk)
+            if budget is not None:
+                budget.take(len(chunk))
+    if budget is not None:
+        budget.take(len(header))
     if name.endswith(".png"):
         if len(header) < 24 or header[:8] != PNG or header[12:16] != b"IHDR":
             raise ValueError(f"Invalid PNG frame: {entry.filename[:80]!r}")
@@ -213,9 +244,6 @@ def check_capture(archive, entry, match, eyes):
         eye["frames"] += 1
         if size not in eye["frame_sizes"]:
             eye["frame_sizes"].append(size)
-    elif name.endswith(".txt"):
-        check_text(archive, entry, 64 * 1024**2)
-        eye["timestamps"] = True
     elif (
         name.endswith(".avi")
         and header[:4] == b"RIFF"
@@ -224,7 +252,7 @@ def check_capture(archive, entry, match, eyes):
         and header[4:8] == b"ftyp"
     ):
         eye["videos"] += 1
-        eye["video_bytes"] += entry.file_size
+        eye["video_bytes"] += size
     else:
         raise ValueError(f"Invalid video container: {entry.filename[:80]!r}")
 
@@ -232,6 +260,7 @@ def check_capture(archive, entry, match, eyes):
 def _inspect(path, kind):
     eyes, names = {}, set()
     summary = {"kind": kind, "members": 0, "unpacked": 0, "submission": None, "manifest": None}
+    budget = _UnpackBudget()
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if not entries or len(entries) > MAX_MEMBERS + 2 or sum(e.file_size for e in entries) > MAX_UNPACKED:
@@ -250,13 +279,13 @@ def _inspect(path, kind):
             names.add(name)
             match = CAPTURE.fullmatch(name) if kind == "dataset" else None
             if name == "submission.json":
-                summary["submission"] = check_submission(small_json(archive, entry))
+                summary["submission"] = check_submission(small_json(archive, entry, budget=budget))
             elif kind == "dataset" and name == "capture_manifest.json":
-                summary["manifest"] = check_manifest(small_json(archive, entry))
+                summary["manifest"] = check_manifest(small_json(archive, entry, budget=budget))
             elif match:
-                check_capture(archive, entry, match, eyes)
+                check_capture(archive, entry, match, eyes, budget)
             elif kind == "issue" and ISSUE.fullmatch(name):
-                check_text(archive, entry, 8 * 1024**2)
+                check_text(archive, entry, 8 * 1024**2, budget)
             else:
                 raise ValueError(f"Unexpected archive member: {name[:80]!r}")
             summary["members"] += 1

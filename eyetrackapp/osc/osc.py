@@ -146,9 +146,9 @@ class SafeOSCClient:
         self.label = label
         self._log = log
 
-    def send_message(self, address: str, value) -> None:
+    def send_message(self, address: str, value) -> bool:
         if self.client is None:
-            return
+            return False
         clean = sanitize_osc_value(value)
         if clean is _DROP:
             self._log.log(
@@ -159,7 +159,7 @@ class SafeOSCClient:
                 address,
                 value,
             )
-            return
+            return False
         try:
             self.client.send_message(address, clean)
         except Exception as exc:  # one failed send must not kill the thread
@@ -171,6 +171,8 @@ class SafeOSCClient:
                 address,
                 exc,
             )
+            return False
+        return True
 
 
 class OSCManager:
@@ -255,6 +257,8 @@ class OSCManager:
                 continue
             if changed:
                 with self._restart_lock:
+                    if self._auto_stop.is_set():
+                        return
                     self.stop_sender()
                     self.setup_sender()
 
@@ -293,16 +297,16 @@ class OSCManager:
             self.config,
             osc_address=self.osc_target_address(),
         )
-        self.osc_sender_thread = threading.Thread(target=self.osc_sender.run)
+        self.osc_sender_thread = threading.Thread(target=self.osc_sender.run, daemon=True)
         self.osc_sender_thread.start()
         self._last_sender_sig = self._sender_signature()
 
     def setup_receiver(self):
         if self.settings.gui_ROSC:
-            self.receiver_cancellation_event.clear()
+            self.receiver_cancellation_event = threading.Event()
             logger.info("Setting up OSC receiver")
             self.osc_receiver = OSCReceiver(self.receiver_cancellation_event, self.config, self.listeners)
-            self.osc_receiver_thread = threading.Thread(target=self.osc_receiver.run)
+            self.osc_receiver_thread = threading.Thread(target=self.osc_receiver.run, daemon=True)
             self.osc_receiver_thread.start()
         else:
             self.osc_receiver = None
@@ -402,7 +406,7 @@ class OSCManager:
         # and the old sender before a new receiver (ROSC on) binds it.
         with self._restart_lock:
             if restart_receiver:
-                self.stop_receiver()
+                self.stop_receiver(timeout=2.0)
             if restart_sender:
                 self.stop_sender()
                 self.setup_sender()
@@ -412,15 +416,16 @@ class OSCManager:
     def shutdown(self):
         # App exit: bounded waits, the process ends regardless.
         self._auto_stop.set()
-        self.stop_sender(timeout=2.0)
-        self.stop_receiver(timeout=2.0)
+        with self._restart_lock:
+            self.stop_sender(timeout=2.0)
+            self.stop_receiver(timeout=2.0)
 
     def stop_sender(self, timeout=None):
         self.sender_cancellation_event.set()
         if self.osc_sender_thread is not None:
             self.osc_sender_thread.join(timeout)
 
-    def stop_receiver(self, timeout=None):
+    def stop_receiver(self, timeout=2.0):
         if self.osc_receiver_thread:
             self.receiver_cancellation_event.set()
             self.osc_receiver_thread.join(timeout)
@@ -706,7 +711,8 @@ class OSCReceiver:
         except Exception:
             logger.debug("Stopping the OSC server failed", exc_info=True)
 
-    def handle_osc_message(self, address, value):
+    def handle_osc_message(self, address, *args):
+        value = args[0] if len(args) == 1 else (args or None)
         for listener in self.listeners.get(address, []):
             listener(OSCMessage(type=OSCMessageType.EYE_INFO, data=value))
 
@@ -717,7 +723,7 @@ class OSCReceiver:
         try:
             self.dispatcher.set_default_handler(self.handle_osc_message)
             logger.info("OSC listening on %s", self.server.server_address)
-            self.server_thread = threading.Thread(target=self.server.serve_forever)
+            self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
             self.server_thread.start()
 
             while not self.cancellation_event.is_set():

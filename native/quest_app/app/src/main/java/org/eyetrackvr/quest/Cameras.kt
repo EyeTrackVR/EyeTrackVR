@@ -1,0 +1,308 @@
+package org.eyetrackvr.quest
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.BitmapFactory
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.herohan.uvcapp.CameraHelper
+import com.herohan.uvcapp.ICameraHelper
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import com.hoho.android.usbserial.driver.UsbSerialProber
+import com.serenegiant.usb.Size
+import com.serenegiant.usb.UVCCamera
+import com.serenegiant.usb.UVCParam
+
+private const val TAG = "EtvrCamera"
+
+fun registerReceiverCompat(context: Context, receiver: BroadcastReceiver, filter: IntentFilter, exported: Boolean) {
+    if (Build.VERSION.SDK_INT >= 33) {
+        context.registerReceiver(receiver, filter, if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED)
+    } else {
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        context.registerReceiver(receiver, filter)
+    }
+}
+
+/** A USB device that can be an eye camera. */
+class CameraDevice(val device: UsbDevice, val uvc: Boolean, val key: String) {
+    val label: String = (device.productName ?: "USB camera") + if (uvc) "" else " (serial)"
+}
+
+object CameraDevices {
+    private fun hasInterface(device: UsbDevice, vararg classes: Int): Boolean =
+        (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass in classes }
+
+    private fun isUvc(device: UsbDevice) = hasInterface(device, UsbConstants.USB_CLASS_VIDEO)
+
+    private fun isSerial(device: UsbDevice) =
+        UsbSerialProber.getDefaultProber().probeDevice(device) != null ||
+            hasInterface(device, UsbConstants.USB_CLASS_COMM, UsbConstants.USB_CLASS_CDC_DATA)
+
+    /**
+     * Cameras plugged in now, in a stable order. The key survives a replug:
+     * vendor:product, then which of several identical devices it is.
+     */
+    fun list(context: Context): List<CameraDevice> {
+        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        val found = manager.deviceList.values
+            .filter { isUvc(it) || isSerial(it) }
+            .sortedBy { it.deviceName }
+        val seen = HashMap<String, Int>()
+        return found.map { device ->
+            val id = "%04x:%04x".format(device.vendorId, device.productId)
+            val index = (seen[id] ?: 0) + 1
+            seen[id] = index
+            CameraDevice(device, isUvc(device), "$id#$index")
+        }
+    }
+}
+
+/** A running camera. [start] and [stop] are called on the main thread. */
+abstract class CameraSource(protected val onFrame: (Frame) -> Unit) {
+    @Volatile var error: String? = null
+        protected set
+    abstract fun start()
+    abstract fun stop()
+}
+
+/** A UVC camera through UVCAndroid: select (asks for USB permission) -> open -> NV21 frames. */
+class UvcSource(private val camera: CameraDevice, onFrame: (Frame) -> Unit) : CameraSource(onFrame) {
+    private var helper: ICameraHelper? = null
+    private var selected = false
+    // Sizes a frame may have, as width to height: the one asked for, then the camera's own.
+    @Volatile private var sizes: List<Pair<Int, Int>> = emptyList()
+
+    override fun start() {
+        val h = CameraHelper()
+        helper = h
+        h.setStateCallback(object : ICameraHelper.StateCallback {
+            override fun onAttach(device: UsbDevice) {
+                if (device.deviceName != camera.device.deviceName || selected) return
+                selected = true
+                h.selectDevice(device)
+            }
+
+            override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
+                // Two cameras share one USB link: do not let the first reserve all of it.
+                h.openCamera(UVCParam().apply { quirks = UVCCamera.UVC_QUIRK_FIX_BANDWIDTH })
+            }
+
+            override fun onCameraOpen(device: UsbDevice) {
+                error = null
+                val candidates = ArrayList<Pair<Int, Int>>()
+                try {
+                    // The fastest mode of a small picture: eye cameras are about 240x240.
+                    val best = h.supportedSizeList
+                        ?.filter { it.width in 160..800 }
+                        ?.maxWithOrNull(
+                            compareBy<Size>({ it.fpsList?.maxOrNull() ?: it.fps }, { -it.width * it.height })
+                        )
+                    if (best != null) {
+                        best.fpsList?.maxOrNull()?.let { best.fps = it }
+                        h.previewSize = best
+                        candidates += best.width to best.height
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not choose a camera mode", e)
+                }
+                h.previewSize?.let { candidates += it.width to it.height }
+                sizes = candidates.distinct()
+                h.setFrameCallback({ buffer ->
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+                    val size = sizes.firstOrNull { it.first * it.second * 3 / 2 == bytes.size }
+                    if (size != null) {
+                        onFrame(Frame(bytes, size.first, size.second, System.nanoTime(), true, null))
+                    }
+                }, UVCCamera.PIXEL_FORMAT_NV21)
+                h.startPreview()
+            }
+
+            override fun onCameraClose(device: UsbDevice) {}
+            override fun onDeviceClose(device: UsbDevice) {}
+            override fun onDetach(device: UsbDevice) {}
+            override fun onCancel(device: UsbDevice) {
+                error = "USB permission denied"
+            }
+        })
+    }
+
+    override fun stop() {
+        helper?.release()
+        helper = null
+    }
+}
+
+/**
+ * An EyeTrackVR board on USB serial: a stream of JPEGs at 3 Mbaud, found by
+ * their start and end markers (camera.py's serial capture).
+ */
+class SerialSource(private val context: Context, private val camera: CameraDevice, onFrame: (Frame) -> Unit) :
+    CameraSource(onFrame) {
+    @Volatile private var running = false
+    private var thread: Thread? = null
+    private var receiver: BroadcastReceiver? = null
+
+    override fun start() {
+        running = true
+        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        if (manager.hasPermission(camera.device)) {
+            open(manager)
+            return
+        }
+        val action = "${context.packageName}.USB_PERMISSION"
+        val answer = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                unregister()
+                if (!running) return
+                if (manager.hasPermission(camera.device)) open(manager) else error = "USB permission denied"
+            }
+        }
+        receiver = answer
+        registerReceiverCompat(context, answer, IntentFilter(action), exported = false)
+        val intent = Intent(action).setPackage(context.packageName)
+        val pending = PendingIntent.getBroadcast(
+            context, camera.device.deviceId, intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        manager.requestPermission(camera.device, pending)
+    }
+
+    private fun unregister() {
+        receiver?.let { runCatching { context.unregisterReceiver(it) } }
+        receiver = null
+    }
+
+    private fun open(manager: UsbManager) {
+        thread = Thread({ read(manager) }, "EtvrSerial").apply { start() }
+    }
+
+    private fun read(manager: UsbManager) {
+        var opened: UsbSerialPort? = null
+        try {
+            val driver = UsbSerialProber.getDefaultProber().probeDevice(camera.device) ?: CdcAcmSerialDriver(camera.device)
+            val connection = manager.openDevice(camera.device) ?: throw IllegalStateException("Cannot open the USB device")
+            val port = driver.ports[0]
+            opened = port
+            port.open(connection)
+            port.setParameters(3_000_000, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            runCatching { port.setDTR(true) }
+            error = null
+            val chunk = ByteArray(16384)
+            val buffer = ByteArray(MAX_BUFFER)
+            var length = 0
+            while (running) {
+                val read = port.read(chunk, 200)
+                if (read <= 0) continue
+                if (length + read > buffer.size) length = 0 // no frame end in sight: resync
+                System.arraycopy(chunk, 0, buffer, length, read)
+                length += read
+                // Hand over every whole JPEG in the buffer, decoding only the newest.
+                var newest: ByteArray? = null
+                while (true) {
+                    val start = find(buffer, length, 0, SOI)
+                    if (start < 0) {
+                        // Keep the tail: a start marker may be split across two reads.
+                        val keep = minOf(length, SOI.size - 1)
+                        System.arraycopy(buffer, length - keep, buffer, 0, keep)
+                        length = keep
+                        break
+                    }
+                    val end = find(buffer, length, start + 3, EOI)
+                    if (end < 0) {
+                        if (start > 0) {
+                            System.arraycopy(buffer, start, buffer, 0, length - start)
+                            length -= start
+                        }
+                        break
+                    }
+                    newest = buffer.copyOfRange(start, end + 2)
+                    System.arraycopy(buffer, end + 2, buffer, 0, length - end - 2)
+                    length -= end + 2
+                }
+                newest?.let { decode(it) }
+            }
+        } catch (e: Exception) {
+            if (running) {
+                Log.w(TAG, "Serial camera stopped", e)
+                error = e.message ?: "Serial camera error"
+            }
+        } finally {
+            runCatching { opened?.close() }
+        }
+    }
+
+    private fun decode(jpeg: ByteArray) {
+        val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        val luma = ByteArray(w * h)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
+        }
+        onFrame(Frame(luma, w, h, System.nanoTime(), false, jpeg))
+    }
+
+    override fun stop() {
+        running = false
+        unregister()
+        thread = null
+    }
+
+    private companion object {
+        const val MAX_BUFFER = 256 * 1024
+        val SOI = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+        val EOI = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+
+        fun find(data: ByteArray, length: Int, from: Int, pattern: ByteArray): Int {
+            var i = from
+            val last = length - pattern.size
+            outer@ while (i <= last) {
+                for (j in pattern.indices) {
+                    if (data[i + j] != pattern[j]) {
+                        i++
+                        continue@outer
+                    }
+                }
+                return i
+            }
+            return -1
+        }
+    }
+}
+
+/** Tells the app when a USB device comes or goes. */
+class UsbWatcher(private val context: Context, private val onChange: () -> Unit) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            // Let the device finish enumerating before it is listed.
+            handler.removeCallbacksAndMessages(null)
+            handler.postDelayed(onChange, 700)
+        }
+    }
+
+    fun start() {
+        val filter = IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        registerReceiverCompat(context, receiver, filter, exported = true)
+    }
+
+    fun stop() {
+        handler.removeCallbacksAndMessages(null)
+        runCatching { context.unregisterReceiver(receiver) }
+    }
+}

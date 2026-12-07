@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 # outlier cut-off is refreshed every _PERCENTILE_REFRESH_FRAMES frames.
 _PERCENTILE_EXACT_BELOW = 64
 _PERCENTILE_REFRESH_FRAMES = 10
+_PUPIL_AREA_DRIFT = 5
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
@@ -89,6 +90,7 @@ class EllipseBasedPupilDilation:
         self.imgfile = user_data_path(name)
         self._legacy_imgfile = name
         self._save_thread: threading.Thread | None = None
+        self._lock = threading.Lock()
         # self.data[0, -1] = maxval, [1, -1] = rotation, [2, -1] = x, [3, -1] = y
         self.data = None
         self.lct = None
@@ -188,6 +190,10 @@ class EllipseBasedPupilDilation:
         self.now_roi[:] = [v for v in roiinfo.values()]
 
     def clear_filter(self):
+        with self._lock:
+            self._clear_filter()
+
+    def _clear_filter(self):
         self.data = None
         self.filterlist.clear()
         self._p99 = None
@@ -201,6 +207,10 @@ class EllipseBasedPupilDilation:
                 os.remove(path)
 
     def intense(self, w, h, x, y, frame, filterSamples, outputSamples):
+        with self._lock:
+            return self._intense(w, h, x, y, frame, filterSamples, outputSamples)
+
+    def _intense(self, w, h, x, y, frame, filterSamples, outputSamples):
         # x,y = 0~(frame.shape[1 or 0]-1), frame = 1-channel frame cropped by ROI
         self.check(frame.shape)
         int_x, int_y = int(x), int(y)
@@ -249,7 +259,7 @@ class EllipseBasedPupilDilation:
             int_y = 1
             oob = True
 
-        if not oob and self.data.any():
+        if not oob:
             data_val = self.data[int_y, int_x]
         else:
             data_val = 0
@@ -266,7 +276,7 @@ class EllipseBasedPupilDilation:
                 changed = True
             else:
                 pupil_areaa = max(
-                    data_val + 5000, 1
+                    data_val + _PUPIL_AREA_DRIFT, 1
                 )  # if current intensity value is not less use  this is an agressive adjust, test
                 self.data[int_y, int_x] = pupil_areaa  # set value
                 changed = True

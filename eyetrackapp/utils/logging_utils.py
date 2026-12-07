@@ -45,11 +45,14 @@ def _app_root() -> Path:
 
 
 def _prune_old_logs(log_dir: Path) -> None:
-    logs = sorted(
-        log_dir.glob(f"{LOG_NAME_PREFIX}-*.log"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
+    dated = []
+    for path in log_dir.glob(f"{LOG_NAME_PREFIX}-*.log"):
+        try:
+            dated.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    dated.sort(key=lambda item: item[0], reverse=True)
+    logs = [path for _mtime, path in dated]
     for old_log in logs[LOG_RETENTION_COUNT:]:
         # Also drop the session's rotated siblings (<name>.log.1 ...).
         for path in [old_log, *log_dir.glob(f"{old_log.name}.*")]:
@@ -222,6 +225,7 @@ class TrackingLogger:
         self._writer = csv.writer(self._file)
         self._writer.writerow(self.COLUMNS)
         self._flush_counter = 0
+        self._closed = False
 
     @classmethod
     def _sentinel_present(cls) -> bool:
@@ -248,11 +252,13 @@ class TrackingLogger:
                 return cls._instance
             else:
                 if cls._instance is not None:
-                    try:
-                        cls._instance._file.flush()
-                        cls._instance._file.close()
-                    except OSError:
-                        pass
+                    with cls._instance._write_lock:
+                        cls._instance._closed = True
+                        try:
+                            cls._instance._file.flush()
+                            cls._instance._file.close()
+                        except OSError:
+                            pass
                     logging.getLogger(__name__).info("Tracking CSV logger stopped: %s", cls._instance._path)
                     cls._instance = None
                 return None
@@ -291,6 +297,8 @@ class TrackingLogger:
             latch,
         ]
         with self._write_lock:
+            if self._closed:
+                return
             self._writer.writerow(row)
             self._flush_counter += 1
             if self._flush_counter >= 60:

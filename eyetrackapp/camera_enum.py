@@ -444,8 +444,9 @@ def discover_etvr_mdns_sources(
     threads = [threading.Thread(target=_worker, args=(h,), daemon=True) for h in hosts]
     for t in threads:
         t.start()
+    deadline = time.monotonic() + timeout_s
     for t in threads:
-        t.join(timeout_s)
+        t.join(max(0.0, deadline - time.monotonic()))
     # Build URLs in the original host order so left/right stay deterministic.
     return [f"http://{h}/" for h in hosts if found.get(h)]
 

@@ -1371,7 +1371,7 @@ def _replace_if_better(ep, targets, w, b, medians: dict, tangents, settings, res
         float(np.max(errors)),
         new_mean,
         result.heldout_worst,
-        w[5] / w[3],
+        w[5] / w[3] if w[3] else float("nan"),
     )
     return True
 
@@ -1745,6 +1745,10 @@ def next_smartcal_overlay(
                     except Exception:
                         logger.exception("NEXT gaze refinement: fit failed; continuing without it")
                         settings.next_refine_gaze = None
+                        try:
+                            baseconfig.save()
+                        except Exception:
+                            logger.exception("NEXT gaze refinement: could not save the cleared refinement")
                     # The chime says the gaze was recalibrated, not that only
                     # the lid/brow anchors were saved beside a kept gaze fit.
                     if gaze_fit_applied(results):

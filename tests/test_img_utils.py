@@ -5,7 +5,9 @@ frame, turned upright in quarter turns)."""
 import numpy as np
 import pytest
 
-from utils.img_utils import circle_crop, eye_frame, quarter_turn, safe_crop
+from utils import img_utils
+from utils.img_utils import circle_crop, eye_frame, quarter_turn, safe_crop, tk_photo_from_rgb
+from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
 
 def _numbered(h=4, w=6):
@@ -61,3 +63,13 @@ def test_eye_frame_turns_counter_clockwise_like_the_classical_trackers():
     assert turned.shape == (6, 4)
     assert turned[0, 0] == frame[0, -1]  # the top-right corner comes to the top left
     np.testing.assert_array_equal(eye_frame(frame, "standard", True, 180), frame[::-1, ::-1])
+
+
+def test_a_preview_photo_of_the_same_size_is_updated_in_place(tk_root):  # noqa: F811
+    first = tk_photo_from_rgb(np.zeros((4, 6, 3), np.uint8), tk_root)
+    if img_utils._imagetk_failed:
+        pytest.skip("Pillow's Tk bridge is unavailable")
+    same = tk_photo_from_rgb(np.full((4, 6, 3), 255, np.uint8), tk_root, first)
+    other = tk_photo_from_rgb(np.zeros((5, 6, 3), np.uint8), tk_root, first)
+    assert same is first
+    assert other is not first and (other.width(), other.height()) == (6, 5)

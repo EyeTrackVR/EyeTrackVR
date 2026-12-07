@@ -126,3 +126,20 @@ def test_vrchat_not_listening_is_no_avatar():
 def test_avatar_id_poll(tree, expected):
     with vrchat_oscquery(tree) as server:
         assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, server.server_address[1]) == expected
+
+
+@pytest.mark.parametrize("avatar_id", ["*", "avtr_?", "avtr_[1]", "../usr_1/Avatars/avtr_1", "usr_1\\avtr_1", ""])
+def test_unsafe_avatar_id_never_reaches_the_disk(vrchat_osc_dir, avatar_id):
+    _write_config(vrchat_osc_dir, "usr_1", "avtr_1", _config("avtr_1"))
+    assert pyavatar.load_avatar_config(avatar_id) is None
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [[], {"CONTENTS": None}, {"CONTENTS": {"parameters": {"CONTENTS": {"x": 3, "y": {"FULL_PATH": 1, "TYPE": 2}}}}}],
+    ids=["list-root", "null-contents", "odd-nodes"],
+)
+def test_odd_oscquery_tree_is_an_avatar_without_parameters(tree):
+    with vrchat_oscquery(tree) as server:
+        info = pyavatar.fetch_avatar_oscquery(LOCALHOST, server.server_address[1])
+    assert info is not None and info.parameters == []

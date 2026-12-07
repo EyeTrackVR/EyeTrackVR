@@ -11,7 +11,7 @@ import struct
 import threading
 import time
 
-from calibration_state import report_overlay_failure, var
+from calibration_state import begin_overlay_run, end_overlay_run, recenter_in_progress, report_overlay_failure, var
 from utils import gaze_preview
 from utils.async_call import Async
 from utils.misc_utils import PlaySound, SND_ASYNC, SND_FILENAME, resource_path
@@ -22,9 +22,8 @@ logger = logging.getLogger(__name__)
 
 @Async
 def center_overlay_calibrate(self):
-    if var.overlay_active:
+    if not begin_overlay_run(None):
         return
-    var.overlay_active = True
     try:
         with OverlaySession("center") as overlay:
             overlay.recv()  # the overlay's only signal: the centre dot was shown
@@ -35,16 +34,16 @@ def center_overlay_calibrate(self):
             e,
         )
     finally:
-        self.settings.gui_recenter_eyes = False
+        if not recenter_in_progress():
+            self.settings.gui_recenter_eyes = False
         self.calibration_start_time = None
-        var.overlay_active = False
+        end_overlay_run()
 
 
 @Async
 def overlay_calibrate_3d(self):
-    if var.overlay_active:
+    if not begin_overlay_run(None):
         return
-    var.overlay_active = True
     try:
         with OverlaySession() as overlay:
             while var.overlay_active:
@@ -62,7 +61,7 @@ def overlay_calibrate_3d(self):
         )
     finally:
         self.settings.gui_recenter_eyes = False
-        var.overlay_active = False
+        end_overlay_run()
 
 
 _gaze_preview_stop = threading.Event()
@@ -77,10 +76,9 @@ def gaze_preview_overlay(settings, *, notify: bool = False) -> None:
     """Show the output gaze live in the headset until stopped or the overlay
     is closed. The overlay signals 255 once it is up; samples go to it only
     from then on. ``notify`` tells the user when the overlay can't run."""
-    if var.overlay_active:
+    if not begin_overlay_run(None):
         return
     overlay = None
-    var.overlay_active = True
     _gaze_preview_stop.clear()
     gaze_preview.set_running(True)
     stream = gaze_preview.GazePreviewStream(settings)
@@ -107,7 +105,7 @@ def gaze_preview_overlay(settings, *, notify: bool = False) -> None:
         gaze_preview.set_active(None)
         gaze_preview.set_running(False)
         stream.close()
-        var.overlay_active = False
+        end_overlay_run()
 
 
 def _mark_next_classic_calibration_active(eye_processor) -> None:
@@ -138,10 +136,9 @@ def overlay_ellipse_calibrate(eye_processors: list, settings, baseconfig, *, not
     CalibrationEllipse per eye via continuous frame sampling. ``notify`` tells
     the user when the overlay can't run (the GUI button, not the in-VR trigger).
     """
-    if var.overlay_active:
+    if not begin_overlay_run(None):
         return
     overlay = None
-    var.overlay_active = True
     try:
         with OverlaySession("ellipse") as overlay:
             # Reset calibration samples so this run starts fresh
@@ -223,4 +220,4 @@ def overlay_ellipse_calibrate(eye_processors: list, settings, baseconfig, *, not
         # Always clear collect flag so cal_osc doesn't keep sampling
         for ep in eye_processors:
             ep._ellipse_collect_active = False
-        var.overlay_active = False
+        end_overlay_run()

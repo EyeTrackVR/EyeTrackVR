@@ -126,3 +126,48 @@ def test_stop_cancels_a_deferred_start(widget):
     assert not w.started()  # ...and did not start anything
     assert w.camera_thread is None
     assert len(cam.saw_cancel_on_open) == 1
+
+
+def _configurable(w):
+    w.config = types.SimpleNamespace(model_fields={"rotation_angle": None})
+    w.ransac.capture_event = w.capture_event
+    w.camera._extra_output_queues = []
+    w.camera.set_extra_output_queues = lambda qs: setattr(w.camera, "_extra_output_queues", list(qs))
+    return w
+
+
+def test_a_camera_setting_change_keeps_a_shared_camera_eye_on_the_shared_feed(widget):
+    w = _configurable(widget)
+    shared_event, source = threading.Event(), object()
+    w.capture_event = w.ransac.capture_event = shared_event
+    w.uses_shared_capture_event = True
+    w._shared_capture_source = source
+    w.start(run_camera_thread=False)
+
+    w.on_config_update({"rotation_angle": 90})
+
+    assert w.started() and w.camera_thread is None
+    assert w.capture_event is shared_event and w.ransac.capture_event is shared_event
+    assert w.uses_shared_capture_event and w._shared_capture_source is source
+
+
+def test_a_camera_setting_change_keeps_feeding_the_other_eye(widget):
+    w = _configurable(widget)
+    w.camera.release.set()
+    other_eye = object()
+    w.camera._extra_output_queues = [other_eye]
+    w.start()
+
+    w.on_config_update({"rotation_angle": 90})
+
+    assert w.started() and w.camera_thread is not None
+    assert w.camera._extra_output_queues == [other_eye]
+
+
+def test_other_settings_do_not_restart_the_camera(widget):
+    w = _configurable(widget)
+    w.camera.release.set()
+    w.start()
+    thread = w.tracking_thread
+    w.on_config_update({"gui_osc_port": 9001})
+    assert w.tracking_thread is thread

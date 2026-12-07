@@ -38,14 +38,33 @@ class OutputVisualizer:
         # so the main page is unchanged and smaller copies shrink in proportion.
         self.u = width / (BASE_WIDTH * dpi_scale)
         self._item_ids = None
+        self._states: dict[str, str] = {}
+        self._last_coords: dict[str, tuple] = {}
         self.canvas = tk.Canvas(parent, width=self.width, height=self.height, bg=color("bg"), highlightthickness=0)
 
     def hide(self) -> None:
         """Hide all visualization items inside the canvas without unpacking the canvas."""
         self._ensure_items()
-        c = self.canvas
-        c.itemconfigure("viz_main", state="hidden")
-        c.itemconfigure("viz_fail", state="hidden")
+        self._set_state("viz_main", "hidden")
+        self._set_state("viz_fail", "hidden")
+
+    def _set_state(self, key: str, state: str) -> None:
+        if self._states.get(key) == state:
+            return
+        self._states[key] = state
+        if key in ("viz_main", "viz_fail"):
+            self.canvas.itemconfigure(key, state=state)
+            if key == "viz_main":
+                self._states.pop("blink_bar", None)
+                self._states.pop("brow_bar", None)
+        else:
+            self.canvas.itemconfigure(self._item_ids[key], state=state)
+
+    def _set_coords(self, name: str, *coords) -> None:
+        if self._last_coords.get(name) == coords:
+            return
+        self._last_coords[name] = coords
+        self.canvas.coords(self._item_ids[name], *coords)
 
     def _ensure_items(self) -> None:
         if self._item_ids is not None:
@@ -114,6 +133,8 @@ class OutputVisualizer:
             "tick_brow_b": c.create_line(0, 0, 0, 0, fill=tick, width=1, tags="viz_main"),
         }
         c.itemconfigure("viz_fail", state="hidden")
+        self._states = {"viz_fail": "hidden", "blink_bar": "hidden", "brow_bar": "hidden"}
+        self._last_coords = {}
         self._place_static_items()
 
     def _place_static_items(self) -> None:
@@ -148,8 +169,6 @@ class OutputVisualizer:
     def draw(self, eye_info: EyeInfo) -> None:
         """Compact gaze dot, then the vertical eyelid and eyebrow bars (right)."""
         self._ensure_items()
-        c = self.canvas
-        ids = self._item_ids
         pad = self.pad
         G = self.gaze
         gap = self.gap
@@ -157,12 +176,12 @@ class OutputVisualizer:
         ew = self.brow_w
 
         if eye_info.info_type == EyeInfoOrigin.FAILURE:
-            c.itemconfigure("viz_main", state="hidden")
-            c.itemconfigure("viz_fail", state="normal")
+            self._set_state("viz_main", "hidden")
+            self._set_state("viz_fail", "normal")
             return
 
-        c.itemconfigure("viz_fail", state="hidden")
-        c.itemconfigure("viz_main", state="normal")
+        self._set_state("viz_fail", "hidden")
+        self._set_state("viz_main", "normal")
 
         gx0, gy0 = pad, pad
         bx0 = gx0 + G + gap
@@ -200,10 +219,10 @@ class OutputVisualizer:
         r_ring = int(round((7 + pd * 34) * u))
         r_max = min(cx - gx0, gx0 + G - cx, cy - gy0, gy0 + G - cy) - 2
         r_ring = min(r_ring, max(round(8 * u), r_max))
-        c.coords(ids["ring"], cx - r_ring, cy - r_ring, cx + r_ring, cy + r_ring)
+        self._set_coords("ring", cx - r_ring, cy - r_ring, cx + r_ring, cy + r_ring)
 
         r = max(2, round(5 * u))
-        c.coords(ids["dot"], cx - r, cy - r, cx + r, cy + r)
+        self._set_coords("dot", cx - r, cy - r, cx + r, cy + r)
 
         inset = max(2, round(3 * u))
         if not np.isnan(eye_info.blink):
@@ -212,10 +231,10 @@ class OutputVisualizer:
             fill_h = max(2, int(round(b * inner_h)))
             y_top = by0 + bh - inset - fill_h
             y_bot = by0 + bh - inset
-            c.coords(ids["blink_bar"], bx0 + inset, y_top, bx0 + bw - inset, y_bot)
-            c.itemconfigure(ids["blink_bar"], state="normal")
+            self._set_coords("blink_bar", bx0 + inset, y_top, bx0 + bw - inset, y_bot)
+            self._set_state("blink_bar", "normal")
         else:
-            c.itemconfigure(ids["blink_bar"], state="hidden")
+            self._set_state("blink_bar", "hidden")
 
         ex0 = bx0 + bw + gap
         brow_val = float(np.clip(eye_info.eyebrow, 0.0, 1.0)) if not np.isnan(eye_info.eyebrow) else 0.5
@@ -223,5 +242,5 @@ class OutputVisualizer:
         fill_h = max(2, int(round(brow_val * inner_h)))
         y_top = by0 + bh - inset - fill_h
         y_bot = by0 + bh - inset
-        c.coords(ids["brow_bar"], ex0 + inset, y_top, ex0 + ew - inset, y_bot)
-        c.itemconfigure(ids["brow_bar"], state="normal")
+        self._set_coords("brow_bar", ex0 + inset, y_top, ex0 + ew - inset, y_bot)
+        self._set_state("brow_bar", "normal")

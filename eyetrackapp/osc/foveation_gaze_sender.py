@@ -197,8 +197,6 @@ class FoveationGazeSender:
         openness = _finite(eye_info.blink)
         if openness is None:
             return
-        if config.osc_invert_eye_close:
-            openness = 1.0 - openness
 
         left, right = self.data.eye.left, self.data.eye.right
         if VRChatOSCSender.get_is_single_eye(main_config.eye_display_id):

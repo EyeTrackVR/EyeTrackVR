@@ -5,6 +5,8 @@ Copyright (c) 2026 EyeTrackVR <3
 LICENSE: Babble Software Distribution License 1.0
 """
 
+import threading
+
 
 class var:
     # Per-eye velocity state. Both eye threads call cal_osc concurrently, so
@@ -49,20 +51,25 @@ OVERLAY_RUN_RANGE_CHECK = "range_check"
 OVERLAY_RUN_REFINE = "refine"
 
 
-def begin_overlay_run(run: str) -> bool:
+_overlay_lock = threading.Lock()
+
+
+def begin_overlay_run(run: str | None) -> bool:
     """Take the overlay for ``run``. False when something else has it."""
-    if var.overlay_active:
-        return False
-    var.overlay_active = True
-    var.overlay_stop_requested = False
-    var.overlay_run = run
-    return True
+    with _overlay_lock:
+        if var.overlay_active:
+            return False
+        var.overlay_active = True
+        var.overlay_stop_requested = False
+        var.overlay_run = run
+        return True
 
 
 def end_overlay_run() -> None:
-    var.overlay_run = None
-    var.overlay_stop_requested = False
-    var.overlay_active = False
+    with _overlay_lock:
+        var.overlay_run = None
+        var.overlay_stop_requested = False
+        var.overlay_active = False
 
 
 def request_overlay_stop() -> None:
@@ -74,6 +81,16 @@ def request_overlay_stop() -> None:
 def overlay_keep_going() -> bool:
     """False once the run that has the overlay was asked to stop."""
     return var.overlay_active and not var.overlay_stop_requested
+
+
+recenter_lock = threading.Lock()
+recenter_armed: set = set()
+recenter_done: set = set()
+
+
+def recenter_in_progress() -> bool:
+    with recenter_lock:
+        return bool(recenter_armed)
 
 
 # Set by the app: shows the message for a lang key to the user, from any thread

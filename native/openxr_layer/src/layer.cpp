@@ -188,6 +188,7 @@ namespace {
 
     std::mutex g_mutex;
     InstanceState* g_state = nullptr; // the one served instance
+    bool g_serving = false;
 
     struct Passthrough {
         PFN_xrGetInstanceProcAddr gipa{};
@@ -195,6 +196,7 @@ namespace {
         std::string statusKey;
     };
     std::unordered_map<XrInstance, Passthrough> g_passthrough;
+    std::unordered_map<XrInstance, PFN_xrGetInstanceProcAddr> g_upper;
 
     template <typename T>
     void load(PFN_xrGetInstanceProcAddr gipa, XrInstance instance, const char* name, T& fn) {
@@ -239,56 +241,21 @@ namespace {
                                                   : "works; passing it through");
     }
 
-    void probeRuntimeGaze(InstanceState& s, XrSystemId system) {
-        if (!s.runtimeHasExtension || s.runtimeGazeKnown || !s.next.GetSystemProperties)
-            return;
-        XrSystemEyeGazeInteractionPropertiesEXT eye{XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
-        XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES, &eye};
-        if (XR_SUCCEEDED(s.next.GetSystemProperties(s.instance, system, &props)))
-            learnRuntimeGaze(s, eye.supportsEyeGazeInteraction == XR_TRUE, props.systemName);
-    }
+    struct SpaceInfo {
+        bool gaze{false};
+        bool qvf{false};
+        XrPosef poseInActionSpace{kIdentity};
+    };
 
-    // EyeTrackVR's camera capture time as an XrTime, or 0 if the runtime can't convert times.
-    XrTime sampleXrTime(InstanceState& s, int64_t sampleTimeNs) {
-        XrTime time = 0;
-        if (!s.next.ConvertTime)
-            return 0;
-#ifdef _WIN32
-        LARGE_INTEGER counter;
-        counter.QuadPart = (sampleTimeNs / 1'000'000'000LL) * s.qpcFrequency +
-                           (sampleTimeNs % 1'000'000'000LL) * s.qpcFrequency / 1'000'000'000LL;
-        if (XR_FAILED(s.next.ConvertTime(s.instance, &counter, &time)))
-            return 0;
-#else
-        const timespec ts{time_t(sampleTimeNs / 1'000'000'000LL), long(sampleTimeNs % 1'000'000'000LL)};
-        if (XR_FAILED(s.next.ConvertTime(s.instance, &ts, &time)))
-            return 0;
-#endif
-        return time;
-    }
-
-    // Location of `space` relative to the session's VIEW space. Gaze spaces are computed (the
-    // gaze ray starts between the eyes, the VIEW origin); anything else asks the runtime.
-    // Returns the location flags (0 = not locatable).
-    XrSpaceLocationFlags locateInView(InstanceState& s, XrSpace space, XrSpace view, XrTime time, XrPosef& out,
-                                      XrTime* sampleTime) {
+    SpaceInfo spaceInfo(InstanceState& s, XrSpace space) {
+        SpaceInfo info;
         auto it = s.actionSpaces.find(space);
         if (it != s.actionSpaces.end() && isGazeAction(s, it->second.first)) {
-            etvr_gaze gaze;
-            if (!s.gaze.read(gaze))
-                return 0;
-            if (sampleTime)
-                *sampleTime = sampleXrTime(s, gaze.sample_time_ns);
-            const XrPosef gazePose{lookRotation(gaze.eyes[ETVR_GAZE_EYE_COMBINED].direction), {0.f, 0.f, 0.f}};
-            out = compose(gazePose, it->second.second);
-            return XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
-                   XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            info.gaze = true;
+            info.qvf = s.qvfActions.count(it->second.first) != 0;
+            info.poseInActionSpace = it->second.second;
         }
-        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        if (XR_FAILED(s.next.LocateSpace(space, view, time, &loc)))
-            return 0;
-        out = loc.pose;
-        return loc.locationFlags;
+        return info;
     }
 
     bool involvesGaze(InstanceState& s, XrSpace space) {
@@ -301,36 +268,128 @@ namespace {
         return it == s.spaceSessions.end() ? XR_NULL_HANDLE : it->second;
     }
 
-    // Shared by xrLocateSpace and xrLocateSpaces when a gaze space is involved.
-    XrResult locateWithGaze(InstanceState& s, XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* location) {
-        const XrSession session = sessionOf(s, involvesGaze(s, space) ? space : base);
+    struct GazeLocator {
+        InstanceState* state{nullptr};
+        XrInstance instance{XR_NULL_HANDLE};
+        PFN_xrLocateSpace locate{};
+        decltype(Next::ConvertTime) convertTime{};
+#ifdef _WIN32
+        int64_t qpcFrequency{1};
+#endif
+        XrSpace view{XR_NULL_HANDLE};
+        bool haveGaze{false};
+        etvr_gaze gaze{};
+        XrTime sampleTime{0};
+    };
+
+    struct GazeReads {
+        uint64_t app{0};
+        uint64_t qvf{0};
+    };
+
+    constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                                              XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                                              XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+
+    GazeLocator snapshotLocator(InstanceState& s, XrSession session) {
+        GazeLocator g;
+        g.state = &s;
+        g.instance = s.instance;
+        g.locate = s.next.LocateSpace;
+        g.convertTime = s.next.ConvertTime;
+#ifdef _WIN32
+        g.qpcFrequency = s.qpcFrequency;
+#endif
         auto view = s.viewSpaces.find(session);
-        if (view == s.viewSpaces.end())
-            return XR_ERROR_HANDLE_INVALID;
-        XrTime sampleTime = 0;
+        if (view != s.viewSpaces.end()) {
+            g.view = view->second;
+            g.haveGaze = s.gaze.read(g.gaze);
+        }
+        return g;
+    }
+
+    // EyeTrackVR's camera capture time as an XrTime, or 0 if the runtime can't convert times.
+    XrTime sampleXrTime(const GazeLocator& g, int64_t sampleTimeNs) {
+        XrTime time = 0;
+        if (!g.convertTime)
+            return 0;
+#ifdef _WIN32
+        LARGE_INTEGER counter;
+        counter.QuadPart = (sampleTimeNs / 1'000'000'000LL) * g.qpcFrequency +
+                           (sampleTimeNs % 1'000'000'000LL) * g.qpcFrequency / 1'000'000'000LL;
+        if (XR_FAILED(g.convertTime(g.instance, &counter, &time)))
+            return 0;
+#else
+        const timespec ts{time_t(sampleTimeNs / 1'000'000'000LL), long(sampleTimeNs % 1'000'000'000LL)};
+        if (XR_FAILED(g.convertTime(g.instance, &ts, &time)))
+            return 0;
+#endif
+        return time;
+    }
+
+    void convertSampleTime(GazeLocator& g) {
+        if (g.haveGaze)
+            g.sampleTime = sampleXrTime(g, g.gaze.sample_time_ns);
+    }
+
+    // Location of `space` relative to the session's VIEW space. Gaze spaces are computed (the
+    // gaze ray starts between the eyes, the VIEW origin); anything else asks the runtime.
+    // Returns the location flags (0 = not locatable).
+    XrSpaceLocationFlags locateInView(const GazeLocator& g, XrSpace space, const SpaceInfo& info, XrTime time,
+                                      XrPosef& out) {
+        if (info.gaze) {
+            if (!g.haveGaze)
+                return 0;
+            const XrPosef gazePose{lookRotation(g.gaze.eyes[ETVR_GAZE_EYE_COMBINED].direction), {0.f, 0.f, 0.f}};
+            out = compose(gazePose, info.poseInActionSpace);
+            return kLocated;
+        }
+        if (space == g.view) {
+            out = kIdentity;
+            return kLocated;
+        }
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        if (XR_FAILED(g.locate(space, g.view, time, &loc)))
+            return 0;
+        out = loc.pose;
+        return loc.locationFlags;
+    }
+
+    // Shared by xrLocateSpace and xrLocateSpaces when a gaze space is involved.
+    void locateWithGaze(const GazeLocator& g, XrSpace space, const SpaceInfo& spaceGaze, XrSpace base,
+                        const SpaceInfo& baseGaze, XrTime time, XrSpaceLocation* location, GazeReads& reads) {
         XrPosef spaceInView, baseInView;
-        const XrSpaceLocationFlags a = locateInView(s, space, view->second, time, spaceInView, &sampleTime);
-        const XrSpaceLocationFlags b = locateInView(s, base, view->second, time, baseInView, nullptr);
+        const XrSpaceLocationFlags a = locateInView(g, space, spaceGaze, time, spaceInView);
+        const XrSpaceLocationFlags b = locateInView(g, base, baseGaze, time, baseInView);
         location->locationFlags = 0;
         location->pose = kIdentity;
         if ((a & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) && (b & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
             location->pose = compose(invert(baseInView), spaceInView);
             location->locationFlags = a & b;
-            const auto gazeSpace = s.actionSpaces.find(involvesGaze(s, space) ? space : base);
-            const bool forQvf = gazeSpace != s.actionSpaces.end() && s.qvfActions.count(gazeSpace->second.first);
-            const bool first = !s.report.qvfGazeReads && !s.report.appGazeReads;
-            (forQvf ? s.report.qvfGazeReads : s.report.appGazeReads)++;
-            s.report.lastGazeUnixMs = etvr_status::unixMs();
-            if (first || s.report.lastGazeUnixMs - s.lastStatusMs >= kStatusIntervalMs)
-                postStatus(s);
+            ((spaceGaze.gaze ? spaceGaze.qvf : baseGaze.qvf) ? reads.qvf : reads.app)++;
         }
         for (auto* p = static_cast<XrBaseOutStructure*>(location->next); p; p = p->next) {
             if (p->type == XR_TYPE_EYE_GAZE_SAMPLE_TIME_EXT)
-                reinterpret_cast<XrEyeGazeSampleTimeEXT*>(p)->time = location->locationFlags ? (sampleTime ? sampleTime : time) : 0;
+                reinterpret_cast<XrEyeGazeSampleTimeEXT*>(p)->time =
+                    location->locationFlags ? (g.sampleTime ? g.sampleTime : time) : 0;
             else if (p->type == XR_TYPE_SPACE_VELOCITY)
                 reinterpret_cast<XrSpaceVelocity*>(p)->velocityFlags = 0; // not provided for gaze
         }
-        return XR_SUCCESS;
+    }
+
+    void recordGazeReads(const GazeLocator& g, const GazeReads& reads) {
+        if (!reads.app && !reads.qvf)
+            return;
+        std::lock_guard lock(g_mutex);
+        if (!g_state || g_state != g.state || g_state->instance != g.instance)
+            return;
+        InstanceState& s = *g_state;
+        const bool first = !s.report.qvfGazeReads && !s.report.appGazeReads;
+        s.report.qvfGazeReads += reads.qvf;
+        s.report.appGazeReads += reads.app;
+        s.report.lastGazeUnixMs = etvr_status::unixMs();
+        if (first || s.report.lastGazeUnixMs - s.lastStatusMs >= kStatusIntervalMs)
+            postStatus(s);
     }
 
     // ------------------------------------------------------------------ hooks
@@ -345,12 +404,14 @@ namespace {
         PFN_xrDestroyInstance destroy;
         {
             std::lock_guard lock(g_mutex);
+            g_upper.erase(instance);
             if (!g_state || g_state->instance != instance)
                 return XR_ERROR_HANDLE_INVALID;
             destroy = g_state->next.DestroyInstance;
             etvr_status::remove(g_state->statusKey);
             delete g_state;
             g_state = nullptr;
+            g_serving = false;
         }
         etvr_status::release(); // outside the lock: it may wait for the writer thread
         Log("instance destroyed");
@@ -361,6 +422,7 @@ namespace {
         Passthrough p;
         {
             std::lock_guard lock(g_mutex);
+            g_upper.erase(instance);
             auto it = g_passthrough.find(instance);
             if (it == g_passthrough.end())
                 return XR_ERROR_HANDLE_INVALID;
@@ -388,6 +450,8 @@ namespace {
 
     XrResult XRAPI_CALL hook_xrGetSystemProperties(XrInstance instance, XrSystemId system, XrSystemProperties* props) {
         STATE_OR(XR_ERROR_HANDLE_INVALID);
+        if (!props)
+            return XR_ERROR_VALIDATION_FAILURE;
         if (s.runtimeHasExtension) {
             const XrResult result = s.next.GetSystemProperties(instance, system, props);
             if (XR_FAILED(result))
@@ -499,40 +563,75 @@ namespace {
     }
 
     XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCreateInfo* info, XrSession* session) {
-        STATE_OR(XR_ERROR_HANDLE_INVALID);
-        const XrResult result = s.next.CreateSession(instance, info, session);
-        if (XR_FAILED(result))
+        PFN_xrCreateSession createSession;
+        PFN_xrCreateReferenceSpace createReferenceSpace;
+        PFN_xrGetSystemProperties getSystemProperties = nullptr;
+        {
+            std::lock_guard lock(g_mutex);
+            if (!g_state)
+                return XR_ERROR_HANDLE_INVALID;
+            const InstanceState& s = *g_state;
+            createSession = s.next.CreateSession;
+            createReferenceSpace = s.next.CreateReferenceSpace;
+            if (s.runtimeHasExtension && !s.runtimeGazeKnown)
+                getSystemProperties = s.next.GetSystemProperties;
+        }
+        const XrResult result = createSession(instance, info, session);
+        if (XR_FAILED(result) || !info || !session)
             return result;
-        probeRuntimeGaze(s, info->systemId);
+        XrSystemEyeGazeInteractionPropertiesEXT eye{XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
+        XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES, &eye};
+        const bool probed = getSystemProperties && XR_SUCCEEDED(getSystemProperties(instance, info->systemId, &props));
         XrReferenceSpaceCreateInfo view{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
         view.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
         view.poseInReferenceSpace = kIdentity;
         XrSpace space = XR_NULL_HANDLE;
-        if (XR_SUCCEEDED(s.next.CreateReferenceSpace(*session, &view, &space))) {
-            s.viewSpaces[*session] = space;
-            s.spaceSessions[space] = *session;
-        } else {
-            Log("could not create a VIEW space; gaze unavailable for this session");
+        const bool viewCreated = XR_SUCCEEDED(createReferenceSpace(*session, &view, &space));
+        {
+            std::lock_guard lock(g_mutex);
+            if (g_state && g_state->instance == instance) {
+                InstanceState& s = *g_state;
+                if (probed)
+                    learnRuntimeGaze(s, eye.supportsEyeGazeInteraction == XR_TRUE, props.systemName);
+                if (viewCreated) {
+                    s.viewSpaces[*session] = space;
+                    s.spaceSessions[space] = *session;
+                }
+            }
         }
+        if (!viewCreated)
+            Log("could not create a VIEW space; gaze unavailable for this session");
         return result;
     }
 
     XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
-        STATE_OR(XR_ERROR_HANDLE_INVALID);
-        auto view = s.viewSpaces.find(session);
-        if (view != s.viewSpaces.end()) {
-            s.next.DestroySpace(view->second);
-            s.viewSpaces.erase(view);
-        }
-        for (auto it = s.spaceSessions.begin(); it != s.spaceSessions.end();) {
-            if (it->second == session) {
-                s.actionSpaces.erase(it->first);
-                it = s.spaceSessions.erase(it);
-            } else {
-                ++it;
+        PFN_xrDestroySpace destroySpace;
+        PFN_xrDestroySession destroySession;
+        XrSpace viewSpace = XR_NULL_HANDLE;
+        {
+            std::lock_guard lock(g_mutex);
+            if (!g_state)
+                return XR_ERROR_HANDLE_INVALID;
+            InstanceState& s = *g_state;
+            destroySpace = s.next.DestroySpace;
+            destroySession = s.next.DestroySession;
+            auto view = s.viewSpaces.find(session);
+            if (view != s.viewSpaces.end()) {
+                viewSpace = view->second;
+                s.viewSpaces.erase(view);
+            }
+            for (auto it = s.spaceSessions.begin(); it != s.spaceSessions.end();) {
+                if (it->second == session) {
+                    s.actionSpaces.erase(it->first);
+                    it = s.spaceSessions.erase(it);
+                } else {
+                    ++it;
+                }
             }
         }
-        return s.next.DestroySession(session);
+        if (viewSpace != XR_NULL_HANDLE)
+            destroySpace(viewSpace);
+        return destroySession(session);
     }
 
     XrResult XRAPI_CALL hook_xrCreateReferenceSpace(XrSession session, const XrReferenceSpaceCreateInfo* info, XrSpace* space) {
@@ -567,51 +666,96 @@ namespace {
     }
 
     XrResult XRAPI_CALL hook_xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* location) {
-        STATE_OR(XR_ERROR_HANDLE_INVALID);
-        if (!location || !(involvesGaze(s, space) || involvesGaze(s, base)))
-            return s.next.LocateSpace(space, base, time, location);
-        return locateWithGaze(s, space, base, time, location);
+        PFN_xrLocateSpace locate;
+        SpaceInfo spaceGaze, baseGaze;
+        GazeLocator g;
+        {
+            std::lock_guard lock(g_mutex);
+            if (!g_state)
+                return XR_ERROR_HANDLE_INVALID;
+            InstanceState& s = *g_state;
+            locate = s.next.LocateSpace;
+            if (location) {
+                spaceGaze = spaceInfo(s, space);
+                baseGaze = spaceInfo(s, base);
+                if (spaceGaze.gaze || baseGaze.gaze)
+                    g = snapshotLocator(s, sessionOf(s, spaceGaze.gaze ? space : base));
+            }
+        }
+        if (!spaceGaze.gaze && !baseGaze.gaze)
+            return locate(space, base, time, location);
+        if (g.view == XR_NULL_HANDLE)
+            return XR_ERROR_HANDLE_INVALID;
+        convertSampleTime(g);
+        GazeReads reads;
+        locateWithGaze(g, space, spaceGaze, base, baseGaze, time, location, reads);
+        recordGazeReads(g, reads);
+        return XR_SUCCESS;
     }
 
-    // xrLocateSpaces (1.1) and xrLocateSpacesKHR share a signature; `forward` is the runtime's.
-    XrResult locateMany(InstanceState& s, XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out,
-                        PFN_xrLocateSpaces forward) {
-        if (!info || !out)
-            return forward(session, info, out);
-        bool gaze = involvesGaze(s, info->baseSpace);
-        for (uint32_t i = 0; i < info->spaceCount && !gaze; i++)
-            gaze = involvesGaze(s, info->spaces[i]);
+    // xrLocateSpaces (1.1) and xrLocateSpacesKHR share a signature; `which` picks the runtime's.
+    XrResult locateMany(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out,
+                        PFN_xrLocateSpaces Next::*which) {
+        PFN_xrLocateSpaces forward;
+        SpaceInfo baseGaze;
+        std::vector<SpaceInfo> spaceGaze;
+        GazeLocator g;
+        bool gaze = false;
+        {
+            std::lock_guard lock(g_mutex);
+            if (!g_state)
+                return XR_ERROR_HANDLE_INVALID;
+            InstanceState& s = *g_state;
+            forward = s.next.*which;
+            if (info && out) {
+                baseGaze = spaceInfo(s, info->baseSpace);
+                gaze = baseGaze.gaze;
+                for (uint32_t i = 0; i < info->spaceCount && !gaze; i++)
+                    gaze = involvesGaze(s, info->spaces[i]);
+                if (gaze) {
+                    spaceGaze.reserve(info->spaceCount);
+                    for (uint32_t i = 0; i < info->spaceCount; i++)
+                        spaceGaze.push_back(spaceInfo(s, info->spaces[i]));
+                    g = snapshotLocator(s, session);
+                }
+            }
+        }
         if (!gaze)
             return forward(session, info, out);
         if (out->locationCount != info->spaceCount)
             return XR_ERROR_VALIDATION_FAILURE;
+        if (g.view == XR_NULL_HANDLE)
+            return XR_ERROR_HANDLE_INVALID;
+        convertSampleTime(g);
         XrSpaceVelocities* velocities = nullptr;
         for (auto* p = static_cast<XrBaseOutStructure*>(out->next); p; p = p->next)
             if (p->type == XR_TYPE_SPACE_VELOCITIES)
                 velocities = reinterpret_cast<XrSpaceVelocities*>(p);
+        GazeReads reads;
+        XrResult result = XR_SUCCESS;
         for (uint32_t i = 0; i < info->spaceCount; i++) {
             XrSpaceVelocity velocity{XR_TYPE_SPACE_VELOCITY};
             XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION, velocities ? &velocity : nullptr};
-            const XrResult r = (involvesGaze(s, info->spaces[i]) || involvesGaze(s, info->baseSpace))
-                                   ? locateWithGaze(s, info->spaces[i], info->baseSpace, info->time, &loc)
-                                   : s.next.LocateSpace(info->spaces[i], info->baseSpace, info->time, &loc);
-            if (XR_FAILED(r))
-                return r;
+            if (spaceGaze[i].gaze || baseGaze.gaze)
+                locateWithGaze(g, info->spaces[i], spaceGaze[i], info->baseSpace, baseGaze, info->time, &loc, reads);
+            else
+                result = g.locate(info->spaces[i], info->baseSpace, info->time, &loc);
+            if (XR_FAILED(result))
+                break;
             out->locations[i] = {loc.locationFlags, loc.pose};
             if (velocities && i < velocities->velocityCount)
                 velocities->velocities[i] = {velocity.velocityFlags, velocity.linearVelocity, velocity.angularVelocity};
         }
-        return XR_SUCCESS;
+        recordGazeReads(g, reads);
+        return result;
     }
 
     XrResult XRAPI_CALL hook_xrLocateSpaces(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out) {
-        STATE_OR(XR_ERROR_HANDLE_INVALID);
-        return locateMany(s, session, info, out, s.next.LocateSpaces);
+        return locateMany(session, info, out, &Next::LocateSpaces);
     }
 
     XrResult XRAPI_CALL hook_xrLocateSpacesKHR(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out) {
-        STATE_OR(XR_ERROR_HANDLE_INVALID);
-        return locateMany(s, session, info, out, s.next.LocateSpacesKHR);
+        return locateMany(session, info, out, &Next::LocateSpacesKHR);
     }
 
     XrResult XRAPI_CALL hook_xrGetActionStatePose(XrSession session, const XrActionStateGetInfo* info, XrActionStatePose* state) {
@@ -656,14 +800,19 @@ namespace {
         if (XR_FAILED(result))
             return result;
         std::vector<XrPath> all(runtimeCount);
-        if (runtimeCount)
-            s.next.EnumerateBoundSourcesForAction(session, info, runtimeCount, &runtimeCount, all.data());
+        if (runtimeCount) {
+            result = s.next.EnumerateBoundSourcesForAction(session, info, runtimeCount, &runtimeCount, all.data());
+            if (XR_FAILED(result))
+                return result;
+        }
         all.resize(runtimeCount);
         if (std::find(all.begin(), all.end(), s.gazePose) == all.end())
             all.push_back(s.gazePose);
         *count = uint32_t(all.size());
         if (capacity == 0)
             return XR_SUCCESS;
+        if (!sources)
+            return XR_ERROR_VALIDATION_FAILURE;
         if (capacity < all.size())
             return XR_ERROR_SIZE_INSUFFICIENT;
         std::copy(all.begin(), all.end(), sources);
@@ -687,6 +836,8 @@ namespace {
         *count = uint32_t(name.size() + 1);
         if (capacity == 0)
             return XR_SUCCESS;
+        if (!buffer)
+            return XR_ERROR_VALIDATION_FAILURE;
         if (capacity < *count)
             return XR_ERROR_SIZE_INSUFFICIENT;
         std::memcpy(buffer, name.c_str(), *count);
@@ -768,7 +919,7 @@ namespace {
         return XR_SUCCESS;
     }
 
-    XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* function) {
+    XrResult getInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* function, bool serving) {
         if (name && function && !std::strcmp(name, "xrEnumerateInstanceExtensionProperties")) {
             std::lock_guard lock(g_mutex);
             if (g_nextEnumerate) {
@@ -778,9 +929,14 @@ namespace {
         }
         PFN_xrGetInstanceProcAddr next = nullptr;
         bool served = false;
+        bool upper = false;
         {
             std::lock_guard lock(g_mutex);
-            if (g_state && g_state->instance == instance) {
+            const auto up = serving ? g_upper.end() : g_upper.find(instance);
+            if (up != g_upper.end()) {
+                next = up->second;
+                upper = true;
+            } else if (g_state && g_state->instance == instance) {
                 next = g_state->next.GetInstanceProcAddr;
                 served = true;
             } else if (auto it = g_passthrough.find(instance); it != g_passthrough.end()) {
@@ -790,7 +946,7 @@ namespace {
         if (!next)
             return XR_ERROR_HANDLE_INVALID;
         const XrResult result = next(instance, name, function);
-        if (XR_FAILED(result))
+        if (XR_FAILED(result) || upper)
             return result;
         if (!served) {
             // Pass-through instances only report that they exist (status.h).
@@ -805,6 +961,14 @@ namespace {
             }
         }
         return result;
+    }
+
+    XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* function) {
+        return getInstanceProcAddr(instance, name, function, false);
+    }
+
+    XrResult XRAPI_CALL serving_xrGetInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* function) {
+        return getInstanceProcAddr(instance, name, function, true);
     }
 
     bool runtimeHasExtension(PFN_xrGetInstanceProcAddr gipa, const char* extension) {
@@ -855,9 +1019,44 @@ namespace {
     XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* info,
                                                        const XrApiLayerCreateInfo* layerInfo,
                                                        XrInstance* instance) {
+        if (!info)
+            return XR_ERROR_VALIDATION_FAILURE;
         if (!layerInfo || !layerInfo->nextInfo)
             return XR_ERROR_INITIALIZATION_FAILED;
         PFN_xrGetInstanceProcAddr nextGipa = layerInfo->nextInfo->nextGetInstanceProcAddr;
+
+        // Hand the next layer (or the runtime) the rest of the chain.
+        XrApiLayerCreateInfo nextLayerInfo = *layerInfo;
+        nextLayerInfo.nextInfo = layerInfo->nextInfo->next;
+
+        const XrApiLayerNextInfo* lowest = nullptr;
+        for (const XrApiLayerNextInfo* n = layerInfo->nextInfo; n; n = n->next) {
+            if (n->nextGetInstanceProcAddr == layer_xrGetInstanceProcAddr)
+                lowest = n;
+        }
+        if (lowest) {
+            Log("loaded more than once; the lowest copy serves this instance");
+            std::vector<XrApiLayerNextInfo> chain;
+            for (const XrApiLayerNextInfo* n = layerInfo->nextInfo; n; n = n->next) {
+                if (n == lowest) {
+                    chain.push_back(*n);
+                    chain.back().nextGetInstanceProcAddr = serving_xrGetInstanceProcAddr;
+                } else if (n->nextGetInstanceProcAddr != layer_xrGetInstanceProcAddr) {
+                    chain.push_back(*n);
+                }
+            }
+            for (size_t i = 0; i < chain.size(); i++)
+                chain[i].next = i + 1 < chain.size() ? &chain[i + 1] : nullptr;
+            XrApiLayerCreateInfo chainInfo = *layerInfo;
+            chainInfo.nextInfo = chain[0].next;
+            const XrResult result = chain[0].nextCreateApiLayerInstance(info, &chainInfo, instance);
+            if (XR_SUCCEEDED(result)) {
+                std::lock_guard lock(g_mutex);
+                g_upper[*instance] = chain[0].nextGetInstanceProcAddr;
+            }
+            return result;
+        }
+
         {
             PFN_xrEnumerateInstanceExtensionProperties enumerate = nullptr;
             load(nextGipa, XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", enumerate);
@@ -865,10 +1064,6 @@ namespace {
             if (enumerate)
                 g_nextEnumerate = enumerate;
         }
-
-        // Hand the next layer (or the runtime) the rest of the chain.
-        XrApiLayerCreateInfo nextLayerInfo = *layerInfo;
-        nextLayerInfo.nextInfo = layerInfo->nextInfo->next;
 
         bool appWantsGaze = false;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
@@ -880,10 +1075,11 @@ namespace {
         bool serve = appWantsGaze;
         {
             std::lock_guard lock(g_mutex);
-            if (serve && g_state) {
+            if (serve && g_serving) {
                 Log("another instance is already served; passing this one through");
                 serve = false;
             }
+            g_serving |= serve;
         }
 
         if (!serve) {
@@ -921,8 +1117,11 @@ namespace {
         copy.enabledExtensionNames = extensions.data();
 
         const XrResult result = layerInfo->nextInfo->nextCreateApiLayerInstance(&copy, &nextLayerInfo, instance);
-        if (XR_FAILED(result))
+        if (XR_FAILED(result)) {
+            std::lock_guard lock(g_mutex);
+            g_serving = false;
             return result;
+        }
 
         auto* s = new InstanceState;
         s->instance = *instance;

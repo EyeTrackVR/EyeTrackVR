@@ -220,10 +220,28 @@ def test_watcher_survives_a_failed_lookup(manager, monkeypatch):
         calls.append(use_mdns)
         if len(calls) == 1:
             raise OSError("log file vanished")
+        return "10.86.200.234", "Steam Link VR session"
+
+    def setup_sender():
+        restarts.append("setup")
+        m._auto_stop.set()
+
+    m.setup_sender = setup_sender
+    monkeypatch.setattr(osc_mod.streaming_target, "resolve", resolve)
+    monkeypatch.setattr(osc_mod.OSCManager, "AUTO_CHECK_INTERVAL", 0.001)
+    m._watch_auto_target()
+    assert calls == [True, True] and restarts == ["stop", "setup"]
+
+
+def test_watcher_does_not_restart_the_sender_after_shutdown(manager, monkeypatch):
+    m, _settings, restarts, osc_mod = manager
+    m._auto_address = "10.0.0.79"
+
+    def resolve(use_mdns=True):
         m._auto_stop.set()
         return "10.86.200.234", "Steam Link VR session"
 
     monkeypatch.setattr(osc_mod.streaming_target, "resolve", resolve)
     monkeypatch.setattr(osc_mod.OSCManager, "AUTO_CHECK_INTERVAL", 0.001)
     m._watch_auto_target()
-    assert calls == [True, True] and restarts == ["stop", "setup"]
+    assert restarts == []

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- UVC cameras -->
+    <usb-device class="14" />
+    <usb-device class="239" subclass="2" protocol="1" />
+    <!-- USB-serial EyeTrackVR boards (CDC) -->
+    <usb-device class="2" />
+</resources>

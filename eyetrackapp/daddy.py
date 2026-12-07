@@ -85,31 +85,26 @@ def taylor(hm, coord):
         dxx = 0.25 * (hm[py][px + 2] - 2 * hm[py][px] + hm[py][px - 2])
         dxy = 0.25 * (hm[py + 1][px + 1] - hm[py - 1][px + 1] - hm[py + 1][px - 1] + hm[py - 1][px - 1])
         dyy = 0.25 * (hm[py + 2 * 1][px] - 2 * hm[py][px] + hm[py - 2 * 1][px])
-        derivative = np.matrix([[dx], [dy]])
-        hessian = np.matrix([[dxx, dxy], [dxy, dyy]])
-        if dxx * dyy - dxy**2 != 0:
-            hessianinv = hessian.I
-            offset = -hessianinv * derivative
-            offset = np.squeeze(np.array(offset.T), axis=0)
-            coord += offset
+        det = dxx * dyy - dxy**2
+        if det != 0:
+            offset_x = -(dyy * dx - dxy * dy) / det
+            offset_y = -(dxx * dy - dxy * dx) / det
+            coord += np.array([offset_x, offset_y])
     return coord
 
 
 def gaussian_blur(hm, kernel):
     # base:https://github.com/ilovepose/DarkPose
-    border = (kernel - 1) // 2
     batch_size = hm.shape[0]
     num_joints = hm.shape[1]
-    height = hm.shape[2]
-    width = hm.shape[3]
     for i in range(batch_size):
         for j in range(num_joints):
             origin_max = np.max(hm[i, j])
-            dr = np.zeros((height + 2 * border, width + 2 * border))
-            dr[border:-border, border:-border] = hm[i, j].copy()
-            dr = cv2.GaussianBlur(dr, (kernel, kernel), 0)
-            hm[i, j] = dr[border:-border, border:-border].copy()
-            hm[i, j] *= origin_max / np.max(hm[i, j])
+            blurred = cv2.GaussianBlur(hm[i, j], (kernel, kernel), 0, borderType=cv2.BORDER_CONSTANT)
+            blurred_max = np.max(blurred)
+            if blurred_max != 0:
+                blurred *= origin_max / blurred_max
+            hm[i, j] = blurred
     return hm
 
 
@@ -177,7 +172,7 @@ class DADDY_cls(object):
 
         # TODO: Flip left-eye frames horizontally if model orientation requires it.
 
-        gray_frame = self.current_image_gray.copy()
+        gray_frame = self.current_image_gray
 
         frame_resize = cv2.resize(gray_frame, (input_size, input_size))
         imgs = np.divide(frame_resize[np.newaxis, np.newaxis], 255, dtype=np.float32)  # input/255.0

@@ -248,6 +248,23 @@ def test_a_typed_lid_threshold_never_puts_nan_in_the_config(tk_root):  # noqa: F
     assert math.isfinite(config.leap_lid_close_threshold_left)
 
 
+def test_the_lid_bar_moves_its_items_instead_of_redrawing(tk_root):  # noqa: F811
+    import tkinter as tk
+
+    module = BlinkAlgoSettingsModule(EyeTrackSettingsConfig(), 0)
+    canvas = tk.Canvas(tk_root)
+    assert module._redraw_viz(canvas, 0.1, 0.9, None)
+    items = canvas.find_all()
+    live = module._viz_items[canvas]["ids"]["live_marker"]
+    assert canvas.itemcget(live, "state") == "hidden"
+    assert not module._redraw_viz(canvas, 0.1, 0.9, None)
+    assert module._redraw_viz(canvas, 0.2, 0.9, 0.5)
+    assert canvas.find_all() == items
+    assert canvas.itemcget(live, "state") == "normal"
+    assert module._redraw_viz(canvas, 0.2, 0.9, None)
+    assert canvas.itemcget(live, "state") == "hidden"
+
+
 @pytest.mark.parametrize("port, ok", [(0, False), (1, True), (8889, True), (65535, True), (65536, False), (-1, False)])
 @pytest.mark.parametrize(
     "module_class, field",

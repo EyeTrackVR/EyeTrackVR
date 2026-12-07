@@ -1167,14 +1167,32 @@ class NextRefinement:
         self.model = model
         self.feat_dim = feat_dim
         self.tap_shape = None if tap_shape is None else tuple(tap_shape)
-        self.gaze: GazeRefinement | None = None
-        self.expression: ExpressionRefinement | None = None
+        self._model_key = model_key(model)
+        self._lock = threading.Lock()
+        self._sync_lock = threading.Lock()
+        self._warned = set()
+        self._gaze_entry = (None, False)
+        self._expr_entry = (None, False)
         self.suspend_gaze = False
         self.suspend_expression = False
         self._sources = (object(), object())
-        self._lock = threading.Lock()
         self._recording: list | None = None
-        self._warned = set()
+
+    @property
+    def gaze(self) -> "GazeRefinement | None":
+        return self._gaze_entry[0]
+
+    @gaze.setter
+    def gaze(self, state) -> None:
+        self._gaze_entry = (state, state is not None and self.matches(state))
+
+    @property
+    def expression(self) -> "ExpressionRefinement | None":
+        return self._expr_entry[0]
+
+    @expression.setter
+    def expression(self, state) -> None:
+        self._expr_entry = (state, state is not None and self.matches(state))
 
     # settings -> state
     def sync(self, settings) -> None:
@@ -1183,9 +1201,12 @@ class NextRefinement:
         expr_src = getattr(settings, "next_refine_expression", None)
         if (gaze_src, expr_src) == self._sources:
             return
-        self._sources = (gaze_src, expr_src)
-        self.gaze = self._parse(gaze_src, GazeRefinement.from_payload, "gaze")
-        self.expression = self._parse(expr_src, ExpressionRefinement.from_dict, "expression")
+        with self._sync_lock:
+            if (gaze_src, expr_src) == self._sources:
+                return
+            self.gaze = self._parse(gaze_src, GazeRefinement.from_payload, "gaze")
+            self.expression = self._parse(expr_src, ExpressionRefinement.from_dict, "expression")
+            self._sources = (gaze_src, expr_src)
 
     def _parse(self, src, load, what):
         if not src:
@@ -1200,14 +1221,16 @@ class NextRefinement:
     def matches(self, state) -> bool:
         """A refinement only applies on the model (and output shapes) it was fitted on."""
         if isinstance(state, GazeRefinement):
-            same = state.model == model_key(self.model) and (state.feat_dim or None) == (self.feat_dim or None)
+            same = state.model == self._model_key and (state.feat_dim or None) == (self.feat_dim or None)
             same = same and (not state.spatial or state.tap_shape == self.tap_shape)
         else:
             same = state.model == self.model and (state.feat_dim or None) == (self.feat_dim or None)
         if not same:
             key = (type(state).__name__, state.model, state.feat_dim)
-            if key not in self._warned:
+            with self._lock:
+                first = key not in self._warned
                 self._warned.add(key)
+            if first:
                 logger.info(
                     "NEXT refinement: the stored %s was fitted on model %s (features %s), "
                     "this is %s (features %s); it is off. Run it again on this model.",
@@ -1253,8 +1276,11 @@ class NextRefinement:
         while a recording is on. ``tap`` (2, C, H, W) is read only while
         recording or when a spatial adapter applies."""
         raw = np.asarray(raw, dtype=np.float32)
-        gaze_state, expr_state = self.gaze, self.expression
-        if gaze_state is None and expr_state is None and self._recording is None:
+        gaze_state, gaze_ok = self._gaze_entry
+        expr_state, expr_ok = self._expr_entry
+        gaze_on = gaze_ok and not self.suspend_gaze
+        expr_on = expr_ok and not self.suspend_expression
+        if self._recording is None and (feat is None or not (gaze_on or expr_on)):
             return raw, pupil
         valid_l = bool(valid.get(eye_ids[0], True))
         valid_r = bool(valid.get(eye_ids[1], True))
@@ -1273,7 +1299,7 @@ class NextRefinement:
                 self._recording.append(
                     PassRecord(
                         time.monotonic(),
-                        vec.copy(),
+                        vec,
                         None if feat is None else feat.copy(),
                         valid_l,
                         valid_r,
@@ -1281,11 +1307,11 @@ class NextRefinement:
                         None if tap is None else np.asarray(tap, dtype=np.float16),
                     )
                 )
+        if feat is None or not (gaze_on or expr_on):
+            return raw, pupil
         out = vec.copy()
         base_gaze = vec[6:8].copy()
-        if feat is None:
-            return raw, pupil
-        if expr_state is not None and not self.suspend_expression and self.matches(expr_state):
+        if expr_on:
             for key, eye, present in (("l", 0, valid_l), ("r", 1, valid_r)):
                 eye_state = expr_state.eyes.get(key)
                 if eye_state is None or not present:
@@ -1294,7 +1320,7 @@ class NextRefinement:
                 out[b : b + 3] = eye_state.apply(*vec[b : b + 3], base_gaze, feat[eye])
                 if pupil_arr is not None:
                     pupil_arr[eye] = eye_state.apply_pupil(pupil_arr[eye], present, float(vec[b + 1]))
-        if gaze_state is not None and not self.suspend_gaze and self.matches(gaze_state):
+        if gaze_on:
             spatial_tap = None if tap is None or not gaze_state.spatial else np.asarray(tap, dtype=np.float32)
             out[6:] = gaze_state.apply(out, feat, valid_l, valid_r, spatial_tap)[6:]
         out[ys] *= gaze_y_sign
@@ -1303,14 +1329,9 @@ class NextRefinement:
 
     def expression_active(self, eye: int) -> bool:
         """Whether this eye's lid surface replaces Smart Calib's lid anchor."""
-        state = self.expression
+        state, ok = self._expr_entry
         eye_state = None if state is None else state.eyes.get("l" if eye == 0 else "r")
-        return (
-            eye_state is not None
-            and eye_state.surface is not None
-            and not self.suspend_expression
-            and self.matches(state)
-        )
+        return eye_state is not None and eye_state.surface is not None and not self.suspend_expression and ok
 
 
 # ── expression capture sequence ──────────────────────────────────────────────

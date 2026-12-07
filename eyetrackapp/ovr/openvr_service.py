@@ -117,11 +117,11 @@ def _vrserver_running() -> bool:
     return True
 
 
-def _windows_process_running(name: str) -> bool:
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-    class PROCESSENTRY32W(ctypes.Structure):
+    class _PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
             ("dwSize", wintypes.DWORD),
             ("cntUsage", wintypes.DWORD),
@@ -135,22 +135,32 @@ def _windows_process_running(name: str) -> bool:
             ("szExeFile", ctypes.c_wchar * 260),
         ]
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    _kernel32.Process32FirstW.restype = wintypes.BOOL
+    _kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
+    _kernel32.Process32NextW.restype = wintypes.BOOL
+    _kernel32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+
+def _windows_process_running(name: str) -> bool:
+    snapshot = _kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
     if snapshot in (None, wintypes.HANDLE(-1).value):
         return True
     try:
-        entry = PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-        ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        ok = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
             if entry.szExeFile.lower() == name:
                 return True
-            ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+            ok = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
         return False
     finally:
-        kernel32.CloseHandle(snapshot)
+        _kernel32.CloseHandle(snapshot)
 
 
 class OpenVRService:

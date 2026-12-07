@@ -438,6 +438,8 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_osc_auto_on_frame: bool = False  # the one-time switch to "auto" on a Frame is done
     gui_osc_port: int = 9000
     gui_osc_receiver_port: int = 9001
+    # Look for the EyeTrackVR Quest app on the LAN (quest_link).
+    gui_quest_link: bool = True
     gui_osc_recenter_address: str = "/avatar/parameters/etvr_recenter"
     gui_osc_recalibrate_address: str = "/avatar/parameters/etvr_recalibrate"
     gui_recenter_eyes: bool = False
@@ -792,7 +794,7 @@ class EyeTrackConfig(BaseModel):
             self.save()
 
         if should_notify:
-            self.__notify_listeners(data)
+            self.__notify_listeners(data, eye_id)
 
         return changed
 
@@ -811,21 +813,32 @@ class EyeTrackConfig(BaseModel):
         # make sure this is only called if there is a change
         with _SAVE_LOCK:
             data = json.dumps(self.model_dump(warnings=False))
-            # A corrupt main file must never overwrite a good backup.
             try:
                 with open(CONFIG_FILE_NAME, "r", encoding="utf-8") as current:
                     previous = current.read()
-                if isinstance(json.loads(previous), dict):
-                    _atomic_write(BACKUP_CONFIG_FILE_NAME, previous)
             except (OSError, ValueError):
-                pass
+                previous = None
+            unchanged = previous == data
+            if unchanged and os.path.exists(BACKUP_CONFIG_FILE_NAME):
+                return
+            # A corrupt main file must never overwrite a good backup.
+            if previous is not None:
+                try:
+                    if isinstance(json.loads(previous), dict):
+                        _atomic_write(BACKUP_CONFIG_FILE_NAME, previous)
+                except (OSError, ValueError):
+                    pass
+            if unchanged:
+                return
             _atomic_write(CONFIG_FILE_NAME, data)
         logger.info("Config saved successfully")
 
-    def register_listener_callback(self, callback):
+    def register_listener_callback(self, callback, eye_id: EyeId | None = None):
         logger.debug("Registering listener %s", callback)
-        self._listeners.append(callback)
+        self._listeners.append((callback, eye_id))
 
-    def __notify_listeners(self, data: dict):
-        for listener in self._listeners:
+    def __notify_listeners(self, data: dict, eye_id: EyeId | None = None):
+        for listener, listener_eye in list(self._listeners):
+            if eye_id is not None and listener_eye is not None and listener_eye != eye_id:
+                continue
             listener(data)

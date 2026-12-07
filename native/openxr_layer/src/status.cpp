@@ -117,6 +117,7 @@ namespace etvr_status {
         // Heap allocated and never freed: a static std::thread still running at process exit
         // (an app that never destroys its instance) would call std::terminate.
         struct Writer {
+            std::mutex lifecycle;
             std::mutex mutex;
             std::condition_variable wake;
             std::map<std::string, std::optional<std::string>> pending; // nullopt: remove
@@ -188,6 +189,7 @@ namespace etvr_status {
 
     void acquire() {
         Writer& w = writer();
+        std::lock_guard lifecycle(w.lifecycle);
         std::lock_guard lock(w.mutex);
         if (w.disabled)
             return;
@@ -199,6 +201,7 @@ namespace etvr_status {
 
     void release() {
         Writer& w = writer();
+        std::lock_guard lifecycle(w.lifecycle);
         std::thread finished;
         {
             std::lock_guard lock(w.mutex);

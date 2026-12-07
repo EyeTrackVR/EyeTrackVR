@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EyeTrackVR</string>
+    <string name="notification_running">Eye tracking is running</string>
+
+    <!-- The wizard's frame: the desktop app's own words (lang/en.toml [wizard]). -->
+    <string name="wizard_title">EyeTrackVR setup</string>
+    <string name="wizard_step_of">Step %1$d of %2$d</string>
+    <string name="wizard_skip">Skip setup</string>
+    <string name="wizard_back">Back</string>
+    <string name="wizard_next">Next</string>
+    <string name="wizard_finish">Finish</string>
+
+    <string name="mode_title">Your setup</string>
+    <string name="mode_intro">Where should eye tracking run?</string>
+    <string name="mode_stream">PC VR, PC tracks</string>
+    <string name="mode_stream_desc">This Quest sends the camera pictures to EyeTrackVR on your PC.</string>
+    <string name="mode_pc">PC VR, Quest tracks</string>
+    <string name="mode_pc_desc">This Quest tracks your eyes and sends the result to EyeTrackVR on your PC. Uses less Wi-Fi.</string>
+    <string name="mode_standalone">Quest only</string>
+    <string name="mode_standalone_desc">This Quest tracks your eyes for VRChat on this headset. No PC.</string>
+
+    <string name="cameras_title">Connect your cameras</string>
+    <string name="cameras_intro_stream">Plug both cameras into this Quest. Your left eye must be on the left.</string>
+    <string name="cameras_intro_track">Plug both cameras into this Quest. Your left eye must be on the left, eyebrows at the top.</string>
+    <string name="camera_left">Left eye</string>
+    <string name="camera_right">Right eye</string>
+    <string name="camera_none">No camera</string>
+    <string name="camera_waiting">Starting…</string>
+    <string name="camera_blocked">Blocked. Allow it in Settings → Privacy &amp; safety → App permissions → Connected cameras.</string>
+    <string name="camera_fps">%1$s · %2$d fps</string>
+    <string name="swap">Swap</string>
+    <string name="rotate">Rotate</string>
+
+    <string name="pc_title">Your PC</string>
+    <string name="pc_intro">Open EyeTrackVR on your PC, on the same Wi-Fi as this headset. Then choose your PC here.</string>
+    <string name="pc_searching">Searching for your PC…</string>
+
+    <string name="calibrate_title">Calibrate</string>
+    <string name="calibrate_intro">Dots appear all around you. Follow them with your eyes, head still. Takes about 30 seconds.</string>
+    <string name="calibrate_start">Start Calibration</string>
+    <string name="calibrate_clear">Clear Calibration</string>
+    <string name="calibrate_no_eyes">Waiting for the cameras…</string>
+    <string name="calibrate_busy">Calibration could not start. Close the calibration and try again.</string>
+    <string name="calibrate_none">Not calibrated yet.</string>
+    <string name="calibrate_saved">Calibrated.</string>
+
+    <string name="status_no_cameras">No cameras: plug them in</string>
+    <string name="status_stream">Streaming to your PC</string>
+    <string name="status_stream_hint">On the PC: Setup wizard → Rescan, then choose questcam://left and questcam://right.</string>
+    <string name="status_pc_waiting">Waiting for %1$s</string>
+    <string name="status_pc_hint">On the PC: Setup wizard → Rescan, choose quest://left and quest://right, and select the NEXT tracker.</string>
+    <string name="status_pc_sending">Tracking for %1$s</string>
+    <string name="status_pc_sending_hint">Calibrate on the PC: Start Calibration in EyeTrackVR.</string>
+    <string name="status_standalone">Sending to VRChat on this headset</string>
+    <string name="status_standalone_hint">In VRChat: Action Menu → Options → OSC → Enabled.</string>
+    <string name="status_error">Tracking failed: %1$s</string>
+    <string name="status_fps">Left %1$d fps · Right %2$d fps</string>
+    <string name="status_calibrate">Calibrate</string>
+    <string name="status_setup">Setup wizard</string>
+    <string name="status_stop">Stop and close</string>
+
+    <!-- Smart Calib in the headset: the desktop app's own words (lang/en.toml [smartcal]). -->
+    <string name="smartcal_follow">Look at the dot\nThe dots start once your eyes are steady. Follow them with your eyes, head still.</string>
+    <string name="smartcal_applied">Calibration saved.</string>
+    <string name="smartcal_applied_basic">Basic calibration saved: tracking was too rough for a full one, so only the centre and range were corrected. Aim the cameras more directly at your pupils for a full calibration.</string>
+    <string name="smartcal_kept">Kept your previous calibration: it was more accurate than this run.</string>
+    <string name="smartcal_not_better">Calibration not saved: this run was less accurate than the uncalibrated tracking. Try again.</string>
+    <string name="smartcal_too_few_dots">Calibration failed: only %1$d of %2$d dots were tracked. Check that the cameras see your pupils when you look towards the edges.</string>
+    <string name="smartcal_no_spread">Calibration failed: your tracked gaze barely moved between the dots. Check that tracking works, then follow the dots with your eyes.</string>
+    <string name="smartcal_one_sided">Calibration failed: too few dots were tracked above or below the centre. Check that the cameras see your pupils when you look up and down.</string>
+    <string name="smartcal_inconsistent">Calibration failed: the dots did not fit together (%1$s° average). Keep your head still and try again.</string>
+    <string name="smartcal_degenerate">Calibration failed: the result was implausible.</string>
+    <string name="smartcal_stopped">Calibration stopped before it finished. Nothing was changed.</string>
+    <string name="smartcal_accuracy">Average error %1$s°, worst %2$s°, on %3$d of %4$d dots.</string>
+    <string name="smartcal_eye_left">Left eye</string>
+    <string name="smartcal_eye_right">Right eye</string>
+    <string name="smartcal_not_tracked">No tracked gaze reached the app. Check the cameras, then calibrate again.</string>
+</resources>

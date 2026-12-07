@@ -31,7 +31,9 @@ from next_smartcal import (
     smartcal_tangents_to_gaze,
     next_smartcal_neutral_apply,
 )
-from next_stereo_model import get_stereo_coordinator
+from next_stereo_model import coordinator_generation, get_stereo_coordinator
+from quest_link import is_quest_source
+from quest_next import remote_coordinator
 from osc.osc_message import OSCMessage, OSCMessageType
 from utils.img_utils import eye_frame, quarter_turn
 from utils.runtime_state import set_value as _set_runtime_value
@@ -194,9 +196,17 @@ class NextProcessingMixin:
             self.eye_id == EyeId.LEFT,
             self.config.rotation_angle,
         )
+        self._next_frame = (
+            self.current_raw_frame,
+            self.settings.gui_setup_mode,
+            self.config.rotation_angle,
+            next_frame,
+        )
 
         variant = variant_from_settings(self.settings)
-        coord = get_stereo_coordinator(variant, self.settings.gui_use_gpu)
+        coord = self._next_coordinator(variant, self.settings.gui_use_gpu)
+        if coord is None and is_quest_source(getattr(self.config, "capture_source", None)):
+            return  # no picture to fall back on
         turn = quarter_turn(self.config.rotation_angle)
         if turn != getattr(self, "_next_turn", turn):
             # The temporal frame stack must not mix pictures turned two ways.
@@ -220,8 +230,12 @@ class NextProcessingMixin:
                 self._next_gaze_space = getattr(getattr(coord, "runner", None), "gaze_space", "norm")
                 gaze_x, gaze_y, eyebrow, eyelid, squeeze = coord.run(self.eye_id, base_cutoff, base_beta)
                 served = coord.served_pass(self.eye_id)
-                raw_gaze = coord.raw_gaze()
-                dfr_gaze = coord.dfr_gaze()
+                raw_gaze = getattr(served, "raw_gaze", None)
+                dfr_gaze = getattr(served, "dfr_gaze", None)
+                if raw_gaze is None:
+                    raw_gaze = coord.raw_gaze()
+                if dfr_gaze is None:
+                    dfr_gaze = coord.dfr_gaze()
                 extra = {}
                 # Per-eye gaze modes (strabismus / amblyopia, see next_eye_gaze):
                 # swap in the Hybrid's monocular gaze of the same pass. Recenter
@@ -254,6 +268,8 @@ class NextProcessingMixin:
         self._next_mode_changed(False)
         if self.next_runner is None:
             self.next_runner = External_Run_NEXT(variant, self.settings.gui_use_gpu, self.eye_id)
+        gaze_space = getattr(self.next_runner, "gaze_space", "norm")
+        self._next_gaze_space = gaze_space if isinstance(gaze_space, str) else "norm"
         gaze_x, gaze_y, eyebrow, eyelid, squeeze = self.next_runner.run(next_frame, base_cutoff, base_beta)
         self._next_apply(
             gaze_x,
@@ -263,6 +279,33 @@ class NextProcessingMixin:
             squeeze,
             raw_gaze=self.next_runner.raw_gaze,
             pupil=getattr(self.next_runner, "pupil", None),
+        )
+
+    def _next_coordinator(self, variant, use_gpu):
+        key = (variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None))
+        cached = getattr(self, "_next_coord_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        coord = get_stereo_coordinator(variant, use_gpu)
+        if is_quest_source(getattr(self.config, "capture_source", None)):
+            coord = remote_coordinator(coord)  # the Quest runs the model
+        self._next_coord_cache = ((variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None)), coord)
+        return coord
+
+    def _next_preview_frame(self):
+        cached = getattr(self, "_next_frame", None)
+        if (
+            cached is not None
+            and cached[0] is self.current_raw_frame
+            and cached[1] == self.settings.gui_setup_mode
+            and cached[2] == self.config.rotation_angle
+        ):
+            return cached[3]
+        return eye_frame(
+            self.current_raw_frame,
+            self.settings.gui_setup_mode,
+            self.eye_id == EyeId.LEFT,
+            self.config.rotation_angle,
         )
 
     def _next_mode_changed(self, stereo: bool) -> None:

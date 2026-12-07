@@ -123,6 +123,10 @@ def run(port: int) -> int:
         except OSError:
             pass
         try:
+            out.close()
+        except OSError:
+            pass
+        try:
             sock.close()
         except OSError:
             pass
@@ -215,6 +219,10 @@ def _monitor(emit, stop: threading.Event, inbox: queue.Queue | None = None) -> i
                 except OSError:
                     raise  # the app's socket closed
                 except Exception as e:
+                    try:
+                        dashboard.close()
+                    except Exception:
+                        pass
                     dashboard, dashboard_failed = None, True
                     emit({"type": "error", "message": f"dashboard stopped ({e.__class__.__name__}: {e})"})
             if dashboard is None:

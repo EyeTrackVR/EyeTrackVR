@@ -55,11 +55,12 @@ from daddy import External_Run_DADDY
 from leap import External_Run_LEAP
 from next_model import External_Run_NEXT, variant_from_settings
 from next_stereo_model import get_stereo_coordinator
+from quest_link import is_quest_source
 from frame_eye import models_paused_for_recording
 from haar_surround_feature import External_Run_HSF
 from ransac import RANSAC3D
 from blink import BLINK
-from utils.img_utils import circle_crop, eye_frame
+from utils.img_utils import circle_crop
 from eye import EyeId, EyeInfo, EyeInfoOrigin
 from intensity_based_openness import IntensityBasedOpeness
 from ellipse_based_pupil_dilation import EllipseBasedPupilDilation
@@ -343,20 +344,20 @@ class EyeProcessor(NextProcessingMixin):
             # (eye_frame). Show its visualizer that same input instead of the
             # cropped working image of the classical algorithms. The saved ROI is
             # left alone: selecting a non-NEXT tracker again restores its view.
-            preview_frame = eye_frame(
-                self.current_raw_frame,
-                self.settings.gui_setup_mode,
-                self.eye_id == EyeId.LEFT,
-                self.config.rotation_angle,
+            preview_frame = self._next_preview_frame()
+            preview_image = cv2.resize(
+                cv2.cvtColor(preview_frame, cv2.COLOR_BGR2GRAY), (150, 150), interpolation=cv2.INTER_AREA
             )
-            preview_image = cv2.cvtColor(preview_frame, cv2.COLOR_BGR2GRAY)
             # NEXT has no threshold image. Its old threshold panel was merely a
             # copy of the cropped working image, so keep both panels consistent
             # with the model input while NEXT is active.
             threshold_image = preview_image
-
-        preview_image = cv2.resize(preview_image, (150, 150), interpolation=cv2.INTER_AREA)
-        threshold_image = cv2.resize(threshold_image, (150, 150), interpolation=cv2.INTER_AREA)
+        else:
+            preview_image = cv2.resize(preview_image, (150, 150), interpolation=cv2.INTER_AREA)
+            if threshold_image is self.current_image_gray:
+                threshold_image = preview_image
+            else:
+                threshold_image = cv2.resize(threshold_image, (150, 150), interpolation=cv2.INTER_AREA)
         image_stack = np.concatenate((preview_image, threshold_image), axis=1)
 
         try:
@@ -394,13 +395,13 @@ class EyeProcessor(NextProcessingMixin):
             logger.warning("Could not save the auto-crop region", exc_info=True)
 
     def capture_crop_rotate_image(self):
-        self.ibo.change_roi(
-            {
-                "rotation_angle": self.config.rotation_angle,
-                "roi_window_x": self.config.roi_window_x,
-                "roi_window_y": self.config.roi_window_y,
-            }
-        )
+        roi_info = {
+            "rotation_angle": self.config.rotation_angle,
+            "roi_window_x": self.config.roi_window_x,
+            "roi_window_y": self.config.roi_window_y,
+        }
+        self.ibo.change_roi(roi_info)
+        self.ebpd.change_roi(roi_info)
         roi_x = self.config.roi_window_x
         roi_y = self.config.roi_window_y
         roi_w = self.config.roi_window_w
@@ -453,27 +454,23 @@ class EyeProcessor(NextProcessingMixin):
                 matrix = self._crop_matrix
                 fits_in_bounds = self._crop_fits_in_bounds
 
-            self.current_image_white = cv2.warpAffine(
-                self.current_image,
-                matrix,
-                (roi_w, roi_h),
-                borderMode=cv2.BORDER_CONSTANT,
-                borderValue=(255, 255, 255),
-            )
-
             if fits_in_bounds:
                 # crop is entirely within original image bounds so average color and white are identical
+                self.current_image_white = cv2.warpAffine(
+                    self.current_image,
+                    matrix,
+                    (roi_w, roi_h),
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=(255, 255, 255),
+                )
                 self.current_image = self.current_image_white
                 return True
 
             # image does not fit in bounds, so warp, calculate average color of covered pixels, and apply that to the outside region.
 
             # warp image with alpha (use fresh BGR frame; do not mutate the alpha-warp input across calls)
-            bgr = self.current_image
-            alpha = np.full(bgr.shape[:2], 255, dtype=np.uint8)
-            bgra = np.dstack((bgr, alpha))
-
-            self.current_image = cv2.warpAffine(
+            bgra = cv2.cvtColor(self.current_image, cv2.COLOR_BGR2BGRA)
+            warped = cv2.warpAffine(
                 bgra,
                 matrix,
                 (roi_w, roi_h),
@@ -481,20 +478,22 @@ class EyeProcessor(NextProcessingMixin):
                 borderValue=(0, 0, 0, 0),
             )
 
-            avg_color_per_row = np.average(self.current_image, axis=0)
-            avg_color = np.average(avg_color_per_row, axis=0)
+            avg_color = cv2.mean(warped)
             alpha_avg = float(avg_color[3])
             if alpha_avg < 1e-6:
                 ar, ag, ab = 0.0, 0.0, 0.0
             else:
-                avg_color_norm = avg_color[0:3] / alpha_avg
-                ar, ag, ab = np.clip(avg_color_norm, 0.0, 1.0)
+                ar, ag, ab = np.clip(np.asarray(avg_color[0:3]) / alpha_avg, 0.0, 1.0)
 
-            rgb_ch = self.current_image[:, :, :3]
-            inv_alpha_ch = 255 - self.current_image[:, :, 3]
-            self.current_image = rgb_ch + np.stack(
-                np.uint8([inv_alpha_ch * ar, inv_alpha_ch * ag, inv_alpha_ch * ab]),
-                axis=-1,
+            rgb_ch = np.ascontiguousarray(warped[:, :, :3])
+            inv_alpha_ch = 255 - warped[:, :, 3]
+            self.current_image_white = cv2.add(rgb_ch, cv2.merge((inv_alpha_ch, inv_alpha_ch, inv_alpha_ch)))
+            self.current_image = cv2.add(
+                rgb_ch,
+                np.stack(
+                    np.uint8([inv_alpha_ch * ar, inv_alpha_ch * ag, inv_alpha_ch * ab]),
+                    axis=-1,
+                ),
             )
 
             return True
@@ -579,6 +578,7 @@ class EyeProcessor(NextProcessingMixin):
 
     def UPDATE(self):
         self.current_algo = self.current_algorithm
+        next_frame = self._next_active or self.current_image_gray is _NEXT_GRAY_PLACEHOLDER
 
         # NEXT produces its own eyelid openness (already remapped against the
         # close/widen thresholds in NEXTM). The image-intensity BLINK/IBO
@@ -586,10 +586,10 @@ class EyeProcessor(NextProcessingMixin):
         # uncropped frame; feeding that here would overwrite the model's
         # calibrated eyelid with garbage. Skip them for NEXT, mirroring the
         # existing `not gui_NEXT` guard on the LEAP-lid block below.
-        if self.settings.gui_BLINK and not self._next_active:
+        if self.settings.gui_BLINK and not next_frame:
             self.eyeopen = BLINK(self)
 
-        if self.settings.gui_IBO and self.eyeopen != 0.0 and not self._next_active:
+        if self.settings.gui_IBO and self.eyeopen != 0.0 and not next_frame:
             # TODO: Separate RANSAC blink state from the shared eye openness guard.
             self.eyeopen = self.ibo.intense(
                 self.rawx,
@@ -607,7 +607,13 @@ class EyeProcessor(NextProcessingMixin):
             if self.bd_blink:
                 logger.debug("Blink detected")
 
-        if self.settings.gui_LEAP_lid and self.eyeopen != 0.0 and not self.settings.gui_LEAP and not self._next_active:
+        if (
+            self.settings.gui_LEAP_lid
+            and self.eyeopen != 0.0
+            and not self.settings.gui_LEAP
+            and not next_frame
+            and self.leap_runner is not None
+        ):
             (
                 self.current_image_gray,
                 leap_x,
@@ -706,7 +712,9 @@ class EyeProcessor(NextProcessingMixin):
         self.eyeopen = BLINK(self)
 
     def LEAPM(self):
-        self.thresh = self.current_image_gray.copy()
+        if self.leap_runner is None:
+            self.failed += 1
+            return
         (
             self.current_image_gray,
             leap_x,
@@ -722,7 +730,7 @@ class EyeProcessor(NextProcessingMixin):
             # No LEAP result yet (only before the very first inference): keep
             # the previous gaze and the neutral default lid instead of
             # reporting a fake blink and a corner gaze through cal_osc(0, 0).
-            self.thresh = self.current_image_gray.copy()
+            self.thresh = self.current_image_gray
             return
         self.rawx, self.rawy = leap_x, leap_y
         # Publish raw lid (pre-remap) so the settings UI visualizer can show
@@ -731,7 +739,7 @@ class EyeProcessor(NextProcessingMixin):
         if self.settings.gui_LEAP_lid:
             close_t, wide_t = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
             self.eyeopen = remap_leap_lid_openness(eyeopen, close_t, wide_t)
-        self.thresh = self.current_image_gray.copy()
+        self.thresh = self.current_image_gray
         self.out_x, self.out_y, self.avg_velocity = cal.cal_osc(self, self.rawx, self.rawy, self.angle)
 
     def DADDYM(self):
@@ -856,8 +864,8 @@ class EyeProcessor(NextProcessingMixin):
         return self.ahsf_detector
 
     def _rebuild_algorithm_slots(self) -> None:
-        """Rebuild _algorithm_slots from current settings. Called each frame so
-        algo changes take effect immediately without a thread restart. Runner
+        """Rebuild _algorithm_slots from current settings. Called whenever the
+        tracker settings change so algo changes take effect immediately without a thread restart. Runner
         objects lazy-init on first use and are freed when their algo is disabled."""
         algorithm_slots: list = [None] * 8
         enabled_algorithms = []
@@ -957,6 +965,35 @@ class EyeProcessor(NextProcessingMixin):
             algorithm_slots[idx] = algo
         self._algorithm_slots = algorithm_slots
 
+    def _algorithm_slots_key(self) -> tuple:
+        s = self.settings
+        return (
+            s.gui_AHRAC,
+            s.gui_AHSF,
+            s.gui_HSF,
+            s.gui_HSRAC,
+            s.gui_DADDY,
+            s.gui_NEXT,
+            s.gui_NEXT_BSB,
+            s.gui_LEAP,
+            s.gui_LEAP_lid,
+            s.gui_RANSAC3D,
+            s.gui_skip_autoradius,
+            s.gui_HSF_radius_left,
+            s.gui_HSF_radius_right,
+            variant_from_settings(s) if (s.gui_NEXT or s.gui_NEXT_BSB) else None,
+            bool(s.gui_use_gpu),
+        )
+
+    def _refresh_algorithm_slots(self) -> None:
+        key = self._algorithm_slots_key()
+        if key != getattr(self, "_algorithm_slots_cache_key", None):
+            self._rebuild_algorithm_slots()
+            self._algorithm_slots_cache_key = key
+
+    def _classical_slot_selected(self) -> bool:
+        return any(slot is not None and slot != self.NEXTM for slot in self._algorithm_slots)
+
     def _current_eyebrow(self) -> float:
         """Eyebrow value for EyeInfo. Only NEXT tracks eyebrows: NaN (no value)
         under the classical trackers."""
@@ -966,8 +1003,19 @@ class EyeProcessor(NextProcessingMixin):
         # Reset HSF runner on each thread start so a fresh runner is built from
         # current settings rather than inheriting stale state from a prior run.
         self.hsf_runner = None
+        self._algorithm_slots_cache_key = None
         self._last_frame_error_log = -1e9
+        try:
+            self._run_loop()
+        finally:
+            self._next_coord_cache = None
+            self._next_frame = None
+            if self.leap_runner is not None:
+                self.leap_runner.shutdown()
+                self.leap_runner = None
+                self._algorithm_slots_cache_key = None
 
+    def _run_loop(self):
         while True:
             if self.cancellation_event.is_set():
                 logger.info("Exiting tracking thread")
@@ -1017,6 +1065,8 @@ class EyeProcessor(NextProcessingMixin):
 
             if models_paused_for_recording.is_set():
                 continue  # data collection is recording on a Steam Frame
+            if not self._next_active and is_quest_source(self.config.capture_source):
+                continue  # a Quest pass has no picture: only NEXT can use it
 
             # Enforce tracking Hz limit
             max_hz = getattr(self.settings, "gui_max_tracking_speed", 0)
@@ -1073,7 +1123,9 @@ class EyeProcessor(NextProcessingMixin):
                     logger.info("Exiting tracking thread")
                     return
                 else:
-                    self._rebuild_algorithm_slots()
+                    self._refresh_algorithm_slots()
+                    if self.current_image_gray is _NEXT_GRAY_PLACEHOLDER and self._classical_slot_selected():
+                        continue
                     self.ALGOSELECT()
                     self.UPDATE()
                     self._record_tracking_metrics()

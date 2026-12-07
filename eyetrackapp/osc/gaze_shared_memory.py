@@ -121,7 +121,7 @@ class GazeSharedMemory:
             return False
         # A mapping a reader kept open from an earlier run may hold an odd seq.
         _, _, _, seq, _ = _HEADER.unpack_from(self._map, 0)
-        self._seq = (seq + 1) & ~1
+        self._seq = ((seq + 1) & ~1) & 0xFFFFFFFF
         self._count = 0
         _HEADER.pack_into(self._map, 0, MAGIC, VERSION, SIZE, self._seq, 0)
         logger.info("Gaze shared memory published at %s", WIN32_NAME if sys.platform == "win32" else POSIX_PATH)

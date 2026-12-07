@@ -80,6 +80,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         # Per-canvas state polled by _tick_viz to redraw + update readouts.
         # Items: (canvas, eye_id, close_var, widen_var, readout_label).
         self._viz = []
+        self._viz_items = {}
         self._viz_after_id = None
         self._manual_threshold_vars = ()
 
@@ -162,22 +163,20 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         self._viz.append((canvas, eye_id, close_var, widen_var, raw_readout, adj_readout))
         return wrap
 
-    def _redraw_viz(self, canvas, close_t, widen_t, raw):
-        canvas.delete("all")
+    def _create_viz_items(self, canvas) -> dict:
         h = _VIZ_H
         inner_left = _VIZ_PAD
         inner_right = _VIZ_W - _VIZ_PAD
-        close_x = self._viz_value_to_x(close_t)
-        widen_x = self._viz_value_to_x(widen_t)
         x_zero = self._viz_value_to_x(0.0)
         x_one = self._viz_value_to_x(1.0)
         bar_top = 4
         bar_bot = h - 12  # leave 12 px at bottom for "0" / "1" labels
 
-        # Base zones (closed / neutral / wide) spanning the full bar width.
-        canvas.create_rectangle(inner_left, bar_top, close_x, bar_bot, fill=color("blink_zone"), outline="")
-        canvas.create_rectangle(close_x, bar_top, widen_x, bar_bot, fill=color("panel"), outline="")
-        canvas.create_rectangle(widen_x, bar_top, inner_right, bar_bot, fill=color("wide_zone"), outline="")
+        ids = {
+            "zone_close": canvas.create_rectangle(0, 0, 0, 0, fill=color("blink_zone"), outline=""),
+            "zone_neutral": canvas.create_rectangle(0, 0, 0, 0, fill=color("panel"), outline=""),
+            "zone_wide": canvas.create_rectangle(0, 0, 0, 0, fill=color("wide_zone"), outline=""),
+        }
 
         # Overshoot overlays: distinct dark tint over the regions outside 0–1.
         canvas.create_rectangle(inner_left, bar_top, x_zero, bar_bot, fill=color("off_scale"), outline="")
@@ -196,16 +195,51 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             )
 
         # Threshold markers with grab-handle nubs, drawn on top of all zones.
-        canvas.create_line(close_x, 1, close_x, bar_bot, fill=color("blink_point"), width=3)
-        canvas.create_rectangle(close_x - 3, 0, close_x + 3, bar_top, fill=color("blink_point"), outline="")
-        canvas.create_line(widen_x, 1, widen_x, bar_bot, fill=color("wide_point"), width=3)
-        canvas.create_rectangle(widen_x - 3, 0, widen_x + 3, bar_top, fill=color("wide_point"), outline="")
+        ids["close_line"] = canvas.create_line(0, 0, 0, 0, fill=color("blink_point"), width=3)
+        ids["close_nub"] = canvas.create_rectangle(0, 0, 0, 0, fill=color("blink_point"), outline="")
+        ids["widen_line"] = canvas.create_line(0, 0, 0, 0, fill=color("wide_point"), width=3)
+        ids["widen_nub"] = canvas.create_rectangle(0, 0, 0, 0, fill=color("wide_point"), outline="")
 
         # Live raw lid indicator (yellow ▼ on top + thin vertical guide).
-        if raw is not None:
+        ids["live_marker"] = canvas.create_polygon(0, 0, 0, 0, 0, 0, fill=color("live"), outline="", state="hidden")
+        ids["live_line"] = canvas.create_line(0, 0, 0, 0, fill=color("live"), width=1, state="hidden")
+        return {"ids": ids, "key": None, "live_shown": False}
+
+    def _redraw_viz(self, canvas, close_t, widen_t, raw) -> bool:
+        state = self._viz_items.get(canvas)
+        if state is None:
+            state = self._viz_items[canvas] = self._create_viz_items(canvas)
+        key = (close_t, widen_t, raw)
+        if state["key"] == key:
+            return False
+        state["key"] = key
+        ids = state["ids"]
+        inner_left = _VIZ_PAD
+        inner_right = _VIZ_W - _VIZ_PAD
+        close_x = self._viz_value_to_x(close_t)
+        widen_x = self._viz_value_to_x(widen_t)
+        bar_top = 4
+        bar_bot = _VIZ_H - 12
+
+        canvas.coords(ids["zone_close"], inner_left, bar_top, close_x, bar_bot)
+        canvas.coords(ids["zone_neutral"], close_x, bar_top, widen_x, bar_bot)
+        canvas.coords(ids["zone_wide"], widen_x, bar_top, inner_right, bar_bot)
+        canvas.coords(ids["close_line"], close_x, 1, close_x, bar_bot)
+        canvas.coords(ids["close_nub"], close_x - 3, 0, close_x + 3, bar_top)
+        canvas.coords(ids["widen_line"], widen_x, 1, widen_x, bar_bot)
+        canvas.coords(ids["widen_nub"], widen_x - 3, 0, widen_x + 3, bar_top)
+
+        live_shown = raw is not None
+        if live_shown:
             rx = self._viz_value_to_x(raw)
-            canvas.create_polygon(rx - 4, 0, rx + 4, 0, rx, 7, fill=color("live"), outline="")
-            canvas.create_line(rx, 6, rx, bar_bot, fill=color("live"), width=1)
+            canvas.coords(ids["live_marker"], rx - 4, 0, rx + 4, 0, rx, 7)
+            canvas.coords(ids["live_line"], rx, 6, rx, bar_bot)
+        if live_shown != state["live_shown"]:
+            state["live_shown"] = live_shown
+            live_state = "normal" if live_shown else "hidden"
+            canvas.itemconfigure(ids["live_marker"], state=live_state)
+            canvas.itemconfigure(ids["live_line"], state=live_state)
+        return True
 
     def _tick_viz(self):
         if not self._viz:
@@ -224,7 +258,8 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             close_t = self._safe_float(close_var, 0.1)
             widen_t = self._safe_float(widen_var, 0.9)
             raw = _get_runtime_value(f"raw_lid_{eye_id}", None)
-            self._redraw_viz(canvas, close_t, widen_t, raw)
+            if not self._redraw_viz(canvas, close_t, widen_t, raw):
+                continue
             if raw is not None:
                 adj = remap_leap_lid_openness(raw, close_t, widen_t)
                 raw_readout.config(text=tr("algo_blink.readout_raw", value=f"{raw:.2f}"))

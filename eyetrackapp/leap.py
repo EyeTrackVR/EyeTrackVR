@@ -227,27 +227,36 @@ class LEAP_C:
     def shutdown(self):
         """Stop the inference worker threads so swapping algorithms doesn't
         leak a blocked thread (plus its ONNX session references) per swap."""
-        for q in self.queues:
-            try:
-                # Workers drain their queue continuously, so a short blocking
-                # put is enough to get the sentinel in behind any queued frame.
-                q.put(None, timeout=1)
-            except Full:
-                logger.warning("LEAP worker queue full during shutdown; thread may leak")
-        deadline = time.time() + 2.0
-        for thread in self.threads:
-            # A worker can be blocked publishing a result nobody will read
-            # anymore (output_queue.put is blocking and maxsize=1), so keep
-            # draining outputs while we wait or it never reaches the sentinel.
-            while thread.is_alive() and time.time() < deadline:
+        deadline = time.monotonic() + 2.0
+        pending = list(self.queues)
+        while pending and time.monotonic() < deadline:
+            self._drain(self.output_queue)
+            for q in list(pending):
+                self._drain(q)
                 try:
-                    self.output_queue.get_nowait()
-                except Empty:
+                    q.put_nowait(None)
+                    pending.remove(q)
+                except Full:
                     pass
+            if pending:
+                time.sleep(0.01)
+        if pending:
+            logger.warning("LEAP worker queue full during shutdown; thread may leak")
+        for thread in self.threads:
+            while thread.is_alive() and time.monotonic() < deadline:
+                self._drain(self.output_queue)
                 thread.join(timeout=0.05)
             if thread.is_alive():
                 logger.warning("LEAP worker %s did not exit cleanly", thread.name)
         self.threads = []
+
+    @staticmethod
+    def _drain(q):
+        while True:
+            try:
+                q.get_nowait()
+            except Empty:
+                return
 
     def leap_run(self):
         img_height, img_width = self.current_image_gray_clean.shape[:2]

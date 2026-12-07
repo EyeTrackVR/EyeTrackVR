@@ -124,11 +124,11 @@ def test_closed_eye_borrows_open_eye_and_blink_sends_nothing(two_eye_config):
     assert sent == [pytest.approx(WIRE(p, y, p, y))] * 2
 
 
-def test_inverted_eyelid_setting_is_respected(two_eye_config):
+def test_inverted_eyelid_output_does_not_close_foveation_gaze(two_eye_config):
     two_eye_config.settings.osc_invert_eye_close = True
-    # blink=1.0 means closed under inversion.
     _, sent = _run(two_eye_config, [_eye_msg(EyeId.LEFT, x=0.4, blink=1.0)])
-    assert sent == []
+    p, y = _expected(0.4, 0.0, two_eye_config.settings)
+    assert sent == [pytest.approx(WIRE(p, y, p, y))]
 
 
 def test_non_finite_gaze_is_not_sent(main_config_v2_params):

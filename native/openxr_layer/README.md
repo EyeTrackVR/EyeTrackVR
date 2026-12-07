@@ -26,6 +26,7 @@ build/openxr_layer/tests/gaze_probe 20 --direct <layer library> <fake_runtime li
 | Variable | Effect |
 |---|---|
 | `ETVR_PROBE_QVF=1` | probe uses gaze the way QVF does |
+| `ETVR_PROBE_LAYER_TWICE=1` | `--direct` puts the layer in the chain twice |
 | `FAKE_RUNTIME_EYE_GAZE=1` / `unsupported` | fake runtime with working / unsupported eye gaze |
 | `ETVR_GAZE_LAYER_FORCE=1` | serve EyeTrackVR's gaze even if the runtime has its own |
 | `ETVR_GAZE_LAYER_NO_STATUS=1` | no status reports |

@@ -79,7 +79,6 @@ SINGLE_OPEN = {
         (V2 + "EyeSquintRight", 0.0),
         (V2 + "EyeSquint", 0.0),
         (V2 + "EyeLid", 1.0),
-        (V2 + "EyeLid", 1.0),
     ],
     "native": [
         (CLOSED, 0.0),
@@ -95,45 +94,44 @@ def test_single_eye_sends_both_eyes_from_one_camera(main_config, mode, eye_id):
     assert sent == SINGLE_OPEN[mode]
 
 
-def _mirrored(mode, lid):
-    """Dual-eye mode, first frame: only the right eye (x=0, y=0, dilation=1) has
-    reported, so it is mirrored to both eyes until the left one shows up."""
+def _mirrored(mode, lid, x=0, y=0, dilation=1, squeeze=0.0):
+    """Dual-eye mode, first frame: only the right eye (x=0, y=0, dilation=1 by
+    default) has reported, so it is mirrored to both eyes until the left one shows up."""
     if mode == "v1":
         return [
-            (V1 + "LeftEyeX", 0),
-            (V1 + "RightEyeX", 0),
-            (V1 + "EyesY", 0),
-            (V1 + "EyesDilation", 1),
+            (V1 + "LeftEyeX", x),
+            (V1 + "RightEyeX", x),
+            (V1 + "EyesY", y),
+            (V1 + "EyesDilation", dilation),
             (V1 + "LeftEyeLidExpandedSqueeze", lid),
             (V1 + "RightEyeLidExpandedSqueeze", lid),
         ]
     if mode == "v2":
         return [
-            (V2 + "EyeX", 0),
-            (V2 + "EyeY", 0),
-            (V2 + "PupilDilation", 1),
-            (V2 + "CheekSquintLeft", 0.0),
-            (V2 + "CheekSquintRight", 0.0),
-            (V2 + "EyeSquintLeft", 0.0),
-            (V2 + "EyeSquintRight", 0.0),
-            (V2 + "EyeSquint", 0.0),
-            (V2 + "EyeLid", lid),
+            (V2 + "EyeX", x),
+            (V2 + "EyeY", y),
+            (V2 + "PupilDilation", dilation),
+            (V2 + "CheekSquintLeft", squeeze),
+            (V2 + "CheekSquintRight", squeeze),
+            (V2 + "EyeSquintLeft", squeeze),
+            (V2 + "EyeSquintRight", squeeze),
+            (V2 + "EyeSquint", squeeze),
             (V2 + "EyeLid", lid),
             # ... and the per-eye parameters a two-eye avatar reads.
-            (V2 + "EyeLeftX", 0),
-            (V2 + "EyeLeftY", 0),
-            (V2 + "EyeRightX", 0),
-            (V2 + "EyeRightY", 0),
+            (V2 + "EyeLeftX", x),
+            (V2 + "EyeLeftY", y),
+            (V2 + "EyeRightX", x),
+            (V2 + "EyeRightY", y),
             (V2 + "EyeLidLeft", lid),
             (V2 + "EyeLidRight", lid),
         ]
     # native: a closed eye goes out as its 5x burst. 0.75 is normally open (0 closed).
     closed = [(CLOSED, 1.0)] * 5 if lid == 0.0 else [(CLOSED, max(0.0, 1.0 - lid / 0.75))]
-    return closed + [(VEC, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0])]
+    return closed + [(VEC, [float(x), float(y), 1.0, float(x), float(y), 1.0])]
 
 
 # Dual-eye: right (id 0) open, then left (id 1) half closed. Each table is the
-# mirrored first frame plus what the left eye's frame adds.
+# mirrored first frame plus what the left eye's frame changes.
 DUAL_EYES = [
     eye_msg(EyeId.RIGHT, x=0, y=0, blink=1, pupil_dilation=1),
     eye_msg(EyeId.LEFT, x=10, y=5, blink=0.5, pupil_dilation=1),
@@ -151,10 +149,7 @@ DUAL = {
         (V2 + "EyeLidLeft", 0.5),
         (V2 + "EyeLeftX", 10),
         (V2 + "EyeLeftY", 5),
-        (V2 + "CheekSquintLeft", 0.0),
-        (V2 + "EyeSquintLeft", 0.0),
         (V2 + "PupilDilation", 1.0),
-        (V2 + "EyeSquint", 0.0),
     ],
     # Dual-eye native blink is the average of both eyes: (1.0 + 0.5) / 2 = 0.75,
     # normally open on the lid scale, so nothing closed.
@@ -162,34 +157,31 @@ DUAL = {
 }
 
 # Dual-eye, both closed (binary blink): once both eyes report, a closed eye goes
-# out as a 5x burst plus its per-frame send.
+# out as a 5x burst, which stands in for its per-frame send.
 DUAL_CLOSED_EYES = [
     eye_msg(EyeId.RIGHT, x=0, y=0, blink=0, pupil_dilation=1),
     eye_msg(EyeId.LEFT, x=10, y=5, blink=0, pupil_dilation=1),
 ]
 DUAL_CLOSED = {
     "v1": _mirrored("v1", 0.0)
-    + [(V1 + "LeftEyeLidExpandedSqueeze", 0.0)] * 6
+    + [(V1 + "LeftEyeLidExpandedSqueeze", 0.0)] * 5
     + [(V1 + "LeftEyeX", 10), (V1 + "EyesY", 2.5), (V1 + "EyesDilation", 1.0)],
     "v2": _mirrored("v2", 0.0)
-    + [(V2 + "EyeLidLeft", 0.0)] * 6
+    + [(V2 + "EyeLidLeft", 0.0)] * 5
     + [
         (V2 + "EyeLeftX", 10),
         (V2 + "EyeLeftY", 5),
-        (V2 + "CheekSquintLeft", 0.0),
-        (V2 + "EyeSquintLeft", 0.0),
         (V2 + "PupilDilation", 1.0),
-        (V2 + "EyeSquint", 0.0),
     ],
     "native": _mirrored("native", 0.0) + [(CLOSED, 1.0)] * 6 + [(VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
 }
 
 # Outer-side falloff on: when the other eye is closed too, both lids are resent.
-_FALLOFF_V1 = [(V1 + "RightEyeLidExpandedSqueeze", 0.0), (V1 + "LeftEyeLidExpandedSqueeze", 0.0)]
-_FALLOFF_V2 = [(V2 + "EyeLidRight", 0.0), (V2 + "EyeLidLeft", 0.0)]
+_FALLOFF_V1 = [(V1 + "LeftEyeLidExpandedSqueeze", 0.0), (V1 + "RightEyeLidExpandedSqueeze", 0.0)]
+_FALLOFF_V2 = [(V2 + "EyeLidLeft", 0.0), (V2 + "EyeLidRight", 0.0)]
 DUAL_CLOSED_FALLOFF = {
     "v1": DUAL_CLOSED["v1"][:-3] + _FALLOFF_V1 + DUAL_CLOSED["v1"][-3:],
-    "v2": DUAL_CLOSED["v2"][:-6] + _FALLOFF_V2 + DUAL_CLOSED["v2"][-6:],
+    "v2": DUAL_CLOSED["v2"][:-3] + _FALLOFF_V2 + DUAL_CLOSED["v2"][-3:],
     "native": _mirrored("native", 0.0) + [(CLOSED, 1.0)] * 7 + [(VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
 }
 
@@ -211,15 +203,26 @@ def test_dual_eye_output(main_config, mode, messages, table, falloff):
 @pytest.mark.parametrize("mode", ["v1", "v2", "native"])
 def test_dual_eye_mirrors_the_only_reporting_eye_every_frame(main_config, mode):
     """Two cameras configured, one never delivers: the working eye keeps driving both."""
+    samples = [(0.0, 0.0, 1.0, 1, 0.0), (0.25, -0.5, 0.9, 2, 0.1), (-0.5, 0.25, 0.8, 3, 0.2)]
+    frames = [
+        eye_msg(EyeId.RIGHT, x=x, y=y, blink=lid, pupil_dilation=dilation, squeeze=squeeze)
+        for x, y, lid, dilation, squeeze in samples
+    ]
+    expected = [sent for sample in samples for sent in _mirrored(mode, sample[2], *sample[:2], *sample[3:])]
+    assert _sent(main_config, mode, EyeId.BOTH, frames) == expected
+
+
+@pytest.mark.parametrize("mode", ["v1", "v2"])
+def test_unchanged_avatar_parameters_are_not_resent(main_config, mode):
     frame = eye_msg(EyeId.RIGHT, x=0, y=0, blink=1, pupil_dilation=1)
-    assert _sent(main_config, mode, EyeId.BOTH, [frame] * 3) == _mirrored(mode, 1.0) * 3
+    assert _sent(main_config, mode, EyeId.BOTH, [frame] * 3) == _mirrored(mode, 1.0)
 
 
 @pytest.mark.parametrize(
     "mode, lids",
     [
         ("v1", [V1 + "LeftEyeLidExpandedSqueeze", V1 + "RightEyeLidExpandedSqueeze"]),
-        ("v2", [V2 + "EyeLid", V2 + "EyeLid"]),
+        ("v2", [V2 + "EyeLid"]),
     ],
     ids=["v1", "v2"],
 )
@@ -314,15 +317,30 @@ def test_dual_eye_burst_is_rate_limited_per_eye(main_config_v2_params, clock):
     clock.now += BLINK_BURST_INTERVAL_S * 2
     client.messages.clear()
     send(EyeId.RIGHT)
-    assert _count(client, right) == 6  # burst + the per-frame send
+    assert _count(client, right) == 5  # the burst stands in for the per-frame send
     clock.now += BLINK_BURST_INTERVAL_S / 2
     send(EyeId.RIGHT)
-    assert _count(client, right) == 1  # still closed, inside the interval: no burst
+    assert _count(client, right) == 0  # still closed, inside the interval: no burst, nothing changed
     send(EyeId.LEFT)  # the other eye has its own timer
-    assert _count(client, V2 + "EyeLidLeft") == 6
+    assert _count(client, V2 + "EyeLidLeft") == 5
     clock.now += BLINK_BURST_INTERVAL_S
     send(EyeId.RIGHT)
-    assert _count(client, right) == 6
+    assert _count(client, right) == 5
+
+
+def test_unchanged_avatar_parameter_is_resent_once_stale(main_config_v2_params, clock):
+    main_config_v2_params.eye_display_id = EyeId.RIGHT
+    sender, client = VRChatOSCSender(), SimpleUDPClientMock("127.0.0.1", 9000)
+
+    def send():
+        sender.output_osc_info(eye_msg(EyeId.RIGHT), client, main_config_v2_params, main_config_v2_params.settings)
+        return _count(client, V2 + "EyeLid")
+
+    assert send() == 1
+    clock.now += vrchat_osc_sender.RESEND_INTERVAL_S / 2
+    assert send() == 0
+    clock.now += vrchat_osc_sender.RESEND_INTERVAL_S
+    assert send() == 1
 
 
 def test_native_single_eye_closed_sends_every_frame_and_bursts_rarely(main_config_native_params, clock):
@@ -462,7 +480,7 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
     elif mode == "v2":
         assert values(V2 + "EyeX") == [[0.25]]
         assert values(V2 + "EyeY") == [[0.5], [-0.5]]
-        assert values(V2 + "EyeLid") == [[0.75], [0.75]]
+        assert values(V2 + "EyeLid") == [[0.75]]
         assert values(V2 + "EyeSquint")[-1] == [0.5]
         assert values(V2 + "PupilDilation") == [[1]]
     elif mode == "native":

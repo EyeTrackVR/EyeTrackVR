@@ -89,6 +89,8 @@ from config import EyeTrackConfig
 from eye import EyeId
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE, is_frame_capture_source, is_steam_frame
 from localization import init_localization, tr
+import quest_link
+from quest_link import discover_quest_sources
 from settings.vrcft_module_settings import VRCFTSettingsWidget
 from settings.general_settings_widget import SettingsWidget
 from settings.algo_settings_widget import AlgoSettingsWidget
@@ -297,8 +299,10 @@ def main():
         config=config,
     )
     config.register_listener_callback(osc_manager.update)
-    config.register_listener_callback(eyes[0].on_config_update)
-    config.register_listener_callback(eyes[1].on_config_update)
+    if config.settings.gui_quest_link:
+        quest_link.start(config)
+    config.register_listener_callback(eyes[0].on_config_update, eye_id=eyes[0].eye_id)
+    config.register_listener_callback(eyes[1].on_config_update, eye_id=eyes[1].eye_id)
 
     osc_manager.register_setting_listeners(
         "gui_osc_recenter_address",
@@ -307,6 +311,8 @@ def main():
             eyes[1].osc_recenter_eyes,
         ],
     )
+
+    osc_recalibrate_pending = threading.Event()
 
     def _osc_recalibrate(osc_message: OSCMessage):
         """Route the in-VR recalibrate trigger the same way as the GUI's
@@ -339,9 +345,7 @@ def main():
                 "on-screen calibration."
             )
             return
-        for eye in eyes:
-            if eye.started():
-                eye.recalibrate_eyes()
+        osc_recalibrate_pending.set()
 
     osc_manager.register_setting_listeners(
         "gui_osc_recalibrate_address",
@@ -444,6 +448,8 @@ def main():
                 initial_mode = "frame"
             self.mode_var = tk.StringVar(value=initial_mode)
             self._last_camera_tracking_key = None
+            self._grow_layout_key = None
+            self._grow_checks_left = 0
             self._timer_high_res = False
             self._nav_teardown_seq = 0
             # Maps the friendly display label shown in the camera dropdown to
@@ -451,6 +457,7 @@ def main():
             # ``"OBS Virtual Camera"`` → ``"uvc:OBS Virtual Camera@\\?\..."``).
             # Populated by scan_sources; consulted by _normalize_camera_input.
             self._source_display_map: dict[str, str] = {}
+            self._scan_generation = 0
 
             nav = ttk.Frame(self.root)
             self._nav = nav
@@ -963,6 +970,18 @@ def main():
             h = max(self.root.winfo_reqheight(), min_h)
             self.root.geometry(f"{w}x{h}")
 
+        def _maybe_grow_to_fit(self):
+            key = tuple(
+                (eye.started(), eye.in_roi_mode, eye._debug_image_visible, eye._last_roi_padded_size)
+                for eye in eyes
+            )
+            if key != self._grow_layout_key:
+                self._grow_layout_key = key
+                self._grow_checks_left = 10
+            if self._grow_checks_left > 0:
+                self._grow_checks_left -= 1
+                self._grow_to_fit()
+
         def _grow_to_fit(self):
             """Widen the window when the Tracking page needs more room than it has:
             cropping mode and the ET debug images make the eye panels wider than
@@ -1101,6 +1120,9 @@ def main():
             """on_update(source_map, done), if given, runs on the Tk thread after each partial result."""
             # A scan is a request for the devices plugged in now, not the cached list.
             invalidate_uvc_camera_cache(force=True)
+            self._scan_generation += 1
+            generation = self._scan_generation
+            finished = [False]
 
             def _scan():
                 # Results dict: None means that source is still in-flight.
@@ -1111,6 +1133,15 @@ def main():
                 }
 
                 def _apply_partial():
+                    if finished[0]:
+                        return
+                    pending = [k for k, v in results.items() if v is None]
+                    if generation != self._scan_generation:
+                        if not pending:
+                            finished[0] = True
+                            if on_update is not None:
+                                on_update(dict(self._source_display_map), True)
+                        return
                     uvc_cams = results["uvc"] or []
                     mdns_values = results["mdns"] or []
                     serial_pairs = results["serial"] or []
@@ -1162,14 +1193,15 @@ def main():
                         if cur in encoded_to_label:
                             var.set(encoded_to_label[cur])
 
-                    pending = [k for k, v in results.items() if v is None]
+                    if not pending:
+                        finished[0] = True
                     if on_update is not None:
                         on_update(dict(source_map), not pending)
 
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futures = {
                         pool.submit(list_uvc_cameras): "uvc",
-                        pool.submit(discover_etvr_mdns_sources): "mdns",
+                        pool.submit(lambda: discover_quest_sources() + discover_etvr_mdns_sources()): "mdns",
                         # Configured ports are skipped: on Linux/macOS a probe
                         # would share the live tracker port and steal its bytes.
                         pool.submit(
@@ -1186,7 +1218,10 @@ def main():
                             results[key] = fut.result()
                         except Exception:
                             results[key] = []
-                        self.root.after(0, _apply_partial)
+                        try:
+                            self.root.after(0, _apply_partial)
+                        except (tk.TclError, RuntimeError):
+                            return
 
             threading.Thread(target=_scan, daemon=True).start()
 
@@ -1219,6 +1254,12 @@ def main():
                     self._timer_high_res = False
 
         def apply_camera_inputs(self):
+            saved_state = (
+                config.left_eye.capture_source,
+                config.right_eye.capture_source,
+                config.settings.tracker_single_eye,
+                config.eye_display_id,
+            )
             left_source = self._normalize_camera_input(self.left_camera_var.get())
             if self.mode_var.get() == "bigscreen":
                 right_source = left_source
@@ -1287,7 +1328,13 @@ def main():
                 config.settings.tracker_single_eye = 0
                 config.eye_display_id = EyeId.BOTH
 
-            config.save()
+            if saved_state != (
+                config.left_eye.capture_source,
+                config.right_eye.capture_source,
+                config.settings.tracker_single_eye,
+                config.eye_display_id,
+            ):
+                config.save()
             self._sync_timer_resolution()
 
         def _page_frame(self, page_name: str):
@@ -1771,6 +1818,11 @@ def main():
 
         def _tick_body(self):
             """One UI frame. Returns the delay to the next tick, or None after shutdown."""
+            if osc_recalibrate_pending.is_set():
+                osc_recalibrate_pending.clear()
+                for eye in eyes:
+                    if eye.started():
+                        eye.recalibrate_eyes()
             if openvr_service is not None:
                 try:
                     quit_requested = openvr_service.poll_quit_event()
@@ -1801,7 +1853,7 @@ def main():
                     self._sync_next_refine_buttons()
                     self._sync_gaze_preview_button()
                     self._sync_range_check_button()
-                    self._grow_to_fit()
+                    self._maybe_grow_to_fit()
             else:
                 if not self.focus_paused:
                     self.focus_paused = True
@@ -1851,6 +1903,22 @@ def main():
                         setting.flush_pending_save()
                     except Exception:
                         logger.exception("Could not save pending settings on exit")
+                eye_save_pending = False
+                for eye in eyes:
+                    after_id = eye._config_save_after_id
+                    if after_id is None:
+                        continue
+                    eye._config_save_after_id = None
+                    eye_save_pending = True
+                    try:
+                        self.root.after_cancel(after_id)
+                    except tk.TclError:
+                        pass
+                if eye_save_pending:
+                    try:
+                        config.save()
+                    except Exception:
+                        logger.exception("Could not save pending camera settings on exit")
                 # Signal every eye before joining any of them.  A dead HTTP camera
                 # can leave FFmpeg inside its native open timeout, and the old
                 # sequential five-second joins made Tk look hung (up to ten seconds

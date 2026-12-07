@@ -46,6 +46,10 @@ from camera_enum import (
     serial_port_key,
 )
 from frame_eye import frame_eye_service, frame_source_eye, is_frame_capture_source
+import quest_link
+from quest_link import is_quest_source
+import quest_stream
+from quest_stream import is_quest_stream_source
 
 WAIT_TIME = 0.1
 # Wireless trackers that lose power or Wi-Fi send no TCP reset: give up after these.
@@ -147,7 +151,8 @@ class Camera:
         self.camera_address = config.capture_source
         self.camera_status_outgoing = camera_status_outgoing
         self.camera_output_outgoing = camera_output_outgoing
-        self._extra_output_queues: list[queue.Queue] = []
+        self._extra_output_queues: tuple[queue.Queue, ...] = ()
+        self._extra_output_lock = threading.Lock()
         self.capture_event = capture_event
         self.cancellation_event = cancellation_event
         self.current_capture_source = config.capture_source
@@ -201,15 +206,18 @@ class Camera:
 
     def set_extra_output_queues(self, queues: list["queue.Queue"] | None) -> None:
         """Duplicate each captured frame into these queues (BGR numpy frames). Used for dual-eye same physical camera."""
-        self._extra_output_queues = list(queues) if queues else []
+        with self._extra_output_lock:
+            self._extra_output_queues = tuple(queues) if queues else ()
 
     def add_extra_output_queue(self, q: "queue.Queue") -> None:
-        if q not in self._extra_output_queues:
-            self._extra_output_queues.append(q)
+        with self._extra_output_lock:
+            if q not in self._extra_output_queues:
+                self._extra_output_queues = (*self._extra_output_queues, q)
 
     def remove_extra_output_queue(self, q: "queue.Queue") -> None:
-        if q in self._extra_output_queues:
-            self._extra_output_queues.remove(q)
+        with self._extra_output_lock:
+            if q in self._extra_output_queues:
+                self._extra_output_queues = tuple(x for x in self._extra_output_queues if x is not q)
 
     def _is_local_file_video_cached(self, capture_source) -> bool:
         key = capture_source
@@ -336,7 +344,7 @@ class Camera:
         does NOT contribute an fps sample, which avoids polluting the MA with a
         multi-second gap between camera init and the first frame.
         """
-        current_time = time.time()
+        current_time = time.monotonic()
         if self.last_frame_time > 0.0:
             delta = current_time - self.last_frame_time
             if delta > 0:
@@ -368,6 +376,52 @@ class Camera:
             if new_source is not None and new_source != "":
                 source_changed = new_source != self.current_capture_source
                 addr = str(new_source)
+                if is_quest_source(addr):
+                    # The Quest runs the model and sends its passes (quest_link): no pictures here.
+                    if source_changed:
+                        self._release_cv2_camera()
+                        self._close_serial_connection()
+                        self._close_frame_eye()
+                        self._reset_frame_stats()
+                        self.current_capture_source = new_source
+                        self._quest_seq = None
+                    # One blank frame per pass ticks the tracker, which takes the
+                    # pass itself from quest_next.
+                    quest_pass = quest_link.wait_pass(getattr(self, "_quest_seq", None), 0.25)
+                    if quest_pass is None:
+                        self.camera_status = CameraState.CONNECTING
+                        continue
+                    self._quest_seq = quest_pass.seq
+                    self.camera_status = CameraState.CONNECTED
+                    self._update_frame_rate(0)
+                    self.frame_number += 1
+                    self.push_image_to_queue(quest_link.BLANK_FRAME, self.frame_number, self.fps, quest_pass.ts)
+                    continue
+                if is_quest_stream_source(addr):
+                    # The Quest's own cameras, over quest_stream's one connection for both eyes.
+                    if source_changed:
+                        self._release_cv2_camera()
+                        self._close_serial_connection()
+                        self._close_frame_eye()
+                        self._reset_frame_stats()
+                        self.current_capture_source = new_source
+                        self._quest_stream_count = None
+                    item = quest_stream.latest(
+                        quest_stream.stream_side(addr), getattr(self, "_quest_stream_count", None), 0.25
+                    )
+                    if item is None:
+                        self.camera_status = CameraState.CONNECTING
+                        continue
+                    jpeg, self._quest_stream_count, capture_ts = item
+                    gray = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+                    if gray is None:
+                        continue
+                    self.camera_status = CameraState.CONNECTED
+                    self._update_frame_rate(len(jpeg))
+                    self.frame_number += 1
+                    # The Quest's capture time: both eyes keep their real spacing (see quest_stream).
+                    self.push_image_to_queue(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), self.frame_number, self.fps, capture_ts)
+                    continue
                 if is_frame_capture_source(addr):
                     # The shared Frame eye service reconnects on its own; this
                     # thread only (re)subscribes when the source changes.
@@ -567,8 +621,10 @@ class Camera:
                 continue
             if self.config.capture_source is not None:
                 addr = str(self.current_capture_source)
+                owns_status = False
                 if self._frame_eye is not None:
                     self.get_frame_eye_picture(True)
+                    owns_status = True
                 elif is_frame_capture_source(addr):
                     # Bad frame:// address; already logged, wait for a fix in the GUI.
                     self.cancellation_event.wait(WAIT_TIME)
@@ -578,7 +634,8 @@ class Camera:
                 else:
                     self.get_cv2_camera_picture(True)
                 if self.camera_status != CameraState.DISCONNECTED:
-                    self.camera_status = CameraState.CONNECTED
+                    if not owns_status:
+                        self.camera_status = CameraState.CONNECTED
                     self._retry_log_backoff = 0.0
                     self._reset_network_reconnect_backoff()
 
@@ -593,7 +650,7 @@ class Camera:
             throttle_source = is_file_video
             if should_push and throttle_source:
                 # Local files still need a fast-path cap.
-                now = time.time()
+                now = time.monotonic()
                 last = self._last_cv_cap_frame_time
                 if last > 0.0:
                     wait = _FAST_CAPTURE_MIN_INTERVAL - (now - last)
@@ -614,7 +671,7 @@ class Camera:
                 new_height = int(680 / aspect_ratio)
                 image = cv2.resize(image, (680, new_height))
             if should_push and throttle_source:
-                self._last_cv_cap_frame_time = time.time()
+                self._last_cv_cap_frame_time = time.monotonic()
             if is_http or not is_file_video:
                 # Live streams have no meaningful seek position. Avoid asking
                 # their backend for CAP_PROP_POS_FRAMES on every frame and
@@ -678,6 +735,8 @@ class Camera:
             waiting = self.serial_connection.in_waiting
         except Exception:
             waiting = 0
+        if not isinstance(self.buffer, bytearray):
+            self.buffer = bytearray(self.buffer)
         if waiting > 0:
             self.buffer += self.serial_connection.read(min(waiting, 4096))
 
@@ -685,10 +744,10 @@ class Camera:
         if beg == -1:
             if len(self.buffer) > _SERIAL_MAX_BUFFER_BYTES:
                 logger.warning("Serial buffer overrun without JPEG SOI; discarding.")
-                self.buffer = b""
+                self.buffer = bytearray()
             return -1, -1
         if beg > 0:
-            self.buffer = self.buffer[beg:]
+            del self.buffer[:beg]
             beg = 0
 
         # SOI is in hand – now block for the rest of the frame (EOI).
@@ -702,13 +761,18 @@ class Camera:
                 return -1, -1
             if time.monotonic() > deadline:
                 logger.warning("Serial: timed out waiting for JPEG EOI; resyncing.")
-                self.buffer = b""
+                self.buffer = bytearray()
                 return -1, -1
-            self.buffer += self.serial_connection.read(4096)
-            end = self.buffer.find(b"\xff\xd9")
+            try:
+                waiting = self.serial_connection.in_waiting
+            except Exception:
+                waiting = 0
+            prev_len = len(self.buffer)
+            self.buffer += self.serial_connection.read(max(1, min(waiting, 4096)))
+            end = self.buffer.find(b"\xff\xd9", max(0, prev_len - 1))
             if len(self.buffer) > _SERIAL_MAX_BUFFER_BYTES:
                 logger.warning("Serial buffer overrun without JPEG EOI; discarding.")
-                self.buffer = b""
+                self.buffer = bytearray()
                 return -1, -1
         return beg, end
 
@@ -716,8 +780,8 @@ class Camera:
         beg, end = self.get_next_packet_bounds()
         if beg < 0 or end < 0:
             return None
-        jpeg = self.buffer[beg : end + 2]
-        self.buffer = self.buffer[end + 2 :]
+        jpeg = bytes(self.buffer[beg : end + 2])
+        del self.buffer[: end + 2]
         return jpeg
 
     def get_serial_camera_picture(self, should_push):

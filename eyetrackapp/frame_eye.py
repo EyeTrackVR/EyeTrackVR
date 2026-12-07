@@ -333,6 +333,15 @@ class DspClient:
         off = lay.ctrl_base + getattr(lay, EYE_RINGS[eye].ring) + idx * lay.slot_stride
         return self._data[off : off + lay.width * lay.height]
 
+    def frame_view(self, eye: str, idx: int):
+        import numpy as np
+
+        lay = self.layout
+        off = lay.ctrl_base + getattr(lay, EYE_RINGS[eye].ring) + idx * lay.slot_stride
+        return np.frombuffer(self._data, dtype=np.uint8, count=lay.width * lay.height, offset=off).reshape(
+            lay.height, lay.width
+        )
+
     def drain(self) -> int:
         """Read and drop any messages; unread ones fill the socket and upset the
         service. Raises ConnectionError once the service has closed the socket."""
@@ -387,6 +396,7 @@ class FrameEyeService:
         self._client_factory = client_factory
         self._clock = clock
         self._cond = threading.Condition()
+        self._lifecycle = threading.Lock()
         self._subscribers = 0
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -403,23 +413,30 @@ class FrameEyeService:
         self.eye_tracking_off = False  # ...because it's turned off in SteamVR settings
 
     def subscribe(self) -> None:
-        with self._cond:
-            self._subscribers += 1
-            if self._thread is None or not self._thread.is_alive():
-                self._stop.clear()
-                self._thread = threading.Thread(target=self._run, name="frame-eye", daemon=True)
+        with self._lifecycle:
+            with self._cond:
+                self._subscribers += 1
+                thread = self._thread
+                if thread is not None and thread.is_alive() and not self._stop.is_set():
+                    return
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=2.0)
+            with self._cond:
+                stop = self._stop = threading.Event()
+                self._thread = threading.Thread(target=self._run, args=(stop,), name="frame-eye", daemon=True)
                 self._thread.start()
 
     def unsubscribe(self) -> None:
-        with self._cond:
-            self._subscribers = max(0, self._subscribers - 1)
-            if self._subscribers:
-                return
-            self._stop.set()
-            thread = self._thread
-            self._cond.notify_all()
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=2.0)
+        with self._lifecycle:
+            with self._cond:
+                self._subscribers = max(0, self._subscribers - 1)
+                if self._subscribers:
+                    return
+                self._stop.set()
+                thread = self._thread
+                self._cond.notify_all()
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=2.0)
 
     def latest(self, eye: str, after_seq: int, timeout: float):
         """Newest ``(gray_image, seq, timestamp)`` for ``eye`` newer than ``after_seq``,
@@ -446,10 +463,14 @@ class FrameEyeService:
         self._pair_eyes = {eye}
         return now
 
-    def _publish(self, eye: str, frame: bytes, layout: Layout) -> None:
+    def _publish(self, eye: str, frame, layout: Layout) -> None:
+        import cv2
         import numpy as np
 
-        img = np.frombuffer(frame, dtype=np.uint8).reshape(layout.height, layout.width)
+        if isinstance(frame, np.ndarray):
+            img = frame
+        else:
+            img = np.frombuffer(frame, dtype=np.uint8).reshape(layout.height, layout.width)
         box = self._boxes.get(eye)
         if box is None:
             box = find_image_box(img)
@@ -460,16 +481,18 @@ class FrameEyeService:
         x, y, w, h = box
         img = img[y : y + h, x : x + w]
         if EYE_RINGS[eye].upside_down:
-            img = img[::-1, ::-1]
-        img = np.ascontiguousarray(img)
+            img = cv2.rotate(img, cv2.ROTATE_180)
+        else:
+            img = img.copy()
         with self._cond:
             self._seq[eye] += 1
             self._latest[eye] = (img, self._seq[eye], self._capture_ts(eye))
             self._cond.notify_all()
 
-    def _run(self) -> None:
+    def _run(self, stop: threading.Event | None = None) -> None:
+        stop = self._stop if stop is None else stop
         delay = self.RETRY_MIN
-        while not self._stop.is_set():
+        while not stop.is_set():
             client = self._client_factory()
             retry = self.RETRY_MIN
             try:
@@ -480,7 +503,7 @@ class FrameEyeService:
                 self.streaming = True
                 delay = self.RETRY_MIN
                 logger.info("Steam Frame eye cameras connected")
-                self._stream(client)
+                self._stream(client, stop)
             except EyeCamerasNotReady as exc:
                 # Not a fault: retry steadily so frames start soon after eye
                 # tracking comes on, and keep the backoff for real failures.
@@ -499,16 +522,19 @@ class FrameEyeService:
                 self.last_error = msg
                 delay = min(delay * 2.0, self.RETRY_MAX)
             finally:
-                self.streaming = False
-                self.waiting = False
+                if self._stop is stop:
+                    self.streaming = False
+                    self.waiting = False
                 client.close()
-            if self._stop.wait(retry):
+            if stop.wait(retry):
                 break
         with self._cond:
-            self._latest.clear()
+            if self._stop is stop:
+                self._latest.clear()
             self._cond.notify_all()
 
-    def _stream(self, client: DspClient) -> None:
+    def _stream(self, client: DspClient, stop: threading.Event | None = None) -> None:
+        stop = self._stop if stop is None else stop
         layout = client.layout
         # Slots already in the ring are old frames: start from the next new index.
         last = {eye: client.read_index(eye) for eye in EYE_RINGS}
@@ -516,7 +542,7 @@ class FrameEyeService:
         next_check = 0.0
         faults = 0
         reported_wait = False
-        while not self._stop.is_set():
+        while not stop.is_set():
             now = self._clock()
             if now >= next_check:
                 # SteamVR sets the camera rate when the headset is put on and when a VR
@@ -539,8 +565,12 @@ class FrameEyeService:
                     continue
                 faults = 0
                 last[eye] = idx
-                frame = client.copy_frame(eye, idx)
+                if eye in self._boxes and hasattr(client, "frame_view"):
+                    frame = client.frame_view(eye, idx)
+                else:
+                    frame = client.copy_frame(eye, idx)
                 self._publish(eye, frame, layout)
+                frame = None
                 got = True
             if got:
                 last_frame = now
@@ -554,7 +584,7 @@ class FrameEyeService:
             if gap > self.WAIT_LOG_AFTER and not reported_wait:
                 logger.info("No Steam Frame eye frames for %.0fs (headset not worn?); waiting", gap)
                 reported_wait = True
-            self._stop.wait(self.ACTIVE_POLL if gap < self.IDLE_AFTER else self.IDLE_POLL)
+            stop.wait(self.ACTIVE_POLL if gap < self.IDLE_AFTER else self.IDLE_POLL)
 
 
 frame_eye_service = FrameEyeService()

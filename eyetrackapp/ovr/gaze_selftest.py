@@ -90,59 +90,138 @@ class LogTail:
 # ------------------------------------------------------------------ real probes
 
 
-def _read_consistent(buffer, tries: int = 50) -> dict | None:
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _FILE_MAP_READ = 0x0004
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.OpenFileMappingW.restype = wintypes.HANDLE
+    _k32.OpenFileMappingW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    _k32.MapViewOfFile.restype = ctypes.c_void_p
+    _k32.MapViewOfFile.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t)
+    _k32.UnmapViewOfFile.restype = wintypes.BOOL
+    _k32.UnmapViewOfFile.argtypes = (ctypes.c_void_p,)
+    _k32.CloseHandle.restype = wintypes.BOOL
+    _k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+
+def _read_consistent(buffer, tries: int = 50, pause: float = 0.002) -> dict | None:
     for _ in range(tries):  # the writer may be mid-update (odd seq / CRC mismatch)
         sample = gsm.read(buffer)
         if sample is not None:
             return sample
-        time.sleep(0.002)
+        if pause:
+            time.sleep(pause)
     return None
+
+
+class _GazeMapping:
+    def __init__(self, view, release):
+        self.view = view
+        self._release = release
+
+    def close(self) -> None:
+        release, self._release = self._release, None
+        if release is not None:
+            release()
+
+
+def _map_gaze_block() -> tuple[bool, _GazeMapping | None]:
+    if sys.platform == "win32":
+        handle = _k32.OpenFileMappingW(_FILE_MAP_READ, False, gsm.WIN32_NAME)
+        if not handle:
+            return False, None
+        address = _k32.MapViewOfFile(handle, _FILE_MAP_READ, 0, 0, gsm.SIZE)
+        if not address:
+            _k32.CloseHandle(handle)
+            return True, None
+        view = memoryview((ctypes.c_char * gsm.SIZE).from_address(address)).cast("B")
+
+        def release():
+            view.release()
+            _k32.UnmapViewOfFile(address)
+            _k32.CloseHandle(handle)
+
+        return True, _GazeMapping(view, release)
+    if sys.platform.startswith("linux"):
+        import mmap
+
+        try:
+            fd = os.open(gsm.POSIX_PATH, os.O_RDONLY)
+        except FileNotFoundError:
+            return False, None
+        except OSError:
+            return True, None
+        try:
+            if os.fstat(fd).st_size < gsm.SIZE:
+                return True, None
+            m = mmap.mmap(fd, gsm.SIZE, access=mmap.ACCESS_READ)
+        except (OSError, ValueError):
+            return True, None
+        finally:
+            os.close(fd)
+        return True, _GazeMapping(m, m.close)
+    return False, None
 
 
 def read_gaze_block() -> GazeBlock:
     """The gaze shared memory as a reader sees it, opened read-only: never creates it."""
     if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
+        where = gsm.WIN32_NAME
+    elif sys.platform.startswith("linux"):
+        where = gsm.POSIX_PATH
+    else:
+        return GazeBlock(False, where=f"not supported on {sys.platform}")
+    exists, mapping = _map_gaze_block()
+    if mapping is None:
+        return GazeBlock(exists, where=where)
+    try:
+        return GazeBlock(True, _read_consistent(mapping.view), where)
+    finally:
+        mapping.close()
 
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.OpenFileMappingW.restype = wintypes.HANDLE
-        k32.OpenFileMappingW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
-        k32.MapViewOfFile.restype = ctypes.c_void_p
-        k32.MapViewOfFile.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t)
-        k32.UnmapViewOfFile.argtypes = (ctypes.c_void_p,)
-        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
-        FILE_MAP_READ = 0x0004
-        handle = k32.OpenFileMappingW(FILE_MAP_READ, False, gsm.WIN32_NAME)
-        if not handle:
-            return GazeBlock(False, where=gsm.WIN32_NAME)
-        try:
-            address = k32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, gsm.SIZE)
-            if not address:
-                return GazeBlock(True, where=gsm.WIN32_NAME)
-            try:
-                view = memoryview((ctypes.c_char * gsm.SIZE).from_address(address)).cast("B")
-                sample = _read_consistent(view)
-                view.release()
-            finally:
-                k32.UnmapViewOfFile(address)
-        finally:
-            k32.CloseHandle(handle)
-        return GazeBlock(True, sample, gsm.WIN32_NAME)
-    if sys.platform.startswith("linux"):
-        import mmap
 
-        if not os.path.exists(gsm.POSIX_PATH):
-            return GazeBlock(False, where=gsm.POSIX_PATH)
-        fd = os.open(gsm.POSIX_PATH, os.O_RDONLY)
-        try:
-            with mmap.mmap(fd, gsm.SIZE, access=mmap.ACCESS_READ) as m:
-                return GazeBlock(True, _read_consistent(m), gsm.POSIX_PATH)
-        except (OSError, ValueError):
-            return GazeBlock(True, None, gsm.POSIX_PATH)
-        finally:
-            os.close(fd)
-    return GazeBlock(False, where=f"not supported on {sys.platform}")
+class GazeBlockReader:
+    REOPEN_S = 1.0
+    STALE_S = 1.0
+    TRIES = 8
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._mapping: _GazeMapping | None = None
+        self._next_open = 0.0
+        self._count = None
+        self._stale_since: float | None = None
+
+    def read(self) -> dict | None:
+        now = self._clock()
+        if self._mapping is None:
+            if now < self._next_open:
+                return None
+            self._next_open = now + self.REOPEN_S
+            if foveation_mutex_exists() is False:
+                return None
+            _, self._mapping = _map_gaze_block()
+            if self._mapping is None:
+                return None
+            self._stale_since = None
+        sample = _read_consistent(self._mapping.view, self.TRIES, pause=0)
+        count = sample.get("sample_count") if sample else None
+        if count is not None and count != self._count:
+            self._count = count
+            self._stale_since = None
+        elif self._stale_since is None:
+            self._stale_since = now
+        elif now - self._stale_since > self.STALE_S:
+            self.close()
+            self._next_open = 0.0
+        return sample
+
+    def close(self) -> None:
+        mapping, self._mapping = self._mapping, None
+        if mapping is not None:
+            mapping.close()
 
 
 def foveation_mutex_exists() -> bool | None:

@@ -20,37 +20,39 @@ def _osc_string(s: str) -> bytes:
     return _pad4(s.encode("utf-8") + b"\x00")
 
 
-def encode_message(address: str, args) -> bytes:
+def encode_message(address: str, args, encoded_address: bytes | None = None) -> bytes:
     """Encode one OSC message. `args` is a list/tuple of values."""
-    tags = ","
-    payload = b""
+    tags = [","]
+    payload = []
     for arg in args:
         if isinstance(arg, bool):  # must precede int check
-            tags += "T" if arg else "F"
+            tags.append("T" if arg else "F")
         elif isinstance(arg, float):
-            tags += "f"
-            payload += struct.pack(">f", arg)
+            tags.append("f")
+            payload.append(struct.pack(">f", arg))
         elif isinstance(arg, int):
-            tags += "i"
-            payload += struct.pack(">i", arg)
+            tags.append("i")
+            payload.append(struct.pack(">i", arg))
         elif isinstance(arg, str):
-            tags += "s"
-            payload += _osc_string(arg)
+            tags.append("s")
+            payload.append(_osc_string(arg))
         elif isinstance(arg, (bytes, bytearray)):
             # VRChat's /tracking/face/v1 payload: int32 size, data, pad to 4.
-            tags += "b"
-            payload += struct.pack(">i", len(arg)) + _pad4(bytes(arg))
+            tags.append("b")
+            payload.append(struct.pack(">i", len(arg)) + _pad4(bytes(arg)))
         else:
             raise TypeError(f"unsupported OSC arg type: {type(arg)!r}")
-    return _osc_string(address) + _osc_string(tags) + payload
+    head = encoded_address if encoded_address is not None else _osc_string(address)
+    return b"".join((head, _osc_string("".join(tags)), *payload))
 
 
 def encode_bundle(encoded_messages) -> bytes:
     """Wrap already-encoded messages in a #bundle with the 'immediately' tag."""
-    out = BUNDLE_HEADER + IMMEDIATELY
+    parts = [BUNDLE_HEADER, IMMEDIATELY]
     for msg in encoded_messages:
-        out += struct.pack(">i", len(msg)) + msg
-    return out
+        parts.append(struct.pack(">i", len(msg)))
+        parts.append(msg)
+    return b"".join(parts)
 
 
 def pack_bundles(encoded_messages, max_size: int = 4096):

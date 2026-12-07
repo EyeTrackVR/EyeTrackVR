@@ -19,6 +19,8 @@ from __future__ import annotations
 import math
 import re
 
+from .osc import _osc_string
+
 DEFAULT_PREFIX = "/avatar/parameters/"
 
 
@@ -55,10 +57,11 @@ class OutputSlot:
     """One concrete OSC parameter derived from a logical float value.
     Encodes, deduplicates (send-on-change), and remembers its address."""
 
-    __slots__ = ("address", "_last")
+    __slots__ = ("address", "encoded_address", "_last")
 
     def __init__(self, address: str):
         self.address = address
+        self.encoded_address = _osc_string(address)
         self._last = None
 
     def encode(self, value: float):

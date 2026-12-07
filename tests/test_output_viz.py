@@ -57,7 +57,7 @@ def test_static_items_are_placed_once(root):
     viz.canvas.coords = coords
     viz.draw(_info(x=-0.3, blink=0.1))
     viz.draw(_info(origin=EyeInfoOrigin.FAILURE))
-    assert set(touched) == MOVING
+    assert set(touched) == MOVING - {"brow_bar"}
 
 
 def _dot_centre(viz):

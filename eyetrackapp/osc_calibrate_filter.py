@@ -24,6 +24,7 @@ LICENSE: Babble Software Distribution License 1.0
 ------------------------------------------------------------------------------------------------------
 """
 
+import copy
 import logging
 import numpy as np
 import time
@@ -32,7 +33,7 @@ from utils.misc_utils import PlaySound, SND_FILENAME, SND_ASYNC, resource_path
 from utils.eye_falloff import velocity_falloff
 from utils.logging_utils import TrackingLogger
 import math
-from calibration_state import var
+from calibration_state import recenter_armed, recenter_done, recenter_lock, var
 from overlay_calibration import _mark_next_classic_calibration_active, center_overlay_calibrate
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ _KP_WINDOW = 15
 # Cap dt at 1s to keep a long pause (tab switch, breakpoint, etc.) from
 # producing a single divide-by-tiny-dt that pollutes the rolling average.
 _MAX_DT = 1.0
+_RECENTER_MAX_WAIT_S = 1.0
 
 
 def _update_eye_velocity(eye_id, out_x, out_y, now):
@@ -123,8 +125,17 @@ class cal:
             and isinstance(self.config.calib_axes, (list, tuple))
         )
 
-        if has_valid_calib:
-            if not self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes):
+        loaded = getattr(self, "_cal_loaded_params", None)
+        if has_valid_calib and (
+            not self.cal.fitted or loaded != (self.config.calib_evecs, self.config.calib_axes)
+        ):
+            if self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes):
+                self._cal_loaded_params = (
+                    copy.deepcopy(self.config.calib_evecs),
+                    copy.deepcopy(self.config.calib_axes),
+                )
+            else:
+                self._cal_loaded_params = None
                 # If init_from_save fails, treat as uncalibrated
                 if self.should_print_calibration_warning:
                     logger.error(
@@ -133,7 +144,7 @@ class cal:
                     )
                     self.should_print_calibration_warning = False
 
-        else:
+        elif not has_valid_calib:
             if self.should_print_calibration_warning:
                 logger.error(
                     "Eye %s: please calibrate eye(s).",
@@ -196,24 +207,53 @@ class cal:
                 self.settings.gui_recenter_eyes = False
 
         if self.settings.gui_recenter_eyes:
-            self.config.calib_XOFF = cx
-            self.config.calib_YOFF = cy
             # Time-based gate (previously a 10-frame counter tuned for ~50 fps
             # = 0.2s). Frame-count gates skew with capture rate.
             now = time.perf_counter()
             if self._recenter_armed_at is None:
                 self._recenter_armed_at = now
-            if now - self._recenter_armed_at >= self._recenter_delay_s:
-                # Recenter also works without the optional SteamVR target (for
-                # example, LEAP on Linux where no overlay binary is shipped).
-                if self.settings.gui_use_overlay_cal:
-                    center_overlay_calibrate(self)
-                self.settings.gui_recenter_eyes = False
-                self.baseconfig.save()
-                PlaySound(resource_path("assets/audio/completed.wav"), SND_FILENAME | SND_ASYNC)
-                self._recenter_armed_at = None
-        else:
+                with recenter_lock:
+                    recenter_armed.add(self.eye_id)
+                    recenter_done.discard(self.eye_id)
+            with recenter_lock:
+                finished = self.eye_id in recenter_done
+            if not finished:
+                self.config.calib_XOFF = cx
+                self.config.calib_YOFF = cy
+                if now - self._recenter_armed_at >= self._recenter_delay_s:
+                    # Recenter also works without the optional SteamVR target (for
+                    # example, LEAP on Linux where no overlay binary is shipped).
+                    if self.settings.gui_use_overlay_cal:
+                        center_overlay_calibrate(self)
+                    finished = True
+                    with recenter_lock:
+                        recenter_done.add(self.eye_id)
+            if finished:
+                if getattr(self.baseconfig, "eye_display_id", None) == EyeId.BOTH:
+                    expected = {EyeId.LEFT, EyeId.RIGHT}
+                else:
+                    expected = {self.eye_id}
+                with recenter_lock:
+                    clear = (
+                        (recenter_armed | expected) <= recenter_done
+                        or now - self._recenter_armed_at >= _RECENTER_MAX_WAIT_S
+                    )
+                    if clear:
+                        recenter_armed.clear()
+                        recenter_done.clear()
+                if clear:
+                    self.settings.gui_recenter_eyes = False
+                    self.baseconfig.save()
+                    PlaySound(resource_path("assets/audio/completed.wav"), SND_FILENAME | SND_ASYNC)
+                    self._recenter_armed_at = None
+        elif self._recenter_armed_at is not None:
             self._recenter_armed_at = None
+            with recenter_lock:
+                was_done = self.eye_id in recenter_done
+                recenter_armed.discard(self.eye_id)
+                recenter_done.discard(self.eye_id)
+            if was_done:
+                self.baseconfig.save()
 
         # ── Overlay ellipse continuous sampling ───────────────────────────────────
         if (
@@ -227,10 +267,11 @@ class cal:
                 self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes)
 
         # ── Normalization ─────────────────────────────────────────────────────
-        out_x, out_y = self.cal.normalize((cx, cy), (self.config.calib_XOFF, self.config.calib_YOFF))
         # Foveated-rendering gaze: calibrated and unclamped, before falloff and
         # the One-Euro filter (EyeInfo.dfr_x). VRChat keeps out_x.
         dfr_x, dfr_y = self.cal.normalize((cx, cy), (self.config.calib_XOFF, self.config.calib_YOFF), clip=False)
+        out_x = min(max(dfr_x, -1.0), 1.0)
+        out_y = min(max(dfr_y, -1.0), 1.0)
 
         # Capture calibrated output before falloff adjustments for logging.
         _cal_x, _cal_y = out_x, out_y

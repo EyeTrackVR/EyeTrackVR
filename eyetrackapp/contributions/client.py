@@ -224,11 +224,13 @@ class ContributionClient:
 
     def config(self):
         config = self.request("GET", "/v1/config")
+        max_bytes = config.get("max_bytes") if isinstance(config, dict) else None
         if (
-            type(config.get("chunk_bytes")) is not int
+            not isinstance(max_bytes, dict)
+            or type(config.get("chunk_bytes")) is not int
             or not 1024 <= config["chunk_bytes"] <= 8 * 1024**2
-            or type(config.get("max_bytes", {}).get("dataset")) is not int
-            or not 1 <= config["max_bytes"]["dataset"] <= 256 * 1024**2
+            or type(max_bytes.get("dataset")) is not int
+            or not 1 <= max_bytes["dataset"] <= 256 * 1024**2
         ):
             raise ValueError("Invalid contribution service configuration")
         advertised = config.get("recipients")
@@ -236,6 +238,7 @@ class ContributionClient:
             config.get("protocol") != PROTOCOL
             or not self.recipients
             or not isinstance(advertised, list)
+            or not all(isinstance(recipient, str) for recipient in advertised)
             or sorted(advertised) != sorted(self.recipients)
         ):
             # Never encrypt to a key this release cannot vouch for, even if the service offers one.

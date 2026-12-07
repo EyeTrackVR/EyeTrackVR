@@ -403,128 +403,18 @@ class BlinkDetector(object):
         return len(self.response_list)
 
 
-class CenterCorrection(object):
-    def __init__(self):
-        # Tunable parameters
-        kernel_size = 7  # 3 or 5 or 7
-        self.hist_thr = float(4)  # 4%
-        self.center_q1_radius = 20
-
-        self.setup_comp = False
-        self.quartile_1 = None
-        self.radius = None
-        self.frame_shape = None
-        self.frame_mask = None
-        self.frame_bin = None
-        self.frame_final = None
-        self.morph_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_size, kernel_size))
-        self.morph_kernel2 = np.ones((3, 3))
-        self.hist_index = np.arange(256)
-        self.hist = np.empty((256, 1))
-        self.hist_norm = np.empty((256, 1))
-
-    def init_array(self, gray_shape, quartile_1, radius):
-        self.frame_shape = gray_shape
-        self.frame_mask = np.empty(gray_shape, dtype=np.uint8)
-        self.frame_bin = np.empty(gray_shape, dtype=np.uint8)
-        self.frame_final = np.empty(gray_shape, dtype=np.uint8)
-        self.quartile_1 = quartile_1
-        self.radius = radius
-        self.setup_comp = True
-
-    # def reset_array(self):
-    #     self.frame_mask.fill(0)
-
-    def correction(self, gray_frame, orig_x, orig_y):
-        center_x, center_y = orig_x, orig_y
-        self.frame_mask.fill(0)
-
-        #  cv2.circle(self.frame_mask, center=(center_x, center_y), radius=int(self.radius * 2), color=255, thickness=-1)
-
-        # bottleneck
-        cv2.calcHist([gray_frame], [0], None, [256], [0, 256], hist=self.hist)
-
-        cv2.normalize(self.hist, self.hist_norm, alpha=100.0, norm_type=cv2.NORM_L1)
-        hist_per = self.hist_norm.cumsum()
-        hist_index_list = self.hist_index[hist_per >= self.hist_thr]
-        frame_thr = (
-            hist_index_list[0]
-            if len(hist_index_list)
-            else np.percentile(cv2.bitwise_or(255 - self.frame_mask, gray_frame), 4)
-        )
-
-        # bottleneck
-        self.frame_bin = cv2.threshold(gray_frame, frame_thr, 1, cv2.THRESH_BINARY_INV)[1]
-        cropped_x, cropped_y, cropped_w, cropped_h = cv2.boundingRect(self.frame_bin)
-
-        self.frame_final = cv2.bitwise_and(self.frame_bin, self.frame_mask)
-
-        # bottleneck
-        self.frame_final = cv2.morphologyEx(self.frame_final, cv2.MORPH_CLOSE, self.morph_kernel)
-        self.frame_final = cv2.morphologyEx(self.frame_final, cv2.MORPH_OPEN, self.morph_kernel)
-
-        if (cropped_h, cropped_w) == self.frame_shape:
-            # Not detected.
-            base_x, base_y = center_x, center_y
-        else:
-            base_x = cropped_x + cropped_w // 2
-            base_y = cropped_y + cropped_h // 2
-            if self.frame_final[base_y, base_x] != 1:
-                if self.frame_final[center_y, center_x] != 1:
-                    self.frame_final = cv2.morphologyEx(
-                        self.frame_final,
-                        cv2.MORPH_DILATE,
-                        self.morph_kernel2,
-                        iterations=3,
-                    )
-                else:
-                    base_x, base_y = center_x, center_y
-
-        contours, _ = cv2.findContours(self.frame_final, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        contours_box = [cv2.boundingRect(cnt) for cnt in contours]
-        contours_dist = np.array(
-            [
-                abs(base_x - (cnt_x + cnt_w / 2)) + abs(base_y - (cnt_y + cnt_h / 2))
-                for cnt_x, cnt_y, cnt_w, cnt_h in contours_box
-            ]
-        )
-
-        if len(contours_box):
-            cropped_x2, cropped_y2, cropped_w2, cropped_h2 = contours_box[contours_dist.argmin()]
-            x = cropped_x2 + cropped_w2 // 2
-            y = cropped_y2 + cropped_h2 // 2
-        else:
-            x = center_x
-            y = center_y
-
-        # out_x = center_x if abs(x - center_x) > radius else x
-        # out_y = center_y if abs(y - center_y) > radius else y
-        out_x, out_y = orig_x, orig_y
-        if (
-            gray_frame[
-                int(max(y - 5, 0)) : int(min(y + 5, self.frame_shape[0])),
-                int(max(x - 5, 0)) : int(min(x + 5, self.frame_shape[1])),
-            ].min()
-            < self.quartile_1
-        ):
-            out_x = x
-            out_y = y
-
-        return out_x, out_y
-
-
 class HSF_cls(object):
-    def __init__(self):
+    def __init__(self, skip_autoradius_flg=None, radius=None):
         self.rng = np.random.default_rng()
-        self.cvparam = CvParameters(default_radius, default_step)
+        self.skip_autoradius = skip_autoradius if skip_autoradius_flg is None else bool(skip_autoradius_flg)
+        start_radius = radius if self.skip_autoradius and radius is not None else default_radius
+        self.cvparam = CvParameters(start_radius, default_step)
 
         self.cv_modeo = ["first_frame", "radius_adjust", "blink_adjust", "normal"]
         self.now_modeo = self.cv_modeo[0]
 
         self.auto_radius_calc = AutoRadiusCalc()
         self.blink_detector = BlinkDetector()
-        self.center_q1 = BlinkDetector()
-        self.center_correct = CenterCorrection()
 
         # Scratch buffers for the integral-image convolution, owned by this
         # instance (one per eye thread) and rebuilt only when the geometry
@@ -644,28 +534,8 @@ class HSF_cls(object):
             # Statistics for blink detection
             if self.blink_detector.response_len() < blink_init_frames:
                 self.blink_detector.add_response(cv2.mean(cropped_image)[0])
-
-                upper_x = center_x + max(20, radius)  # self.center_correct.center_q1_radius
-                lower_x = center_x - max(20, radius)  # self.center_correct.center_q1_radius
-                upper_y = center_y + max(20, radius)  # self.center_correct.center_q1_radius
-                lower_y = center_y - max(20, radius)  # self.center_correct.center_q1_radius
-
-                self.center_q1.add_response(
-                    cv2.mean(
-                        safe_crop(
-                            gray_frame,
-                            lower_x,
-                            lower_y,
-                            upper_x,
-                            upper_y,
-                            keepsize=False,
-                        )
-                    )[0]
-                )
-
             else:
                 self.blink_detector.calc_thresh()
-                self.center_q1.calc_thresh()
                 self.now_modeo = self.cv_modeo[3]
         else:
             if 0 in cropped_image.shape:
@@ -675,35 +545,7 @@ class HSF_cls(object):
                     cropped_image.shape,
                 )
             else:
-                orig_x, orig_y = center_x, center_y
-                if self.blink_detector.enable_detect_flg:
-                    # If the average value of cropped_image is greater than response_max
-                    # (i.e., if the cropimage is whitish
-                    if self.blink_detector.detect(cv2.mean(cropped_image)[0]):
-                        # blink
-                        pass
-                    else:
-                        # pass
-                        if not self.center_correct.setup_comp:
-                            self.center_correct.init_array(gray_frame.shape, self.center_q1.quartile_1, radius)
-                        elif self.center_correct.frame_shape != gray_frame.shape:
-                            """The resolution should have changed and the statistics should have changed, so essentially the statistics
-                            need to be reworked, but implementation will be postponed as viability is the highest priority."""
-                            self.center_correct.init_array(gray_frame.shape, self.center_q1.quartile_1, radius)
-
-                        center_x, center_y = self.center_correct.correction(gray_frame, center_x, center_y)
-                        # Define the center point and radius
-                        center_xy = (center_x, center_y)
-                        upper_x = center_x + radius
-                        lower_x = center_x - radius
-                        upper_y = center_y + radius
-                        lower_y = center_y - radius
-                        # Crop the image using the calculated bounds
-                        cropped_image = safe_crop(gray_frame, lower_x, lower_y, upper_x, upper_y)
-                        # cropbox = [clamp(val, 0, gray_frame.shape[i]) for i, val in
-                        #            zip([1, 0, 1, 0], [lower_x, lower_y, upper_x, upper_y])]  # debug code
-
-                cv2.circle(frame, (orig_x, orig_y), 6, (0, 0, 255), -1)
+                cv2.circle(frame, (center_x, center_y), 6, (0, 0, 255), -1)
                 cv2.circle(frame, (center_x, center_y), 3, (255, 0, 0), -1)
 
         # If you want to update response_max. it may be more cost-effective to rewrite response_list in the following way
@@ -716,9 +558,9 @@ class HSF_cls(object):
 
         if self.now_modeo == self.cv_modeo[0]:
             # Moving from first_frame to the next mode
-            if skip_autoradius and skip_blink_detect:
+            if self.skip_autoradius and skip_blink_detect:
                 self.now_modeo = self.cv_modeo[3]
-            elif skip_autoradius:
+            elif self.skip_autoradius:
                 self.now_modeo = self.cv_modeo[2]
             else:
                 self.now_modeo = self.cv_modeo[1]
@@ -730,13 +572,7 @@ class HSF_cls(object):
 
 class External_Run_HSF(object):
     def __init__(self, skip_autoradius_flg=False, radius=20):
-        # temporary code
-        global skip_autoradius, default_radius
-        skip_autoradius = skip_autoradius_flg
-        if skip_autoradius:
-            default_radius = radius
-
-        self.algo = HSF_cls()
+        self.algo = HSF_cls(skip_autoradius_flg, radius)
 
     def run(self, current_image_gray):
         self.algo.current_image_gray = current_image_gray

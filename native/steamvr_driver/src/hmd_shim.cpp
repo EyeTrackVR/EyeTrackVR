@@ -65,14 +65,27 @@ namespace etvr::shim {
 
             vr::EVRInitError Activate(uint32_t unObjectId) override {
                 const vr::EVRInitError result = m_real->Activate(unObjectId);
-                if (result == vr::VRInitError_None && g_onActivated)
-                    g_onActivated(unObjectId);
+                if (result == vr::VRInitError_None) {
+                    HmdActivated onActivated;
+                    {
+                        std::lock_guard lock(g_mutex);
+                        onActivated = g_onActivated;
+                    }
+                    if (onActivated)
+                        onActivated(unObjectId);
+                }
                 return result;
             }
             void Deactivate() override {
-                if (g_onDeactivated)
-                    g_onDeactivated();
+                HmdDeactivated onDeactivated;
+                {
+                    std::lock_guard lock(g_mutex);
+                    onDeactivated = g_onDeactivated;
+                }
+                if (onDeactivated)
+                    onDeactivated();
                 m_real->Deactivate();
+                g_wrapped = false;
             }
             void EnterStandby() override {
                 m_real->EnterStandby();
@@ -105,6 +118,8 @@ namespace etvr::shim {
     } // namespace
 
     bool install(vr::IVRServerDriverHost* host, HmdActivated onActivated, HmdDeactivated onDeactivated) {
+        if (!host)
+            return false;
         std::lock_guard lock(g_mutex);
         if (g_vtable)
             return true;
@@ -116,6 +131,8 @@ namespace etvr::shim {
         if (!writeSlot(slot, reinterpret_cast<void*>(&hookedTrackedDeviceAdded))) {
             Log("Could not patch IVRServerDriverHost::TrackedDeviceAdded");
             g_original = nullptr;
+            g_onActivated = nullptr;
+            g_onDeactivated = nullptr;
             return false;
         }
         g_vtable = vtable;
@@ -124,6 +141,9 @@ namespace etvr::shim {
 
     void uninstall() {
         std::lock_guard lock(g_mutex);
+        g_onActivated = nullptr;
+        g_onDeactivated = nullptr;
+        g_wrapped = false;
         if (!g_vtable)
             return;
         writeSlot(&g_vtable[kTrackedDeviceAddedSlot], reinterpret_cast<void*>(g_original));

@@ -1,0 +1,37 @@
+package org.eyetrackvr.quest
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** What the Quest does with its cameras. The names are the protocol's (quest_link.py). */
+object Mode {
+    const val STREAM = "stream" // send the pictures to the PC
+    const val PC = "pc" // run the model here, the PC does the rest
+    const val STANDALONE = "standalone" // track here, send to VRChat on this headset
+    fun tracks(mode: String) = mode == PC || mode == STANDALONE
+}
+
+class Settings(context: Context) {
+    val prefs: SharedPreferences = context.getSharedPreferences("etvr", Context.MODE_PRIVATE)
+
+    var mode: String
+        get() = prefs.getString("mode", "") ?: ""
+        set(value) = prefs.edit().putString("mode", value).apply()
+
+    var setupDone: Boolean
+        get() = prefs.getBoolean("setup_done", false)
+        set(value) = prefs.edit().putBoolean("setup_done", value).apply()
+
+    /** The PC the user confirmed; eye data goes nowhere else. */
+    var pcName: String
+        get() = prefs.getString("pc_name", "") ?: ""
+        set(value) = prefs.edit().putString("pc_name", value).apply()
+
+    fun cameraKey(side: Int): String = prefs.getString("camera_${SIDE_NAMES[side]}", "") ?: ""
+
+    fun setCameraKey(side: Int, key: String) = prefs.edit().putString("camera_${SIDE_NAMES[side]}", key).apply()
+
+    fun rotation(side: Int): Int = prefs.getInt("rotation_${SIDE_NAMES[side]}", 0)
+
+    fun setRotation(side: Int, degrees: Int) = prefs.edit().putInt("rotation_${SIDE_NAMES[side]}", degrees).apply()
+}

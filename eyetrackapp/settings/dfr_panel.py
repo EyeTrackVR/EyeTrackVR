@@ -36,6 +36,7 @@ class DfrPanel:
         self.enable_gaze = enable_gaze
         self.frame: ttk.Frame | None = None
         self._setup_step: str | None = None  # "download" / "system_files" while setup runs
+        self._applied_options: dict[tuple[str, str], object] = {}
 
     # ------------------------------------------------------------- build
 
@@ -112,7 +113,8 @@ class DfrPanel:
         self.status_label.pack(fill="x", padx=8, pady=(6, 4))
         self.action_row.pack(fill="x", padx=8, pady=(0, 6))
 
-        self.frame.after(0, self._poll)
+        self.frame.bind("<Map>", self._on_map, add="+")
+        self.frame.after(0, self._poll, True)
         return self.frame
 
     # ------------------------------------------------------------- actions
@@ -214,9 +216,16 @@ class DfrPanel:
 
     # ------------------------------------------------------------- refresh
 
-    def _poll(self):
+    def _on_map(self, _event=None):
         try:
             self._refresh()
+        except tk.TclError:
+            pass
+
+    def _poll(self, force: bool = False):
+        try:
+            if force or self.frame.winfo_viewable():
+                self._refresh()
             self.frame.after(POLL_MS, self._poll)
         except tk.TclError:
             pass  # window closed
@@ -243,11 +252,21 @@ class DfrPanel:
         for i, row in enumerate(wanted):
             row.pack(before=self.status_label, fill="x", padx=8, pady=(6 if i == 0 else 2, 2))
 
+    def _configure(self, widget, **options) -> None:
+        changed = {}
+        for name, value in options.items():
+            key = (str(widget), name)
+            if self._applied_options.get(key, _UNSET) != value:
+                self._applied_options[key] = value
+                changed[name] = value
+        if changed:
+            widget.configure(**changed)
+
     def _refresh(self):
         status = self.controller.status()
         has_game = bool(status.game_key) and status.state not in dfr.SETUP_STATES
         usable = has_game and status.state not in dfr.NO_SWITCH_STATES
-        self.game_label.configure(text=status.game_name if has_game else "")
+        self._configure(self.game_label, text=status.game_name if has_game else "")
         self._show_rows(
             (self.game_label, has_game),
             (self.switch_row, usable),
@@ -268,20 +287,23 @@ class DfrPanel:
         if self.invert_var.get() != status.invert_y:
             self.invert_var.set(status.invert_y)
         choices = self._method_choices(status)
-        self.method_box.configure(values=list(choices))
+        self._configure(self.method_box, values=tuple(choices))
         shown = next((text for text, method in choices.items() if method == status.method_choice), "")
         if self.method_var.get() != shown:
             self.method_var.set(shown)
 
-        self.status_label.configure(text=self._status_text(status))
+        self._configure(self.status_label, text=self._status_text(status))
 
         busy = self._setup_step is not None
         # Quad-Views-Foveated alone can be added any time, game running or not.
         can_set_up = status.state in dfr.SET_UP_STATES or not status.quad_views or status.setup_needed
-        self.setup_btn.configure(state="disabled" if busy else "normal")
+        self._configure(self.setup_btn, state="disabled" if busy else "normal")
         _show(self.setup_btn, can_set_up, side="left")
         _show(self.retry_btn, status.state == dfr.ATTACH_FAILED, side="left")
         _show(self.gaze_btn, status.state == dfr.GAZE_OFF and not self._gaze_on(), side="left")
+
+
+_UNSET = object()
 
 
 def _bold_font(widget):

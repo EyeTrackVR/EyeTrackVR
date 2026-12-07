@@ -738,7 +738,7 @@ def test_nothing_found_is_not_a_dead_end(tk_root):
     fake, w = _wizard_on_cameras(tk_root)
     fake.scans[0]({}, True)
     assert _text(w.cam_status) == sw.tr("wizard.cameras_none_found")
-    assert _text(w.cam_help) == sw.tr("wizard.cameras_help_etvr")
+    assert _text(w.cam_help).startswith(sw.tr("wizard.cameras_help_etvr"))
     assert _shown(w.cam_help)
     assert not _disabled(w.rescan_btn)
     assert not _disabled(w.skip_btn)

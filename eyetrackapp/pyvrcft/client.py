@@ -123,6 +123,10 @@ class VRCFTClient:
         self._bool_slots: dict[str, list[OutputSlot]] = {}
         self._force_slots: dict[str, OutputSlot] = {}  # forceRelevant defaults
         self._direct: dict[str, _DirectSlot] = {}  # raw address -> slot
+        self._active_slots: list[tuple[str, list[OutputSlot]]] = []
+        self._active_bool_slots: list[tuple[str, list[OutputSlot]]] = []
+        self._active_dirty = False
+        self._avatar_generation = 0
         # Native /tracking/eye/* endpoints default to relevant until an
         # avatar config says the avatar has its own FT eye params.
         self._native_gaze_ok = True
@@ -216,8 +220,9 @@ class VRCFTClient:
         Only the latest frame is kept: the pipeline runs once per send tick
         (_collect_messages), not once per call. EyeTrackVR calls this for every
         eye and brow message, several times per send tick."""
+        snapshot = data.snapshot()
         with self._lock:
-            self._pending_tracking = data
+            self._pending_tracking = snapshot
         self._wake.set()
 
     def _compute_tracking(self, data: UnifiedTrackingData):
@@ -272,10 +277,11 @@ class VRCFTClient:
         self._running = True
         self._send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
+        recv_sock = None
         try:
-            self._recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self._recv_sock.bind(("127.0.0.1", self.recv_port))
-            self._recv_sock.settimeout(0.5)
+            recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            recv_sock.bind(("127.0.0.1", self.recv_port))
+            recv_sock.settimeout(0.5)
         except (OSError, OverflowError):  # OverflowError: port out of range
             logger.warning(
                 "Could not bind OSC receive port %d (is VRCFT or another OSC app "
@@ -283,7 +289,10 @@ class VRCFTClient:
                 "OSCQuery polling / force_relevant.",
                 self.recv_port,
             )
-            self._recv_sock = None
+            if recv_sock is not None:
+                recv_sock.close()
+            recv_sock = None
+        self._recv_sock = recv_sock
         # The discovery thread polls for avatar changes in these cases. Port 0
         # binds fine but nobody sends to it: EyeTrackVR's own receiver owns the
         # real port and forwards /avatar/change (notify_avatar_change), and
@@ -341,11 +350,18 @@ class VRCFTClient:
         avatar = self.avatar
         return avatar is None or not avatar.parameters
 
-    def _resolve_avatar(self, avatar_id: str = "", retry: bool = False) -> None:
+    def _next_avatar_generation(self) -> int:
+        with self._lock:
+            self._avatar_generation += 1
+            return self._avatar_generation
+
+    def _resolve_avatar(self, avatar_id: str = "", retry: bool = False, generation: int | None = None) -> None:
         """Fetch the current avatar's parameter list and rebuild all slots.
 
         retry: a periodic re-fetch for an incomplete avatar; when it still finds
         the same avatar without parameters nothing is rebuilt or logged."""
+        if generation is None:
+            generation = self._avatar_generation
         info = None
         endpoint = self._oscquery_endpoint
         if endpoint is not None:
@@ -379,6 +395,8 @@ class VRCFTClient:
                 return  # still nothing to resolve; the next retry looks again
 
         with self._lock:
+            if generation != self._avatar_generation:
+                return
             self.avatar = info
             self._slots.clear()
             for name in self._values:
@@ -409,6 +427,7 @@ class VRCFTClient:
 
     def _resolve_one(self, name: str) -> None:
         """Build output slots for one logical param (caller holds the lock)."""
+        self._active_dirty = True
         if self.avatar is not None:
             self._slots[name] = resolve_slots(name, self.avatar.parameters, self.bool_threshold)
         else:
@@ -416,6 +435,7 @@ class VRCFTClient:
 
     def _resolve_one_bool(self, name: str) -> None:
         """Build slots for one raw-bool param (caller holds the lock)."""
+        self._active_dirty = True
         slots = []
         if self.avatar is not None:
             pattern = suffix_regex(name)
@@ -446,7 +466,7 @@ class VRCFTClient:
             wire = slot.update(value)
             if wire is not None:
                 args = wire if isinstance(wire, tuple) else (wire,)
-                messages.append(osc.encode_message(slot.address, list(args)))
+                messages.append(osc.encode_message(slot.address, args, slot.encoded_address))
         except Exception:
             self._log_throttled("encode", "Failed to encode %s=%r", slot.address, value, exc_info=True)
 
@@ -460,28 +480,33 @@ class VRCFTClient:
         with self._lock:
             if frame is not None:
                 self._apply_tracking(frame)
-            force = self.force_relevant
-            for name, value in self._values.items():
-                if force:
+            if self.force_relevant:
+                for name, value in self._values.items():
                     # VRCFT's forceRelevant: default address, raw float
                     slot = self._force_slots.get(name)
                     if slot is None:
                         slot = self._force_slots[name] = FloatSlot(DEFAULT_PREFIX + name)
-                    slots = (slot,)
-                else:
-                    slots = self._slots.get(name, ())
-                for slot in slots:
                     self._emit(messages, slot, value)
-            for name, value in self._bool_values.items():
-                if force:
+                for name, value in self._bool_values.items():
                     slot = self._force_slots.get(name)
                     if slot is None:
                         slot = self._force_slots[name] = _RawBoolSlot(DEFAULT_PREFIX + name)
-                    slots = (slot,)
-                else:
-                    slots = self._bool_slots.get(name, ())
-                for slot in slots:
                     self._emit(messages, slot, value)
+            else:
+                if self._active_dirty:
+                    self._active_slots = [(name, slots) for name, slots in self._slots.items() if slots]
+                    self._active_bool_slots = [(name, slots) for name, slots in self._bool_slots.items() if slots]
+                    self._active_dirty = False
+                values = self._values
+                for name, slots in self._active_slots:
+                    value = values[name]
+                    for slot in slots:
+                        self._emit(messages, slot, value)
+                bool_values = self._bool_values
+                for name, slots in self._active_bool_slots:
+                    value = bool_values[name]
+                    for slot in slots:
+                        self._emit(messages, slot, value)
             for slot in self._direct.values():
                 if slot.pending is None:
                     continue
@@ -554,16 +579,17 @@ class VRCFTClient:
         self._reset_full_face()
         # Set before the thread starts, so a poll that sees the new id now skips it.
         self._pending_change_id = avatar_id
+        generation = self._next_avatar_generation()
         threading.Thread(
             target=self._forwarded_avatar_change,
-            args=(avatar_id,),
+            args=(avatar_id, generation),
             daemon=True,
             name="pyvrcft-avatar",
         ).start()
 
-    def _forwarded_avatar_change(self, avatar_id: str) -> None:
+    def _forwarded_avatar_change(self, avatar_id: str, generation: int) -> None:
         try:
-            self._dispatch("/avatar/change", [avatar_id], reset_face=False)
+            self._dispatch("/avatar/change", [avatar_id], reset_face=False, generation=generation)
         finally:
             if self._pending_change_id == avatar_id:
                 self._pending_change_id = None
@@ -585,11 +611,13 @@ class VRCFTClient:
             self._full_face_osc = None
             self._set_full_face(False)
 
-    def _dispatch(self, address: str, args: list, reset_face: bool = True) -> None:
+    def _dispatch(self, address: str, args: list, reset_face: bool = True, generation: int | None = None) -> None:
         if address == "/avatar/change" and args and isinstance(args[0], str):
             if reset_face:
                 self._reset_full_face()
-            self._resolve_avatar(args[0])
+            if generation is None:
+                generation = self._next_avatar_generation()
+            self._resolve_avatar(args[0], generation=generation)
         elif address == FULL_FACE_ADDRESS and args and isinstance(args[0], bool):
             with self._lock:
                 self._full_face_osc = args[0]

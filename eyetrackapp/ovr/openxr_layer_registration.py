@@ -107,6 +107,11 @@ def _is_ours(manifest_path: str) -> bool:
     return ntpath.basename(manifest_path).lower() == MANIFEST.lower()
 
 
+def _value_for(values: dict, wanted: str):
+    key = os.path.normcase(wanted)
+    return next((value for name, value in values.items() if os.path.normcase(name) == key), None)
+
+
 def _sync_windows(enabled: bool, layer_dir: Path | None, registry) -> str:
     values = registry.values()
     ours = [name for name in values if _is_ours(name)]
@@ -116,7 +121,7 @@ def _sync_windows(enabled: bool, layer_dir: Path | None, registry) -> str:
         if wanted is None or os.path.normcase(name) != os.path.normcase(wanted):
             registry.delete(name)  # removed, or another / old install's copy
             changed = True
-    if wanted is not None and values.get(wanted) != 0:
+    if wanted is not None and _value_for(values, wanted) != 0:
         registry.set(wanted, 0)
         changed = True
     if enabled:
@@ -175,7 +180,7 @@ def is_installed(layer_dir: Path, *, registry=None, implicit_dir: Path | None = 
         values = (registry or WindowsRegistry()).values()
         wanted = str(layer_dir / MANIFEST)
         ours = [name for name in values if _is_ours(name)]
-        return values.get(wanted) == 0 and all(os.path.normcase(n) == os.path.normcase(wanted) for n in ours)
+        return _value_for(values, wanted) == 0 and all(os.path.normcase(n) == os.path.normcase(wanted) for n in ours)
     try:
         target = (implicit_dir or implicit_layer_dir()) / MANIFEST
         return target.read_text(encoding="utf-8") == _manifest_for(layer_dir)

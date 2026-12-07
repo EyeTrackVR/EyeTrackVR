@@ -39,18 +39,21 @@ class VRCFTSettingsWidget(BaseSettingsWidget):
             pass
 
     def _update_and_save_config(self, validated_data: dict):
-        self.main_config.update(validated_data, save=True)
+        self._saving_own = True
+        try:
+            self.main_config.update(validated_data, save=True)
 
-        for field, value in validated_data.items():
-            self._enqueue_osc_message(
-                OSCMessage(
-                    type=OSCMessageType.VRCFT_MODULE_INFO,
-                    data={
-                        "command": "set",
-                        "field": field,
-                        "value": value,
-                    },
+            for field, value in validated_data.items():
+                self._enqueue_osc_message(
+                    OSCMessage(
+                        type=OSCMessageType.VRCFT_MODULE_INFO,
+                        data={
+                            "command": "set",
+                            "field": field,
+                            "value": value,
+                        },
+                    )
                 )
-            )
-
-        self.is_saving = False
+        finally:
+            self._saving_own = False
+            self.is_saving = False

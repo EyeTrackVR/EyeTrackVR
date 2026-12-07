@@ -173,7 +173,7 @@ class Smoother:
         self.wink_s = 0.25
         self.dt = 1 / 60
 
-    def __call__(self, t, raw, valid_l=True, valid_r=True):
+    def __call__(self, t, raw, valid_l=True, valid_r=True, gaze_only=False):
         raw = np.asarray(raw, np.float64)
         if self.t is None:
             self.t = t - 1 / 60
@@ -188,7 +188,7 @@ class Smoother:
                 tr[e] = self.gate[e](t, raw[lid_i], dt)
         self.trust = tuple(tr)
         for e, (b, ld, s) in enumerate(((BROW_L, LID_L, SQ_L), (BROW_R, LID_R, SQ_R))):
-            if not valid[e]:
+            if gaze_only or not valid[e]:
                 continue  # an absent eye keeps its last expression
             out[ld] = self.f[ld](t, raw[ld : ld + 1], dt)[0]
             out[s] = self.f[s](t, raw[s : s + 1], dt)[0]
@@ -229,9 +229,9 @@ class Smoother:
                 self.t_src = t
             self.src = src
             out[GAZE] = self.g["both"](t, x + self.bump, dt)
-        if valid_l:
+        if valid_l and not gaze_only:
             out[GAZE_L] = self.g["l"](t, raw[GAZE_L], dt, tr[0])
-        if valid_r:
+        if valid_r and not gaze_only:
             out[GAZE_R] = self.g["r"](t, raw[GAZE_R], dt, tr[1])
         self.out = out
         return out.astype(np.float32)

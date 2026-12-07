@@ -234,3 +234,12 @@ def test_edited_address_is_readvertised_over_oscquery(main_config, monkeypatch):
         assert "/avatar/parameters/my_recenter" in manager.osc_receiver.advertiser.index
     finally:
         manager.stop_receiver(timeout=5)
+
+
+@pytest.mark.parametrize("args, data", [((), None), ((True,), True), ((1, 2), (1, 2))], ids=["none", "one", "two"])
+def test_messages_with_any_argument_count_reach_listeners(args, data):
+    received = []
+    receiver = OSCReceiver.__new__(OSCReceiver)
+    receiver.listeners = {"/x": [received.append]}
+    receiver.handle_osc_message("/x", *args)
+    assert [m.data for m in received] == [data]

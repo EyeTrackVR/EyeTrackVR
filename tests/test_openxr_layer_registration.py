@@ -55,6 +55,19 @@ def test_windows_replaces_disabled_or_other_install_entries(tmp_path):
     assert r.data == {str(new / reg.MANIFEST): 0, r"C:\keep\other.json": 1}
 
 
+def test_windows_entry_differing_only_in_case_is_already_installed(tmp_path, monkeypatch):
+    import ntpath
+    import os
+
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
+    layer = _layer(tmp_path / "install")
+    r = _FakeRegistry()
+    r.set(str(layer / reg.MANIFEST).upper(), 0)
+    assert reg.is_installed(layer, registry=r)
+    assert reg.sync(True, layer, registry=r) == reg.ALREADY_INSTALLED
+    assert r.data == {str(layer / reg.MANIFEST).upper(): 0}
+
+
 def test_windows_remove(tmp_path):
     layer = _layer(tmp_path / "i")
     r = _FakeRegistry()

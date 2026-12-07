@@ -94,6 +94,7 @@ class IntensityBasedOpeness:
         self.imgfile = user_data_path(name)
         self._legacy_imgfile = name
         self._save_thread: threading.Thread | None = None
+        self._lock = threading.Lock()
         # self.data[0, -1] = maxval, [1, -1] = rotation, [2, -1] = x, [3, -1] = y
         self.data = None
         self.lct = None
@@ -189,6 +190,10 @@ class IntensityBasedOpeness:
         self.now_roi[:] = [v for v in roiinfo.values()]
 
     def clear_filter(self):
+        with self._lock:
+            self._clear_filter()
+
+    def _clear_filter(self):
         self.data = None
         self.filterlist.clear()
         self._p99 = None
@@ -202,6 +207,10 @@ class IntensityBasedOpeness:
                 os.remove(path)
 
     def intense(self, x, y, frame, filterSamples, outputSamples):
+        with self._lock:
+            return self._intense(x, y, frame, filterSamples, outputSamples)
+
+    def _intense(self, x, y, frame, filterSamples, outputSamples):
         # x,y = 0~(frame.shape[1 or 0]-1), frame = 1-channel frame cropped by ROI
         self.check(frame.shape)
         int_x, int_y = int(x), int(y)
@@ -261,7 +270,7 @@ class IntensityBasedOpeness:
             int_y = 1
             oob = True
 
-        if not oob and self.data.any():
+        if not oob:
             data_val = self.data[int_y, int_x]
         else:
             data_val = 0
@@ -302,20 +311,23 @@ class IntensityBasedOpeness:
             maxp = float(self.data[int_y, int_x])
             minp = float(self.maxval)
 
-            eyeopen = (intensity - maxp) / (
-                minp - maxp
-            )  # for whatever reason when input and maxp are too close it outputs high
-            eyeopen = 1 - eyeopen
+            if minp == maxp:
+                eyeopen = self.prev_val
+            else:
+                eyeopen = (intensity - maxp) / (
+                    minp - maxp
+                )  # for whatever reason when input and maxp are too close it outputs high
+                eyeopen = 1 - eyeopen
 
-            if outputSamples > 0:
-                if len(self.averageList) < outputSamples:
-                    self.averageList.append(eyeopen)
-                else:
-                    self.averageList.pop(0)
-                    self.averageList.append(eyeopen)
-                    eyeopen = np.average(self.averageList)
+                if outputSamples > 0:
+                    if len(self.averageList) < outputSamples:
+                        self.averageList.append(eyeopen)
+                    else:
+                        self.averageList.pop(0)
+                        self.averageList.append(eyeopen)
+                        eyeopen = np.average(self.averageList)
 
-            eyeopen = np.clip(eyeopen, 0.0, 1.0)
+                eyeopen = np.clip(eyeopen, 0.0, 1.0)
 
         if changed and ((time.time() - self.lct) > 11):  # save every 5 seconds if something changed to save disk usage
             self.save()

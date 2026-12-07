@@ -212,12 +212,12 @@ class MDNSResponder:
         if not self._running.is_set():
             return
         self._running.clear()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
         try:
             self._multicast(build_packet(self.all_records(ttl=0), []))
         except OSError:
             pass
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
         if self._sock is not None:
             self._sock.close()
             self._sock = None

@@ -145,7 +145,10 @@ def fit_rotated_ellipse(data, P):
     e = P[3]
     f = P[4]
     # The cost of trigonometric functions is high.
-    theta = 0.5 * np.arctan(b / (a - c), dtype=np.float64)
+    cxy = b**2 - 4 * a * c
+    if not np.isfinite(cxy) or cxy >= 0:
+        return None
+    theta = 0.5 * np.arctan2(b, a - c, dtype=np.float64)
     theta_sin = np.sin(theta, dtype=np.float64)
     theta_cos = np.cos(theta, dtype=np.float64)
     tc2 = theta_cos**2
@@ -153,18 +156,18 @@ def fit_rotated_ellipse(data, P):
     b_tcs = b * theta_cos * theta_sin
 
     # Do the calculation only once
-    cxy = b**2 - 4 * a * c
     cx = (2 * c * d - b * e) / cxy
     cy = (2 * a * e - b * d) / cxy
 
     cu = a * cx**2 + b * cx * cy + c * cy**2 - f
     cu_r = np.array([(a * tc2 + b_tcs + c * ts2), (a * ts2 - b_tcs + c * tc2)])
-    if cu > 1:  # negatives can get thrown which cause errors, just ignore them
-        wh = np.sqrt(cu / cu_r)
-    else:
+    if not cu > 1 or not np.all(cu_r > 0):  # negatives can get thrown which cause errors, just ignore them
         return None
+    wh = np.sqrt(cu / cu_r)
 
     w, h = wh[0], wh[1]
+    if not np.all(np.isfinite((cx, cy, w, h, theta))):
+        return None
 
     return (cx, cy, w, h, theta)
 
@@ -279,10 +282,10 @@ def RANSAC3D(self, hsrac_en):
     # Crop first to reduce the amount of data to process.
 
     # frame = self.current_image_gray
-    if frame is None:
+    if frame is None or frame.size == 0:
         logger.warning("RANSAC frame is empty")
         self.failed = self.failed + 1  # we have failed, move onto next algo
-        return self.rawx, self.rawy, 0, frame, blink, 0, 0
+        return self.rawx, self.rawy, 0, newFrame2, blink, 0, 0
     else:
         frame_gray = cv2.GaussianBlur(frame, (9, 9), 10)
 
@@ -316,6 +319,11 @@ def RANSAC3D(self, hsrac_en):
         if ransac_data is None:
             raise ValueError("RANSAC fit returned no data")
         cx, cy, w, h, theta = ransac_data
+        if not np.all(np.isfinite((cx, cy, w, h, theta))):
+            cx = cy = 0
+            w = h = 0
+            theta = 0.0
+            raise ValueError("RANSAC fit is not finite")
     except (ValueError, TypeError, cv2.error) as e:
         logger.debug("RANSAC ellipse fit failed: %s", e)
         ranf = True
@@ -378,8 +386,12 @@ def RANSAC3D(self, hsrac_en):
         if self.ran_blink_check_for_file:
             file_path = _ransac_blink_read_path(self.eye_id)
             if os.path.exists(file_path):
-                with open(file_path, "r") as file:
-                    self.blink_list = [float(line.strip()) for line in file]
+                try:
+                    with open(file_path, "r") as file:
+                        self.blink_list = [float(line) for line in file if line.strip()]
+                except (OSError, ValueError, UnicodeDecodeError) as e:
+                    logger.warning("Could not read RANSAC blink statistics '%s': %s", file_path, e)
+                    self.blink_list = []
                 self._ransac_blink_p92 = None
             else:
                 logger.info(

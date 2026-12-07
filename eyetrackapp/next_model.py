@@ -86,7 +86,16 @@ class TimedMedian:
         items.append((t, value))
         while len(items) > self.min_samples and t - items[0][0] > self.span_s:
             items.popleft()
-        return float(np.median([v for _, v in items]))
+        n = len(items)
+        if n == 1:
+            return float(value)
+        if n == 3:
+            a, b, c = items[0][1], items[1][1], items[2][1]
+            return float(max(min(a, b), min(max(a, b), c)))
+        values = sorted(v for _, v in items)
+        if n % 2:
+            return float(values[n // 2])
+        return float((values[n // 2 - 1] + values[n // 2]) / 2.0)
 
 
 # Pupil dilation head (ETVR exports from 112926 on): a second ONNX output named
@@ -270,6 +279,7 @@ def model_file_for_variant(variant: str) -> str:
 # ImageNet normalization constants (CHW channel order after BGR->RGB)
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+_MONO_FILTER_MUL = np.array([1.0, 10.0, 5.0, 0.1, 0.1], dtype=np.float32)
 
 
 class NEXT_cls:
@@ -323,6 +333,7 @@ class NEXT_cls:
         # Normally Hybrid uses the shared coordinator. This per-eye fallback
         # must also honor the Hybrid contract if a shared session is unavailable.
         self.hybrid = meta.get("hybrid") == "per-eye-gaze"
+        self.gaze_space = meta.get("gaze_space", "norm")
         # Pupil dilation head (see PUPIL_OUTPUT_NAME); only a Hybrid export
         # says which slot is this eye's.
         self._pupil_index = pupil_output_index(ort_session) if self.hybrid else None
@@ -355,6 +366,15 @@ class NEXT_cls:
         self._gaze_x_window = TimedMedian(_GAZE_MEDIAN_WINDOW)
         self._gaze_y_window = TimedMedian(_GAZE_MEDIAN_WINDOW)
 
+    def _black_frame(self, img):
+        black = getattr(self, "_black", None)
+        if black is None or black.shape != img.shape or black.dtype != img.dtype:
+            black = np.zeros_like(img)
+            if not self.raw_input:
+                black = ((black - _MEAN) / _STD).astype(img.dtype, copy=False)
+            self._black = black
+        return black
+
     def reset_history(self):
         """Drop the temporal frame stack. Called when this model takes over
         again after the stereo model has been driving (see eye_processor's
@@ -372,30 +392,8 @@ class NEXT_cls:
         # - Eyelids the least (highest cutoff/beta)
 
         # We apply multipliers to the base slider values to achieve this ordering.
-        _cutoff = np.array(
-            [
-                base_cutoff * 1.0,  # eyebrow (most)
-                base_cutoff * 10.0,  # eyelid (least)
-                base_cutoff * 5.0,  # squeeze (next)
-                base_cutoff * 0.1,  # gaze_x (next)
-                base_cutoff * 0.1,  # gaze_y (next)
-            ],
-            dtype=np.float32,
-        )
-
-        _beta = np.array(
-            [
-                base_beta * 1.0,  # eyebrow (most)
-                base_beta * 10.0,  # eyelid (least)
-                base_beta * 5.0,  # squeeze (next)
-                base_beta * 0.1,  # gaze_x (next)
-                base_beta * 0.1,  # gaze_y (next)
-            ],
-            dtype=np.float32,
-        )
-
-        self.one_euro_filter.min_cutoff[:] = _cutoff
-        self.one_euro_filter.beta[:] = _beta
+        self.one_euro_filter.min_cutoff[:] = base_cutoff * _MONO_FILTER_MUL
+        self.one_euro_filter.beta[:] = base_beta * _MONO_FILTER_MUL
 
         """Return (gaze_x, gaze_y, eyebrow, eyelid, squeeze) for *bgr_frame*."""
         img = cv2.resize(bgr_frame, (self.input_size, self.input_size), interpolation=cv2.INTER_AREA)
@@ -407,9 +405,7 @@ class NEXT_cls:
         if not self.raw_input:
             img = (img / 255.0 - _MEAN) / _STD
         if getattr(self, "hybrid", False):
-            black = np.zeros_like(img)
-            if not self.raw_input:
-                black = (black - _MEAN) / _STD
+            black = self._black_frame(img)
             img = np.concatenate((img, black) if self.eye_id == EyeId.LEFT else (black, img), axis=0)
         if self.temporal_frames > 1:
             # Channel-stack the history oldest -> newest at frame_stride
@@ -484,6 +480,10 @@ class External_Run_NEXT:
     def raw_gaze(self):
         """(gaze_x, gaze_y) of the last run() before median and One-Euro filtering, or None."""
         return getattr(self.algo, "last_raw_gaze", None)
+
+    @property
+    def gaze_space(self):
+        return getattr(self.algo, "gaze_space", "norm")
 
     @property
     def pupil(self):

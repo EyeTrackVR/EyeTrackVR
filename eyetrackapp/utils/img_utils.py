@@ -55,7 +55,7 @@ def circle_crop(img, center_x, center_y, radius):
 _imagetk_failed = False
 
 
-def tk_photo_from_rgb(rgb, master):
+def tk_photo_from_rgb(rgb, master, previous=None):
     """RGB uint8 [H, W, 3] -> a Tk image for `master`, or None.
 
     Prefers PIL.ImageTk and falls back to a raw PPM handed to tkinter's own
@@ -68,7 +68,11 @@ def tk_photo_from_rgb(rgb, master):
         try:
             from PIL import Image, ImageTk
 
-            return ImageTk.PhotoImage(Image.fromarray(rgb), master=master)
+            image = Image.fromarray(rgb)
+            if isinstance(previous, ImageTk.PhotoImage) and (previous.width(), previous.height()) == image.size:
+                previous.paste(image)
+                return previous
+            return ImageTk.PhotoImage(image, master=master)
         except Exception as exc:
             _imagetk_failed = True
             logger.warning(

@@ -11,6 +11,7 @@ import time
 # A closed eye is resent as a 5x burst (lost UDP packets must not leave the
 # avatar's eyes open), at most once per this many seconds per eye.
 BLINK_BURST_INTERVAL_S = 0.2
+RESEND_INTERVAL_S = 1.0
 
 
 def _eyelid_transformer(config, eye_blink):
@@ -111,6 +112,17 @@ class VRChatOSCSender:
         self.l_squeeze = 0.0
         self.l_brow = 0.0
         self.r_brow = 0.0
+        self._last_sent: dict[tuple[int, str], tuple[type, object, float]] = {}
+
+    def _send(self, client, address: str, value, force: bool = False) -> None:
+        key = (id(client), address)
+        now = time.monotonic()
+        if not force:
+            last = self._last_sent.get(key)
+            if last is not None and last[0] is type(value) and last[1] == value and now - last[2] < RESEND_INTERVAL_S:
+                return
+        if client.send_message(address, value) is not False:
+            self._last_sent[key] = (type(value), value, now)
 
     def output_osc_info(
         self,
@@ -286,10 +298,10 @@ class VRChatOSCSender:
 
         mirror = self._mirror_eye(eye_id)
         if mirror:
-            client.send_message(config.osc_left_eye_x_address, eye_x)
-            client.send_message(config.osc_right_eye_x_address, eye_x)
-            client.send_message(config.osc_eyes_y_address, eye_y)
-            client.send_message(config.osc_eyes_pupil_dilation_address, pupil_dilation)
+            self._send(client, config.osc_left_eye_x_address, eye_x)
+            self._send(client, config.osc_right_eye_x_address, eye_x)
+            self._send(client, config.osc_eyes_y_address, eye_y)
+            self._send(client, config.osc_eyes_pupil_dilation_address, pupil_dilation)
             self.output_vrcft_blink_data(**default_eye_blink_params)
 
         if eye_id in [EyeId.LEFT, EyeId.RIGHT] and not mirror:
@@ -297,22 +309,22 @@ class VRChatOSCSender:
 
             # The eyelid itself went out with output_vrcft_blink_data above.
             if eye_id == EyeId.LEFT:
-                client.send_message(config.osc_left_eye_x_address, self.l_eye_x)
+                self._send(client, config.osc_left_eye_x_address, self.l_eye_x)
                 self.left_y = eye_y
                 self.l_dilation = pupil_dilation
 
             if eye_id == EyeId.RIGHT:
-                client.send_message(config.osc_right_eye_x_address, self.r_eye_x)
+                self._send(client, config.osc_right_eye_x_address, self.r_eye_x)
                 self.right_y = eye_y
                 self.r_dilation = pupil_dilation
 
         if main_config.eye_display_id == EyeId.BOTH and self.right_y != 621 and self.left_y != 621:
             y = (self.right_y + self.left_y) / 2
-            client.send_message(config.osc_eyes_y_address, y)
+            self._send(client, config.osc_eyes_y_address, y)
 
             # V1 exposes one pupil dilation parameter, so dual-eye mode sends the average.
             avg_dilation = (self.r_dilation + self.l_dilation) / 2
-            client.send_message(config.osc_eyes_pupil_dilation_address, avg_dilation)
+            self._send(client, config.osc_eyes_pupil_dilation_address, avg_dilation)
 
     def output_v2_params(
         self,
@@ -345,14 +357,14 @@ class VRChatOSCSender:
 
         mirror = self._mirror_eye(eye_id)
         if mirror:
-            client.send_message("/avatar/parameters/v2/EyeX", eye_x)
-            client.send_message("/avatar/parameters/v2/EyeY", eye_y)
-            client.send_message("/avatar/parameters/v2/PupilDilation", pupil_dilation)
-            client.send_message("/avatar/parameters/v2/CheekSquintLeft", eye_squeeze)
-            client.send_message("/avatar/parameters/v2/CheekSquintRight", eye_squeeze)
-            client.send_message("/avatar/parameters/v2/EyeSquintLeft", eye_squeeze)
-            client.send_message("/avatar/parameters/v2/EyeSquintRight", eye_squeeze)
-            client.send_message("/avatar/parameters/v2/EyeSquint", eye_squeeze)
+            self._send(client, "/avatar/parameters/v2/EyeX", eye_x)
+            self._send(client, "/avatar/parameters/v2/EyeY", eye_y)
+            self._send(client, "/avatar/parameters/v2/PupilDilation", pupil_dilation)
+            self._send(client, "/avatar/parameters/v2/CheekSquintLeft", eye_squeeze)
+            self._send(client, "/avatar/parameters/v2/CheekSquintRight", eye_squeeze)
+            self._send(client, "/avatar/parameters/v2/EyeSquintLeft", eye_squeeze)
+            self._send(client, "/avatar/parameters/v2/EyeSquintRight", eye_squeeze)
+            self._send(client, "/avatar/parameters/v2/EyeSquint", eye_squeeze)
 
             self.output_vrcft_blink_data(
                 **default_eye_blink_params,
@@ -363,8 +375,8 @@ class VRChatOSCSender:
                 # Two cameras configured, one silent: also fill the per-eye
                 # parameters a two-eye avatar reads.
                 for side in ("Left", "Right"):
-                    client.send_message(f"/avatar/parameters/v2/Eye{side}X", eye_x)
-                    client.send_message(f"/avatar/parameters/v2/Eye{side}Y", eye_y)
+                    self._send(client, f"/avatar/parameters/v2/Eye{side}X", eye_x)
+                    self._send(client, f"/avatar/parameters/v2/Eye{side}Y", eye_y)
                 self.output_vrcft_blink_data(
                     **default_eye_blink_params,
                     left_eye_blink_address="/avatar/parameters/v2/EyeLidLeft",
@@ -382,24 +394,24 @@ class VRChatOSCSender:
             # The eyelid itself went out with output_vrcft_blink_data above.
             if eye_id == EyeId.LEFT:
                 self.l_dilation = pupil_dilation
-                client.send_message("/avatar/parameters/v2/EyeLeftX", self.l_eye_x)
+                self._send(client, "/avatar/parameters/v2/EyeLeftX", self.l_eye_x)
                 if self.left_y != 621:
-                    client.send_message("/avatar/parameters/v2/EyeLeftY", eye_y)
-                client.send_message("/avatar/parameters/v2/CheekSquintLeft", self.l_squeeze)
-                client.send_message("/avatar/parameters/v2/EyeSquintLeft", self.l_squeeze)
+                    self._send(client, "/avatar/parameters/v2/EyeLeftY", eye_y)
+                self._send(client, "/avatar/parameters/v2/CheekSquintLeft", self.l_squeeze)
+                self._send(client, "/avatar/parameters/v2/EyeSquintLeft", self.l_squeeze)
 
             if eye_id == EyeId.RIGHT:
                 self.r_dilation = pupil_dilation
-                client.send_message("/avatar/parameters/v2/EyeRightX", self.r_eye_x)
+                self._send(client, "/avatar/parameters/v2/EyeRightX", self.r_eye_x)
                 if eye_y != 621:
-                    client.send_message("/avatar/parameters/v2/EyeRightY", eye_y)
-                client.send_message("/avatar/parameters/v2/CheekSquintRight", self.r_squeeze)
-                client.send_message("/avatar/parameters/v2/EyeSquintRight", self.r_squeeze)
+                    self._send(client, "/avatar/parameters/v2/EyeRightY", eye_y)
+                self._send(client, "/avatar/parameters/v2/CheekSquintRight", self.r_squeeze)
+                self._send(client, "/avatar/parameters/v2/EyeSquintRight", self.r_squeeze)
 
             avg_pupil_dilation = (self.l_dilation + self.r_dilation) / 2
-            client.send_message("/avatar/parameters/v2/PupilDilation", avg_pupil_dilation)
+            self._send(client, "/avatar/parameters/v2/PupilDilation", avg_pupil_dilation)
             avg_squeeze = (self.l_squeeze + self.r_squeeze) / 2
-            client.send_message("/avatar/parameters/v2/EyeSquint", avg_squeeze)
+            self._send(client, "/avatar/parameters/v2/EyeSquint", avg_squeeze)
 
     def output_vrcft_blink_data(
         self,
@@ -418,27 +430,33 @@ class VRChatOSCSender:
         side_name = "left" if eye_id == EyeId.RIGHT else "right"
 
         if single_eye_mode:
-            # in case of v1 params, we have to send the same data do each eye separately.
-            # so in case of v2 params, we will be generating one unnecessary call more
-            client.send_message(left_eye_blink_address, _eyelid_transformer(config, active_eye_blink))
-            client.send_message(right_eye_blink_address, _eyelid_transformer(config, active_eye_blink))
+            self._send(client, left_eye_blink_address, _eyelid_transformer(config, active_eye_blink))
+            if right_eye_blink_address != left_eye_blink_address:
+                self._send(client, right_eye_blink_address, _eyelid_transformer(config, active_eye_blink))
 
         elif eye_id in [EyeId.RIGHT, EyeId.LEFT] and not single_eye_mode:
+            burst_fired = False
             if active_eye_blink == 0.0:
                 if self._blink_burst_due(side_name):
                     for _ in range(5):
-                        client.send_message(blink_address, _eyelid_transformer(config, active_eye_blink))
+                        self._send(client, blink_address, _eyelid_transformer(config, active_eye_blink), force=True)
+                    burst_fired = True
                 if config.gui_outer_side_falloff:
                     if falloff_blink == 0.0:
-                        client.send_message(
+                        self._send(
+                            client,
                             left_eye_blink_address,
                             _eyelid_transformer(config, self.l_eye_blink),
+                            force=True,
                         )
-                        client.send_message(
+                        self._send(
+                            client,
                             right_eye_blink_address,
                             _eyelid_transformer(config, self.r_eye_blink),
+                            force=True,
                         )
-            client.send_message(blink_address, _eyelid_transformer(config, active_eye_blink))
+            if not burst_fired:
+                self._send(client, blink_address, _eyelid_transformer(config, active_eye_blink))
 
     def output_osc_native_blink(
         self,
@@ -509,11 +527,11 @@ class VRChatOSCSender:
         brow_val = expr
 
         if self.is_single_eye:
-            client.send_message("/avatar/parameters/v2/BrowExpression", brow_val)
+            self._send(client, "/avatar/parameters/v2/BrowExpression", brow_val)
         elif self._mirror_eye(eye_id):
-            client.send_message("/avatar/parameters/v2/BrowExpressionLeft", brow_val)
-            client.send_message("/avatar/parameters/v2/BrowExpressionRight", brow_val)
+            self._send(client, "/avatar/parameters/v2/BrowExpressionLeft", brow_val)
+            self._send(client, "/avatar/parameters/v2/BrowExpressionRight", brow_val)
         elif eye_id == EyeId.LEFT:
-            client.send_message("/avatar/parameters/v2/BrowExpressionLeft", brow_val)
+            self._send(client, "/avatar/parameters/v2/BrowExpressionLeft", brow_val)
         elif eye_id == EyeId.RIGHT:
-            client.send_message("/avatar/parameters/v2/BrowExpressionRight", brow_val)
+            self._send(client, "/avatar/parameters/v2/BrowExpressionRight", brow_val)

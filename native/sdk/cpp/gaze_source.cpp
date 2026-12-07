@@ -7,6 +7,7 @@
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -16,6 +17,9 @@ namespace etvr {
     namespace {
         constexpr int64_t kReopenIntervalNs = 1'000'000'000;  // look for the block once a second
         constexpr int64_t kReopenWhenStaleNs = 1'000'000'000; // a stale block may be an old, unlinked one
+#ifdef _WIN32
+        constexpr const wchar_t* kPublisherMutexName = L"Local\\eyetrackvr-osc-gaze";
+#endif
     } // namespace
 
     GazeSource::GazeSource() {
@@ -49,6 +53,10 @@ namespace etvr {
 
     bool GazeSource::open() {
 #ifdef _WIN32
+        HANDLE publisher = OpenMutexW(SYNCHRONIZE, FALSE, kPublisherMutexName);
+        if (!publisher)
+            return false;
+        CloseHandle(publisher);
         HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, ETVR_GAZE_WIN32_NAME);
         if (!mapping)
             return false;
@@ -64,6 +72,11 @@ namespace etvr {
         const int fd = ::open("/dev/shm" ETVR_GAZE_POSIX_NAME, O_RDONLY | O_CLOEXEC);
         if (fd < 0)
             return false;
+        struct stat st;
+        if (fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(ETVR_GAZE_SIZE)) {
+            ::close(fd);
+            return false;
+        }
         void* view = mmap(nullptr, ETVR_GAZE_SIZE, PROT_READ, MAP_SHARED, fd, 0);
         ::close(fd);
         if (view == MAP_FAILED)
@@ -88,8 +101,10 @@ namespace etvr {
     }
 
     bool GazeSource::published() {
+        if (m_view)
+            return true;
         const int64_t now = nowNs();
-        if (!m_view && now >= m_nextOpenNs) {
+        if (now >= m_nextOpenNs) {
             m_nextOpenNs = now + kReopenIntervalNs;
             open();
         }
