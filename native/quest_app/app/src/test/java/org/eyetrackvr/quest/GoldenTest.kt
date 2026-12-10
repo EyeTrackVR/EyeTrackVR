@@ -117,9 +117,8 @@ class GoldenTest {
         val args = f.getJSONArray("range_args")
         for (i in 0 until args.length()) {
             val case = args.getJSONObject(i)
-            val l = case.getJSONArray("limits").doubles()
             val want = case.getJSONArray("args").let { a -> List(a.length()) { a.getString(it) } }
-            val got = SmartCal.calibrationRangeArgs(SmartCal.Limits(l[0], l[1], l[2]))
+            val got = SmartCal.calibrationRangeArgs()
             check("range args $i", got == want) { "$got" }
         }
         for (row in f.getJSONArray("tangents_to_gaze").rows()) {

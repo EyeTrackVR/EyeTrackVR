@@ -14,17 +14,17 @@ one camera is enough (leave the other eye on "No camera").
                        PC: Setup wizard > Rescan.
   PC VR, Quest tracks  the Quest runs the NEXT model, the PC does the rest
                        (calibration, settings, OSC). Confirm the PC on the
-                       Quest, then PC: Setup wizard > Rescan, NEXT tracker.
-  Quest only           eye data -> VRChat on the headset. Calibrate on the
-                       Quest (Smart Calib dots), turn on OSC in VRChat.
+                       Quest, then say Yes when the PC asks to switch to it
+                       (or PC: Setup wizard > Rescan), NEXT tracker.
+
+Changing setup on the Quest later: the PC app asks once and one Yes swaps its
+camera sources to match. ("Quest only", tracking for VRChat on the headset
+itself, is not offered in this build.)
 
 The Quest and the PC must be on the same network. Source: native\quest_app.
 Needs Horizon OS v69 or newer. The build needs a JDK 17+ and git; it fetches the
 calibration scene's source (EyeTrackVR-Calibration-Overlay) from GitHub, or
 uses the checkout named by ETVR_OVERLAY_SRC.
-
-Smart Calib runs on the Quest are saved (numbers only, newest 20) in
-Android\data\org.eyetrackvr.quest\files\smartcal.
 
 USB (UVC) cameras on Horizon OS v76 or newer: if a camera stays blocked, allow
 the app under Settings > Privacy & safety > App permissions > Connected cameras.

@@ -29,7 +29,7 @@ object SmartCal {
         d(0.0, -0.95), d(-0.4, 0.9), d(0.4, 0.9), d(0.4, -0.9), d(-0.4, -0.9), d(0.0, 0.0),
     )
 
-    /** _OVERLAY_GAZE_RANGE_DEFAULT: yaw, top, bottom, centre in degrees. */
+    /** OVERLAY_GAZE_RANGE_DEFAULT: yaw, top, bottom, centre in degrees. */
     val DEFAULT_RANGE = d(30.0, 15.0, -40.0, 0.0)
 
     const val CAPTURE_WINDOW_S = 0.45
@@ -38,8 +38,6 @@ object SmartCal {
 
     const val APPLIED = "applied"
     const val APPLIED_BASIC = "applied_basic"
-    const val KEPT = "kept"
-    const val NOT_BETTER = "not_better"
     const val REJECTED = "rejected"
 
     private const val MIN_SAMPLES_PER_DOT = 5
@@ -47,6 +45,7 @@ object SmartCal {
     private const val CENTER_WEIGHT = 6.0
     private const val MAX_GAIN = 3.2
     private const val MIN_GAIN = 0.08
+    private const val MAX_RAW_CENTRE = 0.6
     private const val MAX_BIAS = 0.30
     private val ANGLE_REF = tan(Math.toRadians(40.0))
     private const val CLAMP_FACTOR = 2.0
@@ -57,11 +56,12 @@ object SmartCal {
     private const val OUTLIER_MIN_DEG = 5.0
     private const val OUTLIER_RATIO = 3.0
     private const val MAX_DROPPED = 3
-    private const val MAX_RESIDUAL_DEG = 8.0
+    private const val MAX_RESIDUAL_DEG = 12.0
     private const val MIN_RAW_SPREAD = 0.10
     private const val SANITY_EARLY_R = 0.25
     private const val SANITY_EARLY_MAX = 0.85
     private val SANITY_CURVE_RADII = d(0.5, 0.75, 1.0)
+    private const val SANITY_CURVE_SLACK = 0.15
     private const val LID_NEUTRAL_MIN = 0.15
     private const val LID_NEUTRAL_MAX = 0.98
     private const val BROW_NEUTRAL_MIN = 0.05
@@ -71,7 +71,6 @@ object SmartCal {
     private const val BASIC_SCALE_MARGIN = 0.9
     private const val BASIC_SIGNAL_RATIO = 0.7
     private const val BASIC_MAX_HELDOUT_DEG = 15.0
-    private const val BASIC_BETTER_BY = 0.9
     private const val BASIC_MIN_SCALE = 0.25
     private const val BASIC_BACKOFF_STEPS = 12
     private const val MIN_SIDE_DOTS = 2
@@ -145,20 +144,11 @@ object SmartCal {
         d(x * limits.yaw, y * (if (y >= 0.0) limits.up else limits.down))
 
     /**
-     * calibration_range_args: the overlay flags that spread the dots over the
-     * output limits, or the range the model was trained on where that is wider.
+     * calibration_range_args: the overlay flags that spread the dots over
+     * CALIBRATION_RANGE_DEG (sideways, up, down).
      */
-    fun calibrationRangeArgs(limits: Limits): List<String> {
-        fun extent(value: Double, trained: Double) = min(89.0, max(1.0, max(trained, value)))
-        return listOf(
-            "--coverage=0.9",
-            "--max-deg=${num(extent(limits.yawDeg, 36.0))}",
-            "--max-deg-up=${num(extent(limits.upDeg, 20.0))}",
-            "--max-deg-down=${num(extent(limits.downDeg, 40.0))}",
-        )
-    }
-
-    private fun num(v: Double) = if (v == Math.rint(v)) v.toLong().toString() else v.toString()
+    fun calibrationRangeArgs(): List<String> =
+        listOf("--coverage=0.9", "--max-deg=30", "--max-deg-up=20", "--max-deg-down=28")
 
     // ── Lid and brow ─────────────────────────────────────────────────────────
 
@@ -199,6 +189,29 @@ object SmartCal {
 
     private fun atanh(x: Double) = 0.5 * ln((1.0 + x) / (1.0 - x))
 
+    /** _resaturate: the raw gaze that desaturate turns into [v]. */
+    private fun resaturate(v: Double, saturation: Double): Double {
+        if (saturation <= 0.0) return v
+        val knee = atanh(UNDO_KNEE)
+        if (abs(v) <= knee) return saturation * Math.tanh(v)
+        return Math.copySign(saturation * (UNDO_KNEE + (abs(v) - knee) / UNDO_MAX_SLOPE), v)
+    }
+
+    /** _raw_centre: the input an affine maps to (0, 0), or null. */
+    private fun rawCentre(w: DoubleArray, b: DoubleArray): DoubleArray? {
+        val det = w[0] * w[3] - w[1] * w[2]
+        if (!det.isFinite() || abs(det) < 1e-12) return null
+        return d((w[1] * b[1] - w[3] * b[0]) / det, (w[2] * b[0] - w[0] * b[1]) / det)
+    }
+
+    /** _angle_raw_centre: the raw gaze an angle fit reads as straight ahead, or null. */
+    private fun angleRawCentre(w: DoubleArray, b: DoubleArray): DoubleArray? {
+        val centre = rawCentre(w, b) ?: return null
+        if (!(centre[0] + centre[1]).isFinite()) return null
+        val s = saturation(w)
+        return d(resaturate(centre[0], s[0]), resaturate(centre[1], s[1]))
+    }
+
     /** next_smartcal_apply for an angle fit: raw gaze to (tan yaw, tan pitch). */
     fun apply(w: DoubleArray, b: DoubleArray, xRaw: Double, yRaw: Double): DoubleArray {
         val s = saturation(w)
@@ -229,9 +242,10 @@ object SmartCal {
         if (saturation(w).any { it != 0.0 && !(it in 0.5..2.0) }) return false
         if (!anglePieces(w, b).all { affineIsSane(it.w, it.b) }) return false
         // The pieces leave out the saturation, so check the whole map too.
+        val centre = angleRawCentre(w, b) ?: return false
         for (i in 0 until 8) {
             val (px, py) = ring(i, SANITY_EARLY_R)
-            val (tx, ty) = apply(w, b, px, py)
+            val (tx, ty) = apply(w, b, centre[0] + px, centre[1] + py)
             val gx = max(-1.0, min(1.0, tx / ANGLE_REF))
             val gy = max(-1.0, min(1.0, ty / ANGLE_REF))
             if (!(tx + ty).isFinite() || hypot(gx, gy) > SANITY_EARLY_MAX) return false
@@ -241,11 +255,15 @@ object SmartCal {
 
     private fun curveStaysInBounds(w: DoubleArray, b: DoubleArray): Boolean {
         if (saturation(w).all { it == 0.0 }) return true
+        val centre = angleRawCentre(w, b) ?: return false
         for (r in SANITY_CURVE_RADII) {
-            val limit = MAX_GAIN * r + hypot(MAX_BIAS, MAX_BIAS)
             for (i in 0 until 8) {
                 val (px, py) = ring(i, r)
-                val (tx, ty) = apply(w, b, px, py)
+                // The model's output ends at raw +-1: no gaze reads beyond it.
+                val x = max(-1.0, min(1.0, centre[0] + px))
+                val y = max(-1.0, min(1.0, centre[1] + py))
+                val limit = MAX_GAIN * hypot(x - centre[0], y - centre[1]) + SANITY_CURVE_SLACK
+                val (tx, ty) = apply(w, b, x, y)
                 if (!(tx + ty).isFinite() || hypot(tx, ty) / ANGLE_REF > limit) return false
             }
         }
@@ -259,10 +277,15 @@ object SmartCal {
         if (!(w.take(4).all { it.isFinite() } && b.all { it.isFinite() })) return false
         if (w[0] * w[3] - w[1] * w[2] <= 0.0) return false
         val s = Linear.svd(arrayOf(d(w[0], w[1]), d(w[2], w[3]))).s
-        if (s[0] > MAX_GAIN || s[1] < MIN_GAIN) return false
-        if (max(abs(b[0]), abs(b[1])) > MAX_BIAS) return false
+        // A fit clamped onto MAX_GAIN is a rounding error to either side of it.
+        if (s[0] > MAX_GAIN * (1.0 + 1e-9) || s[1] < MIN_GAIN) return false
+        // The offset: the raw gaze read as straight ahead must be near raw 0.
+        val centre = rawCentre(w, b) ?: return false
+        if (!(hypot(centre[0], centre[1]) <= MAX_RAW_CENTRE)) return false
         for (i in 0 until 8) {
-            val (px, py) = ring(i, SANITY_EARLY_R)
+            val (rx, ry) = ring(i, SANITY_EARLY_R)
+            val px = centre[0] + rx
+            val py = centre[1] + ry
             val cx = w[0] * px + w[1] * py + b[0]
             val cy = w[2] * px + w[3] * py + b[1]
             if (!(cx.isFinite() && cy.isFinite())) return false
@@ -278,18 +301,16 @@ object SmartCal {
         val finite = w.take(4).all { it.isFinite() } && b.all { it.isFinite() }
         if (!finite || w[0] * w[3] - w[1] * w[2] <= 0.0) return Clamped(w, b, false)
         val svd = Linear.svd(arrayOf(d(w[0], w[1]), d(w[2], w[3])))
-        val maxBias = max(abs(b[0]), abs(b[1]))
-        val overGain = svd.s[0] > MAX_GAIN
-        val overBias = maxBias > MAX_BIAS
-        if (!(overGain || overBias)) return Clamped(w, b, false)
-        if (svd.s[0] > MAX_GAIN * CLAMP_FACTOR) return Clamped(w, b, false)
-        if (maxBias > MAX_BIAS * CLAMP_FACTOR) return Clamped(w, b, false)
+        if (!(MAX_GAIN < svd.s[0] && svd.s[0] <= MAX_GAIN * CLAMP_FACTOR)) return Clamped(w, b, false)
+        // Lowering a gain must not move the raw gaze read as straight ahead.
+        val centre = rawCentre(w, b) ?: return Clamped(w, b, false)
         val wc = DoubleArray(4)
         for (j in 0..1) {
             val s = min(svd.s[j], MAX_GAIN)
             for (r in 0..1) for (c in 0..1) wc[r * 2 + c] += s * svd.u[r][j] * svd.v[c][j]
         }
-        return Clamped(wc, d(b[0].coerceIn(-MAX_BIAS, MAX_BIAS), b[1].coerceIn(-MAX_BIAS, MAX_BIAS)), true)
+        val bc = d(-(wc[0] * centre[0] + wc[1] * centre[1]), -(wc[2] * centre[0] + wc[3] * centre[1]))
+        return Clamped(wc, bc, true)
     }
 
     /** _clamp_angle_transform. */
@@ -746,30 +767,24 @@ object SmartCal {
         return Pair(fit, dots.associateWith { medians[it]!! })
     }
 
-    /** _replace_if_better: whether the fit beats the mapping in use; sets the outcome. */
-    private fun replaceIfBetter(
+    /** _apply_fit: a fit that passed its checks always replaces the mapping in use. */
+    private fun applyFit(
         current: Fit?, medians: Map<Int, DoubleArray>, tangents: List<DoubleArray>, limits: Limits,
-        result: Result, outcome: String, by: Double,
-    ): Boolean {
-        val newMean = result.heldoutMean!!
-        var currentMean = medians.keys.sorted().map {
+        result: Result, outcome: String,
+    ) {
+        val currentMean = medians.keys.sorted().map {
             val e = errorDeg(currentGazeTangents(current, medians[it]!![0], medians[it]!![1], limits), tangents[it])
             hypot(e[0], e[1])
         }.average()
-        if (!currentMean.isFinite()) currentMean = Double.POSITIVE_INFINITY else result.currentMean = currentMean
-        if (newMean > by * currentMean || (by < 1.0 && newMean >= currentMean)) {
-            result.outcome = if (current != null) KEPT else NOT_BETTER
-            return false
-        }
+        if (currentMean.isFinite()) result.currentMean = currentMean
         result.outcome = outcome
-        return true
     }
 
     /**
      * _fit_next_smartcal for one eye. [samples] is {dot: frames (raw x, raw y,
      * lid, brow)}, [unrested] the dots captured from a gaze that did not rest,
-     * [current] the fit in use. Returns the result and the fit to save, null
-     * when the calibration in use stays.
+     * [current] the fit in use. Returns the result and the fit to save: any
+     * fit that passed its checks. Null when there is none.
      */
     fun fitEye(
         samples: Map<Int, List<DoubleArray>>, unrested: List<Int>, current: Fit?, range: DoubleArray?,
@@ -779,21 +794,19 @@ object SmartCal {
         val captured = dotMedians(samples, layout.size)
         var result = Result(layout.size).apply { dotsUsed = captured.size }
         val full = fullFit(captured, unrested, tangents, layout, result)
-        if (full != null && replaceIfBetter(current, full.second, tangents, limits, result, APPLIED, 1.0)) {
+        if (full != null) {
+            applyFit(current, full.second, tangents, limits, result, APPLIED)
             return Pair(result, full.first)
         }
-        if (result.outcome == REJECTED || result.outcome == NOT_BETTER) {
-            val basic = Result(layout.size).apply {
-                fullFit = result.reason ?: result.outcome
-                this.unrested = unrested.filter { it in captured }
-            }
-            val fit = fitBasic(captured, tangents, layout, limits, basic)
-            if (fit != null &&
-                replaceIfBetter(current, fit.second, tangents, limits, basic, APPLIED_BASIC, BASIC_BETTER_BY)
-            ) {
-                basic.unrested = basic.unrested.filter { it in fit.second }
-                return Pair(basic, fit.first)
-            }
+        val basic = Result(layout.size).apply {
+            fullFit = result.reason
+            this.unrested = unrested.filter { it in captured }
+        }
+        val fit = fitBasic(captured, tangents, layout, limits, basic)
+        if (fit != null) {
+            applyFit(current, fit.second, tangents, limits, basic, APPLIED_BASIC)
+            basic.unrested = basic.unrested.filter { it in fit.second }
+            return Pair(basic, fit.first)
         }
         return Pair(result, null)
     }

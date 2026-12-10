@@ -63,18 +63,8 @@
 
     <!-- Smart Calib in the headset: the desktop app's own words (lang/en.toml [smartcal]). -->
     <string name="smartcal_follow">Look at the dot\nThe dots start once your eyes are steady. Follow them with your eyes, head still.</string>
-    <string name="smartcal_applied">Calibration saved.</string>
-    <string name="smartcal_applied_basic">Basic calibration saved: tracking was too rough for a full one, so only the centre and range were corrected. Aim the cameras more directly at your pupils for a full calibration.</string>
-    <string name="smartcal_kept">Kept your previous calibration: it was more accurate than this run.</string>
-    <string name="smartcal_not_better">Calibration not saved: this run was less accurate than the uncalibrated tracking. Try again.</string>
-    <string name="smartcal_too_few_dots">Calibration failed: only %1$d of %2$d dots were tracked. Check that the cameras see your pupils when you look towards the edges.</string>
-    <string name="smartcal_no_spread">Calibration failed: your tracked gaze barely moved between the dots. Check that tracking works, then follow the dots with your eyes.</string>
-    <string name="smartcal_one_sided">Calibration failed: too few dots were tracked above or below the centre. Check that the cameras see your pupils when you look up and down.</string>
-    <string name="smartcal_inconsistent">Calibration failed: the dots did not fit together (%1$s° average). Keep your head still and try again.</string>
-    <string name="smartcal_degenerate">Calibration failed: the result was implausible.</string>
+    <string name="smartcal_applied">Calibration set</string>
+    <string name="smartcal_failed">Calibration failed</string>
     <string name="smartcal_stopped">Calibration stopped before it finished. Nothing was changed.</string>
-    <string name="smartcal_accuracy">Average error %1$s°, worst %2$s°, on %3$d of %4$d dots.</string>
-    <string name="smartcal_eye_left">Left eye</string>
-    <string name="smartcal_eye_right">Right eye</string>
     <string name="smartcal_not_tracked">No tracked gaze reached the app. Check the cameras, then calibrate again.</string>
 </resources>

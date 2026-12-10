@@ -11,8 +11,6 @@ from next_smartcal import (
     NEXT_SMARTCAL_DOTS,
     SMARTCAL_APPLIED,
     SMARTCAL_APPLIED_BASIC,
-    SMARTCAL_KEPT,
-    SMARTCAL_NOT_BETTER,
     SmartCalEyeResult,
     _fit_next_smartcal,
     next_smartcal_dot_tangents,
@@ -42,52 +40,26 @@ def _applied(**changes):
     return result
 
 
-def test_the_headset_shows_the_outcome_and_accuracy():
-    assert headset_report([_applied()]).splitlines() == [
-        "Calibration saved.",
-        "Average error 1.8°, worst 3.9°, on 10 of 11 dots.",
-    ]
-    assert headset_report([_applied(outcome=SMARTCAL_APPLIED_BASIC)]).splitlines() == [
-        (
-            "Basic calibration saved: tracking was too rough for a full one, so only the centre and range were "
-            "corrected. Aim the cameras more directly at your pupils for a full calibration."
-        ),
-        "Average error 1.8°, worst 3.9°, on 10 of 11 dots.",
-    ]
-    assert headset_report([_applied(outcome=SMARTCAL_KEPT)]).startswith("Kept your previous calibration")
-    assert headset_report([_applied(outcome=SMARTCAL_NOT_BETTER)]).startswith(
-        "Calibration not saved: this run was less"
-    )
+def test_the_headset_only_says_that_the_calibration_was_set():
+    assert headset_report([_applied()]) == "Calibration set"
+    assert headset_report([_applied(outcome=SMARTCAL_APPLIED_BASIC)]) == "Calibration set"
+    assert headset_report([_applied(), _applied(eye=EyeId.RIGHT, heldout_mean=2.5)]) == "Calibration set"
 
 
-def test_a_failed_calibration_says_what_went_wrong():
+def test_a_failed_calibration_says_so_in_a_line():
     result = SmartCalEyeResult(eye=EyeId.LEFT, dots_total=11, reason="too_few_dots", dots_used=4)
-    assert headset_report([result]) == (
-        "Calibration failed: only 4 of 11 dots were tracked. "
-        "Check that the cameras see your pupils when you look towards the edges."
-    )
-    inconsistent = SmartCalEyeResult(eye=EyeId.LEFT, dots_total=11, reason="inconsistent", fit_error=9.25)
-    assert "(9.2° average)" in headset_report([inconsistent])
+    assert headset_report([result]) == "Calibration failed"
+    # One eye fitted is a calibration set.
+    assert headset_report([result, _applied(eye=EyeId.RIGHT)]) == "Calibration set"
     assert log_report([], finished=False) == "Calibration stopped before it finished. Nothing was changed."
 
 
-def test_eyes_share_a_block_unless_their_results_differ():
-    assert headset_report([_applied(), _applied(eye=EyeId.RIGHT)]) == headset_report([_applied()])
-    both = headset_report([_applied(), _applied(eye=EyeId.RIGHT, heldout_mean=2.5)])
-    assert both.startswith("Left eye: Calibration saved.") and "\nRight eye: Calibration saved." in both
-
-
-def test_headset_text_fits_the_overlay_in_bytes():
-    localization.init_localization("ja")
-    text = headset_report([_applied(), _applied(eye=EyeId.RIGHT, heldout_mean=2.5)])
-    assert len(text.encode("utf-8")) <= 400
-
-
-@pytest.mark.parametrize("locale", ["de", "es", "ja", "zh"])
-def test_every_language_formats_the_report(locale):
+@pytest.mark.parametrize("locale", ["de", "es", "fr", "ja", "ko", "pt", "ru", "zh"])
+def test_every_language_has_the_report(locale):
     localization.init_localization(locale)
     for result in (_applied(), SmartCalEyeResult(eye=EyeId.RIGHT, dots_total=11, reason="no_spread")):
-        assert "smartcal." not in headset_report([result, result])
+        text = headset_report([result])
+        assert text and "smartcal." not in text and len(text.encode("utf-8")) <= 400
 
 
 def test_the_fit_reports_each_eye():

@@ -246,41 +246,13 @@ class SmartCalRun(
 
     // ── smartcal_report.py ───────────────────────────────────────────────────
 
-    private fun deg(value: Double?) = String.format(Locale.US, "%.1f", value ?: 0.0)
-
-    private fun status(r: SmartCal.Result): String = when {
-        r.outcome == SmartCal.APPLIED -> text(R.string.smartcal_applied)
-        r.outcome == SmartCal.APPLIED_BASIC -> text(R.string.smartcal_applied_basic)
-        r.outcome == SmartCal.KEPT -> text(R.string.smartcal_kept)
-        r.outcome == SmartCal.NOT_BETTER -> text(R.string.smartcal_not_better)
-        r.reason == "too_few_dots" -> text(R.string.smartcal_too_few_dots).format(r.dotsUsed, r.dotsTotal)
-        r.reason == "no_spread" -> text(R.string.smartcal_no_spread)
-        r.reason == "one_sided" -> text(R.string.smartcal_one_sided)
-        r.reason == "inconsistent" -> text(R.string.smartcal_inconsistent).format(deg(r.fitError))
-        else -> text(R.string.smartcal_degenerate)
-    }
-
-    private fun lines(r: SmartCal.Result): MutableList<String> {
-        val out = mutableListOf(status(r))
-        if (r.heldoutMean != null) {
-            out += text(R.string.smartcal_accuracy).format(deg(r.heldoutMean), deg(r.heldoutWorst), r.dotsUsed, r.dotsTotal)
-        }
-        return out
-    }
-
-    /** headset_report: eyes with the same result share one block. */
+    /** headset_report: whether the gaze calibration was set. */
     private fun headsetReport(results: Array<SmartCal.Result?>): String {
         val sides = (0..1).filter { results[it] != null }
         if (sides.isEmpty()) return text(R.string.smartcal_not_tracked)
-        var blocks = sides.map { lines(results[it]!!) }
-        if (blocks.size > 1 && blocks.any { it != blocks[0] }) {
-            val names = intArrayOf(R.string.smartcal_eye_left, R.string.smartcal_eye_right)
-            blocks.forEachIndexed { i, block -> block[0] = "${text(names[sides[i]])}: ${block[0]}" }
-        } else {
-            blocks = blocks.take(1)
-        }
+        val applied = sides.any { results[it]!!.outcome == SmartCal.APPLIED || results[it]!!.outcome == SmartCal.APPLIED_BASIC }
+        val all = mutableListOf(text(if (applied) R.string.smartcal_applied else R.string.smartcal_failed))
         // headset_text: whole lines that fit the overlay's text command.
-        val all = blocks.flatten().toMutableList()
         while (all.joinToString("\n").toByteArray(Charsets.UTF_8).size > HEADSET_TEXT_BYTES && all.size > 1) all.removeAt(all.size - 1)
         val bytes = all.joinToString("\n").toByteArray(Charsets.UTF_8)
         return String(bytes, 0, minOf(bytes.size, HEADSET_TEXT_BYTES), Charsets.UTF_8)
@@ -347,6 +319,6 @@ class SmartCalRun(
 
         /** The scene's command line (calibration_range_args plus the language). */
         fun overlayArgs(limits: SmartCal.Limits): Array<String> =
-            (listOf("interactive") + SmartCal.calibrationRangeArgs(limits) + "--lang=${Locale.getDefault().language}").toTypedArray()
+            (listOf("interactive") + SmartCal.calibrationRangeArgs() + "--lang=${Locale.getDefault().language}").toTypedArray()
     }
 }

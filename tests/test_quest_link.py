@@ -83,3 +83,40 @@ def test_junk_datagrams_are_ignored():
     for data in (b"", b"{not json", b'{"etvr":"probe"}', b"/etvr/quest/next\x00", pass_datagram(raw=bad_raw)):
         link.handle(data, QUEST, link.wanted_sides())
     assert link.devices() == [] and link.latest_pass() is None and not link.tracking()
+
+def quest(mode, eyes=("left", "right"), pc=""):
+    return quest_link.QuestDevice("Quest 3", "10.0.0.9", mode, 28351, tuple(eyes), pc)
+
+
+def test_a_quest_that_chose_this_pc_offers_its_tracking():
+    offer = quest_link.switch_offer(quest("pc", pc="pc"), "pc", "questcam://left", "questcam://right")
+    assert (offer.left, offer.right) == ("quest://left", "quest://right")
+    # Chosen for another PC, or for none yet: nothing to offer here.
+    assert quest_link.switch_offer(quest("pc", pc="other"), "pc", "questcam://left", "questcam://right") is None
+    assert quest_link.switch_offer(quest("pc"), "pc", None, None) is None
+    # Already on it.
+    assert quest_link.switch_offer(quest("pc", pc="pc"), "pc", "quest://left", "quest://right") is None
+
+
+def test_a_quest_back_to_streaming_offers_its_cameras_only_to_the_pc_it_tracked_for():
+    offer = quest_link.switch_offer(quest("stream"), "pc", "quest://left", "quest://right")
+    assert (offer.left, offer.right) == ("questcam://left", "questcam://right")
+    assert quest_link.switch_offer(quest("stream"), "pc", 0, "COM3") is None
+    assert quest_link.switch_offer(quest("stream"), "pc", "questcam://left", "questcam://right") is None
+
+
+def test_a_one_camera_quest_leaves_the_other_eye_to_this_pc():
+    offer = quest_link.switch_offer(quest("pc", eyes=("right",), pc="pc"), "pc", "questcam://left", 2)
+    assert (offer.left, offer.right) == (None, "quest://right")
+    offer = quest_link.switch_offer(quest("pc", eyes=("left",), pc="pc"), "pc", None, 2)
+    assert (offer.left, offer.right) == ("quest://left", 2)
+    # No camera pictures on the Quest at all: nothing to change to.
+    assert quest_link.switch_offer(quest("pc", eyes=(), pc="pc"), "pc", "questcam://left", None) is None
+
+
+def test_the_link_reads_the_chosen_pc_from_the_reply():
+    link = make_link("questcam://left", "questcam://right")
+    data = json.dumps({"etvr": "quest", "name": "Quest 3", "mode": "pc", "stream": 28351, "eyes": ["left"], "pc": "pc"})
+    link.handle(data.encode(), "10.0.0.9", {})
+    offer = link.switch_offer()
+    assert (offer.device.pc, offer.left, offer.right) == ("pc", "quest://left", None)

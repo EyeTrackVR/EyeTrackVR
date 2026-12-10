@@ -88,13 +88,13 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         self.gui_gaze_scale_x = f"-GAZESCALEX{widget_id}-"
         self.gui_gaze_scale_y = f"-GAZESCALEY{widget_id}-"
 
-        # Display order of the tracker radios: NEXT first (the default and the
-        # one under active development), then LEAP. The rest are under Advanced.
+        # NEXT (the default and the one under active development) is the only
+        # tracker on the main page; LEAP and the classic trackers are under Advanced.
         self._basic_entries = [
             (tr("algo_tracking.next_recommended"), "next", self.gui_NEXT, "gui_NEXT"),
-            ("LEAP", "leap", self.gui_LEAP, "gui_LEAP"),
         ]
         self._advanced_entries = [
+            ("LEAP", "leap", self.gui_LEAP, "gui_LEAP"),
             ("DADDY", "daddy", self.gui_DADDY, "gui_DADDY"),
             ("AHRAC", "ahrac", self.gui_AHRAC, "gui_AHRAC"),
             ("RANSAC 3D", "ransac3d", self.gui_RANSAC3D, "gui_RANSAC3D"),

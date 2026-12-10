@@ -187,7 +187,7 @@ def smartcal_cases():
     add("huge gain", samples_for(linear((6.0, 6.0, 6.0)), rng))
     add("big offset", samples_for(linear(offset=(0.45, -0.4)), rng))
     # A calibration in use: a noisier run does not replace it, a different face does.
-    add("kept", samples_for(linear(), rng, noise=0.05), current=clean)
+    add("noisier than current", samples_for(linear(), rng, noise=0.05), current=clean)
     add("replaced", samples_for(linear((0.9, 1.0, 1.1), (-0.05, 0.08)), rng), current=clean)
     add(
         "current reads nothing",
@@ -244,7 +244,6 @@ def smartcal_functions(clean):
         "[INFO] Gaze range: none",
         "[INFO] Done",
     ]
-    wide = SimpleNamespace(gui_gaze_yaw_max_deg=50.0, gui_gaze_pitch_up_deg=25.5, gui_gaze_pitch_down_deg=30.0)
     return {
         "dots": [list(d) for d in sc.NEXT_SMARTCAL_DOTS],
         "parse": [
@@ -263,8 +262,7 @@ def smartcal_functions(clean):
             for v in (0.0, 0.1, 0.3, 0.5, 0.75, 0.9, 1.0)
         ],
         "range_args": [
-            {"limits": [40.0, 15.0, 40.0], "args": sc.calibration_range_args(SETTINGS)},
-            {"limits": [50.0, 25.5, 30.0], "args": sc.calibration_range_args(wide)},
+            {"args": sc.calibration_range_args()},
         ],
         "tangents_to_gaze": [
             [

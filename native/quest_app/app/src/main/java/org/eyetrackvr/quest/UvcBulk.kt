@@ -188,7 +188,7 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
                     stream.add(buffer, at + header, size - header)?.let { newest = it }
                     at += size
                 }
-                val frame = newest?.let { jpegFrame(it) } ?: continue
+                val frame = newest?.let { Frame(it, now) } ?: continue
                 onFrame(frame)
                 if (!pictures) {
                     pictures = true

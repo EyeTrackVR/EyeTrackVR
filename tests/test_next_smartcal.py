@@ -11,9 +11,8 @@ import pytest
 from eye import EyeId
 from next_smartcal import (
     NEXT_SMARTCAL_DOTS,
+    SMARTCAL_APPLIED,
     SMARTCAL_APPLIED_BASIC,
-    SMARTCAL_KEPT,
-    SMARTCAL_NOT_BETTER,
     SMARTCAL_REJECTED,
     SMARTCAL_SPACE_ANGLE,
     _fit_errors_deg,
@@ -25,6 +24,8 @@ from next_smartcal import (
     _drop_inconsistent_dots,
     _heldout_errors_deg,
     _fit_next_smartcal,
+    _SMARTCAL_MAX_GAIN,
+    calibration_range_args,
     current_gaze_tangents,
     gaze_fit_applied,
     next_smartcal_apply,
@@ -336,25 +337,29 @@ def _noisy(raw, seed, sigma=0.02):
     return {dot: (x + rng.normal(0, sigma), y + rng.normal(0, sigma)) for dot, (x, y) in raw.items()}
 
 
-def test_a_better_current_calibration_is_kept():
+def test_the_latest_calibration_replaces_one_that_scores_better_on_its_dots():
     tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
     exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
     ep = _fit(exact)
     w, b = list(ep._next_smartcal_w), list(ep._next_smartcal_b)
     ep._next_smartcal_samples = {dot: [(x, y, 0.75, 0.5)] * 8 for dot, (x, y) in _noisy(exact, 1).items()}
-    assert not _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS)
-    assert (ep._next_smartcal_w, ep._next_smartcal_b) == (w, b)
+    results = []
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS, results=results)
+    # The fit made on the exact captures reads the noisy ones better than
+    # their own held-out fit does. The run the user just did is used anyway.
+    assert results[0].heldout_mean > results[0].current_mean
+    assert (ep._next_smartcal_w, ep._next_smartcal_b) != (w, b)
+    assert results[0].outcome == SMARTCAL_APPLIED and gaze_fit_applied(results)
 
 
-def test_a_first_run_worse_than_the_uncalibrated_gaze_does_not_claim_a_previous_calibration():
+def test_a_first_run_is_applied_even_where_the_uncalibrated_gaze_scores_better():
     tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
     # A model that already reads the gaze right: a fit can only add its noise.
     exact = {dot: smartcal_tangents_to_gaze(*tangents[dot], SETTINGS) for dot in range(len(FINETUNE_DOTS))}
     ep = _processor(_noisy(exact, 1))
     results = []
-    assert not _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS, results=results)
-    assert ep._next_smartcal_w is None
-    assert results[0].outcome == SMARTCAL_NOT_BETTER and not gaze_fit_applied(results)
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS, results=results)
+    assert ep._next_smartcal_w is not None and gaze_fit_applied(results)
     assert results[0].heldout_mean > results[0].current_mean
 
 
@@ -375,13 +380,14 @@ def test_saving_only_lids_and_brows_does_not_count_as_a_gaze_fit():
     exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
     ep = _fit(exact)
     w = list(ep._next_smartcal_w)
-    ep._next_smartcal_samples = {dot: [(x, y, 0.6, 0.4)] * 8 for dot, (x, y) in _noisy(exact, 1).items()}
+    # Too few dots for any gaze fit, plenty of frames for the lid and brow.
+    ep._next_smartcal_samples = {dot: [(x, y, 0.6, 0.4)] * 12 for dot, (x, y) in list(exact.items())[:3]}
     settings = SimpleNamespace(**{**vars(SETTINGS), "gui_NEXT_calib_lids_brows": True})
     results = []
     # The lid/brow anchors are saved, so something was.
     assert _fit_next_smartcal([ep], Mock(), settings, layout=FINETUNE_DOTS, results=results)
     assert ep._next_smartcal_lid_neutral == pytest.approx(0.6) and ep._next_smartcal_w == w
-    assert results[0].outcome == SMARTCAL_KEPT and not gaze_fit_applied(results)
+    assert results[0].outcome == SMARTCAL_REJECTED and not gaze_fit_applied(results)
 
 
 def test_a_worse_current_calibration_is_replaced():
@@ -602,7 +608,7 @@ def _grid_error_deg(ep, **camera):
         # The vertical gain it needs is past what the full fit may clamp.
         ({"gain": (1.0, 0.15)}, 0.0, (), "degenerate"),
         # Compressed, rolled and noisy beyond the full fit's residual limit.
-        ({"gain": (0.4, 0.2), "roll": 0.3}, 0.1, (), "inconsistent"),
+        ({"gain": (0.4, 0.2), "roll": 0.3}, 0.15, (), "inconsistent"),
     ],
 )
 def test_a_poor_camera_setup_still_gets_a_basic_calibration_that_helps(camera, noise, lost, full_fit):
@@ -683,7 +689,54 @@ def test_smartcal_accepts_under_driven_vertical_gain():
 
 @pytest.mark.parametrize(
     "w, b",
-    [([10.0, 0.0, 0.0, 10.0], [0.0, 0.0]), ([1.0, 0.0, 0.0, -1.0], [0.0, 0.0]), ([2.0, 0.0, 0.0, 2.0], [0.0, 0.5])],
+    # Over-gained, mirrored, and reading straight ahead at raw y -0.75.
+    [([10.0, 0.0, 0.0, 10.0], [0.0, 0.0]), ([1.0, 0.0, 0.0, -1.0], [0.0, 0.0]), ([2.0, 0.0, 0.0, 2.0], [0.0, 1.5])],
 )
 def test_smartcal_still_rejects_degenerate_fits(w, b):
     assert not next_smartcal_transform_is_sane(w, b)
+
+
+# ── a model whose straight ahead is not raw 0 ────────────────────────────────
+
+
+def test_a_model_that_reads_straight_ahead_off_zero_gets_the_full_fit():
+    # As the real models do: straight ahead reads raw y +0.2, and downward
+    # gaze is compressed. The constant term of the correct fit is the two
+    # multiplied (0.5 as a tangent), which used to be clamped and rejected.
+    tangents = next_smartcal_dot_tangents()
+    raw = {dot: _model(*tangents[dot], up=1.2, down=0.4, offset=(0.0, 0.2)) for dot in range(len(NEXT_SMARTCAL_DOTS))}
+    ep = _processor(raw)
+    results = []
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, None, NEXT_SMARTCAL_DOTS, results)
+    assert results[0].outcome == SMARTCAL_APPLIED
+    assert _angles(ep, raw[0]) == pytest.approx([0.0, 0.0], abs=0.2)
+    assert _angles(ep, raw[7]) == pytest.approx(np.degrees(np.arctan(tangents[7])), abs=0.5)
+    assert next_smartcal_transform_is_sane(ep._next_smartcal_w, ep._next_smartcal_b, ep._next_smartcal_warp)
+
+
+def test_clamping_a_gain_does_not_move_straight_ahead():
+    ref = math.tan(math.radians(40.0))
+    # Straight ahead at raw (0.1, 0.2); the vertical gain is past the bound.
+    w = [1.0 * ref, 0.0, 0.0, 4.0 * ref, 0.2, 1.5 * ref]
+    b = [-0.1 * ref, -0.8 * ref]
+    assert next_smartcal_apply(w, b, SMARTCAL_SPACE_ANGLE, 0.1, 0.2) == pytest.approx((0.0, 0.0), abs=1e-12)
+    cw, cb, clamped = _clamp_angle_transform(w, b)
+    assert clamped and cw[3] == pytest.approx(_SMARTCAL_MAX_GAIN * ref)
+    assert next_smartcal_apply(cw, cb, SMARTCAL_SPACE_ANGLE, 0.1, 0.2) == pytest.approx((0.0, 0.0), abs=1e-12)
+    assert next_smartcal_transform_is_sane(cw, cb, SMARTCAL_SPACE_ANGLE)
+
+
+def test_the_sanity_ring_is_drawn_around_the_centre_of_a_curved_fit_too():
+    # Straight ahead at raw y +0.2 with a vertical saturation undone.
+    w = [0.9, 0.0, 0.0, 1.8, math.atanh(0.2), 0.7, 0.8, 1.0]
+    b = [0.0, -1.8 * math.atanh(0.2)]
+    assert next_smartcal_apply(w, b, SMARTCAL_SPACE_ANGLE, 0.0, 0.2) == pytest.approx((0.0, 0.0), abs=1e-9)
+    assert next_smartcal_transform_is_sane(w, b, SMARTCAL_SPACE_ANGLE)
+    assert _curve_stays_in_bounds(w, b)
+
+
+# ── what the run asks of the user, and when its fit is taken ─────────────────
+
+
+def test_the_dots_stay_inside_the_range_the_eyes_work_in():
+    assert calibration_range_args() == ["--coverage=0.9", "--max-deg=30", "--max-deg-up=20", "--max-deg-down=28"]

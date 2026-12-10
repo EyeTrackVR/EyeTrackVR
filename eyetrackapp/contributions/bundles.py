@@ -81,7 +81,7 @@ def submission_record(sid, kind, terms_version, terms_sha256, hmd=None):
 
 
 def check_manifest(value):
-    allowed = {"schema", "image_coordinate_frame", "eyes", "dilation_reference"}
+    allowed = {"schema", "image_coordinate_frame", "eyes", "dilation_reference", "gaze_range_degrees"}
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError("Unexpected capture manifest fields")
     if value.get("schema") != "etvr-capture-v1":
@@ -121,6 +121,19 @@ def check_manifest(value):
             or not 1 <= dilation["frames_per_phase"] <= 1000
         ):
             raise ValueError("Invalid dilation metadata")
+    # Where the overlay drew the dots on this headset: the sideways half-range
+    # and the elevations of the top, bottom and centre dots. NaN and Infinity
+    # fail the comparisons.
+    gaze = value.get("gaze_range_degrees")
+    if gaze is not None:
+        if (
+            not isinstance(gaze, dict)
+            or set(gaze) != {"yaw", "top", "bottom", "centre"}
+            or any(type(v) not in (int, float) for v in gaze.values())
+            or not 5 <= gaze["yaw"] <= 89
+            or not -89 <= gaze["bottom"] < gaze["centre"] < gaze["top"] <= 89
+        ):
+            raise ValueError("Invalid gaze range metadata")
     return value
 
 

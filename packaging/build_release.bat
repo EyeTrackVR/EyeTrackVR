@@ -10,7 +10,9 @@ REM    2. Builds the Windows app (PyInstaller) and installer (Inno Setup)
 REM    3. Builds the Linux tarball inside WSL (Ubuntu-22.04, auto-installed)
 REM    4. Builds the Steam Frame zip + FrameDrop manifest in an arm64 Docker
 REM       container (Docker Desktop must be running; QEMU-emulated, slow)
-REM    5. Collects everything + SHA256SUMS into release\<version>\
+REM    5. Builds the Quest app's APK (packaging\android\build.bat: needs a
+REM       JDK 17+; installs the Android SDK and Gradle on first use)
+REM    6. Collects everything + SHA256SUMS into release\<version>\
 REM
 REM  Update version.txt, run "python packaging\apply_version.py", commit,
 REM  double-click this file, upload release\<version>\*
@@ -46,7 +48,7 @@ goto :fail
 :args_done
 
 echo.
-echo [0/6] Checking the working tree ...
+echo [0/7] Checking the working tree ...
 git rev-parse --is-inside-work-tree >nul 2>&1
 if errorlevel 1 (
     echo ERROR: git is not installed or this is not a git checkout
@@ -70,7 +72,7 @@ if defined DIRTY (
 )
 
 echo.
-echo [0/6] Checking version stamps against version.txt ...
+echo [0/7] Checking version stamps against version.txt ...
 REM --check changes nothing and fails when any stamped file differs from version.txt.
 python packaging\apply_version.py --check >nul
 if errorlevel 1 (
@@ -82,10 +84,10 @@ if errorlevel 1 (
 
 if "%SKIP_TESTS%"=="1" (
     echo.
-    echo [0/6] WARNING: skipping the test suite - not a release build
+    echo [0/7] WARNING: skipping the test suite - not a release build
 ) else (
     echo.
-    echo [0/6] Running the test suite, as .github\workflows\tests.yml does ...
+    echo [0/7] Running the test suite, as .github\workflows\tests.yml does ...
     python packaging\fetch_overlay.py windows linux linux-arm64
     if errorlevel 1 goto :fail
     poetry run python -m pytest tests --ignore=tests/contributions
@@ -95,7 +97,7 @@ if "%SKIP_TESTS%"=="1" (
 )
 
 echo.
-echo [1/6] Reading version from version.txt ...
+echo [1/7] Reading version from version.txt ...
 set "VERSION="
 set "SAFEVERSION="
 for /f "usebackq delims=" %%v in (`python packaging\apply_version.py --check`) do (
@@ -109,7 +111,7 @@ set "RELEASE_DIR=%REPO_WIN%\release\%SAFEVERSION%"
 echo     version: "%VERSION%"  (files: %SAFEVERSION%)
 
 echo.
-echo [2/6] Building Windows app with PyInstaller ...
+echo [2/7] Building Windows app with PyInstaller ...
 REM The spec collects into a folder named "dist" under --distpath: build\windows\dist.
 REM ETVR_RELEASE_BUILD makes the spec bundle the release marker (eyetrackapp\build_info.py),
 REM which hides developer-only options such as the DFR "Debug view" quality.
@@ -156,7 +158,7 @@ if not exist "build\windows\dist\openxr_layer\XR_APILAYER_EYETRACKVR_eye_gaze.dl
 )
 
 echo.
-echo [3/6] Building Windows installer with Inno Setup ...
+echo [3/7] Building Windows installer with Inno Setup ...
 if not exist "%ISCC%" (
     echo ERROR: Inno Setup 6 not found at "%ISCC%"
     goto :fail
@@ -165,7 +167,7 @@ if not exist "%ISCC%" (
 if errorlevel 1 goto :fail
 
 echo.
-echo [4/6] Building Linux tarball in WSL ^(%DISTRO%^) ...
+echo [4/7] Building Linux tarball in WSL ^(%DISTRO%^) ...
 wsl.exe -d %DISTRO% -u root -- true >nul 2>&1
 if errorlevel 1 (
     echo     %DISTRO% is not installed - installing it now ^(one-time, ~600 MB^) ...
@@ -187,7 +189,7 @@ REM through the Frame build, which then fails with "Exec format error".
 wsl.exe --terminate %DISTRO% >nul 2>&1
 
 echo.
-echo [5/6] Building Steam Frame zip in arm64 Docker ...
+echo [5/7] Building Steam Frame zip in arm64 Docker ...
 docker info >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Docker is not running - start Docker Desktop and retry
@@ -208,7 +210,14 @@ docker run --rm --platform linux/arm64 -v "%REPO_WIN%:/repo" -v etvr-frame-cache
 if errorlevel 1 goto :fail
 
 echo.
-echo [6/6] Collecting artifacts into release\%SAFEVERSION% ...
+echo [6/7] Building the Quest app ...
+REM Its own script: it runs the Quest unit tests, then puts the APK in release\<version>.
+call "%REPO_WIN%\packaging\android\build.bat"
+if errorlevel 1 goto :fail
+cd /d "%REPO_WIN%"
+
+echo.
+echo [7/7] Collecting artifacts into release\%SAFEVERSION% ...
 if not exist "%RELEASE_DIR%" mkdir "%RELEASE_DIR%"
 copy /y "build\windows\installer\EyeTrackVR-Setup-%SAFEVERSION%.exe" "%RELEASE_DIR%\" >nul
 if errorlevel 1 (
@@ -221,6 +230,10 @@ if not exist "%RELEASE_DIR%\EyeTrackVR-%SAFEVERSION%-linux-x86_64.tar.gz" (
 )
 if not exist "%RELEASE_DIR%\EyeTrackVR-%SAFEVERSION%-steamframe-arm64.zip" (
     echo ERROR: Steam Frame zip missing from %RELEASE_DIR%
+    goto :fail
+)
+if not exist "%RELEASE_DIR%\EyeTrackVR-%SAFEVERSION%-quest.apk" (
+    echo ERROR: Quest APK missing from %RELEASE_DIR%
     goto :fail
 )
 del /q "%RELEASE_DIR%\SHA256SUMS.txt" 2>nul

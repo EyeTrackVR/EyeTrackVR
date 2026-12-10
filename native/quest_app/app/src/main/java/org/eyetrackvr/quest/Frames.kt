@@ -1,5 +1,6 @@
 package org.eyetrackvr.quest
 
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
@@ -11,17 +12,47 @@ val SIDE_NAMES = arrayOf("left", "right")
 
 /**
  * One camera picture. [luma] starts with width*height brightness bytes; for a
- * UVC camera it is the whole NV21 buffer, for a serial tracker the decoded JPEG.
+ * UVC camera it is the whole NV21 buffer, for a camera that sends JPEG the
+ * decoded picture. A JPEG is only decoded when something looks at the picture
+ * (the tracker, the cameras page): streaming to the PC sends it as it came.
+ * A JPEG that cannot be decoded has no size and no brightness.
  */
 class Frame(
-    val luma: ByteArray,
-    val width: Int,
-    val height: Int,
+    pixels: ByteArray?,
+    pixelsWidth: Int,
+    pixelsHeight: Int,
     override val timeNs: Long,
     private val nv21: Boolean,
     private val ownJpeg: ByteArray?,
 ) : StreamFrame {
+    private class Picture(val luma: ByteArray, val width: Int, val height: Int)
+
+    private val picture: Picture by lazy {
+        if (pixels != null) Picture(pixels, pixelsWidth, pixelsHeight) else decode() ?: Picture(ByteArray(0), 0, 0)
+    }
+    val luma: ByteArray get() = picture.luma
+    val width: Int get() = picture.width
+    val height: Int get() = picture.height
     private var gray = false
+
+    /** A camera's own JPEG, decoded on first use. */
+    constructor(jpeg: ByteArray, timeNs: Long) : this(null, 0, 0, timeNs, false, jpeg)
+
+    private fun decode(): Picture? {
+        val jpeg = ownJpeg ?: return null
+        val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+        val w = bitmap.width
+        val h = bitmap.height
+        val colours = IntArray(w * h)
+        bitmap.getPixels(colours, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        val luma = ByteArray(w * h)
+        for (i in colours.indices) {
+            val p = colours[i]
+            luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
+        }
+        return Picture(luma, w, h)
+    }
 
     /**
      * The picture as JPEG: the tracker's own bytes when it sent JPEG, else
@@ -202,5 +233,12 @@ class AreaResizer(val size: Int) {
         }
     }
 
-    fun resize(frame: Frame, rotation: Int, out: FloatArray) = resize(frame.luma, frame.width, frame.height, rotation, out)
+    /** A frame without a picture (a JPEG that would not decode) comes out black. */
+    fun resize(frame: Frame, rotation: Int, out: FloatArray) {
+        if (frame.width <= 0 || frame.height <= 0) {
+            out.fill(0f, 0, size * size)
+        } else {
+            resize(frame.luma, frame.width, frame.height, rotation, out)
+        }
+    }
 }

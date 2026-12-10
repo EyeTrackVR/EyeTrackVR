@@ -2,6 +2,7 @@
 detached when a recording ends, an unfinished session leaves no output behind,
 the recorder keeps every frame, codec choice, and the spoken prompts."""
 
+import json
 import os
 import queue
 import threading
@@ -472,3 +473,29 @@ def test_next_start_sweeps_what_an_earlier_run_left(captures):
 
     assert not os.path.exists(left_zip) and not os.path.exists(left_dir)
     assert os.listdir(captures) == ["readme.txt"]  # both working folders went too
+
+
+# ── the capture manifest records where the overlay drew the dots ─────────────
+
+
+def test_the_overlays_dot_range_goes_into_the_manifest(tmp_path):
+    from contributions.bundles import check_manifest
+
+    log = (
+        "[INFO] Gaze range: centre=(0, 0) m (0\u00b0 elev)  \u00b11.47621 m (\u00b126.2\u00b0) x +0.803848/-2.5173 m "
+        "(15\u00b0..-40\u00b0 elev)  coverage=0.7  cap=30\u00b0 lat/15\u00b0 up/40\u00b0 down  lens-polygons=yes  ellipse-scale=1\n"
+    )
+    overlay = types.SimpleNamespace(log_text=lambda: "[INFO] Language: en\n" + log)
+
+    gaze_range = dc.overlay_gaze_range(overlay)
+
+    assert gaze_range == {"yaw": 26.2, "top": 15.0, "bottom": -40.0, "centre": 0.0}
+    manifest = {"schema": "etvr-capture-v1", "eyes": [], "gaze_range_degrees": gaze_range}
+    dc._write_manifest(str(tmp_path), manifest)
+    with open(tmp_path / "capture_manifest.json", encoding="utf-8") as file:
+        # What a contribution is checked against, here and by the maintainers.
+        assert check_manifest(json.load(file)) == manifest
+
+
+def test_no_dot_range_without_the_overlays_log_line():
+    assert dc.overlay_gaze_range(types.SimpleNamespace(log_text=lambda: "[INFO] Done\n")) is None

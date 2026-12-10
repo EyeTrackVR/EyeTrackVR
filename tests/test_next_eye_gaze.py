@@ -213,7 +213,8 @@ def test_clamp_keeps_in_bound_and_mirrored_fits_unchanged():
     assert clamp_next_smartcal_transform([1.5, 0.0, 0.0, 2.0], [0.1, 0.0])[2] is False
     assert clamp_next_smartcal_transform([4.0, 0.0, 0.0, -4.0], [0.0, 0.0])[2] is False
     w, b, clamped = clamp_next_smartcal_transform([1.2, 0.0, 0.0, 4.0], [0.0, 0.4])
-    assert clamped and w == pytest.approx([1.2, 0.0, 0.0, _SMARTCAL_MAX_GAIN]) and b == pytest.approx([0.0, 0.3])
+    # The raw gaze read as straight ahead (y -0.1) stays where the fit put it.
+    assert clamped and w == pytest.approx([1.2, 0.0, 0.0, _SMARTCAL_MAX_GAIN]) and b == pytest.approx([0.0, 0.32])
 
 
 # ── Squint Y hold ─────────────────────────────────────────────────────────────

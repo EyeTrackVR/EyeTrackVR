@@ -116,9 +116,10 @@ def test_the_app_shows_every_dot_then_fits_and_reports(fake_overlay, monkeypatch
 
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock(), NEXT_SMARTCAL_DOTS).wait(timeout=30)
 
-    # The dots spread over the output limits, within the headset's view.
+    # The dots spread over the range the eyes work in, not out to the output
+    # limits (40 degrees sideways and down here).
     assert fake_overlay.launched == [
-        ("interactive", "--coverage=0.9", "--max-deg=40", "--max-deg-up=20", "--max-deg-down=40")
+        ("interactive", "--coverage=0.9", "--max-deg=30", "--max-deg-up=20", "--max-deg-down=28")
     ]
 
     commands = record.read_text().splitlines()
@@ -128,7 +129,7 @@ def test_the_app_shows_every_dot_then_fits_and_reports(fake_overlay, monkeypatch
     assert commands[1:4] == ["110", "111 0.0000 0.0000", "98"]
     assert commands[4:-3] == [f"111 {x:.4f} {y:.4f}" for x, y in NEXT_SMARTCAL_DOTS[1:]]
     assert commands[-3] == "119"
-    assert commands[-2] == "50 Calibration saved.|Average error 0.0°, worst 0.0°, on 18 of 18 dots."
+    assert commands[-2] == "50 Calibration set"
     assert commands[-1] == "200"
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
     assert not var.overlay_active

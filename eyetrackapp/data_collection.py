@@ -127,6 +127,29 @@ def _zip_output(seed, output_dir):
     return zip_name
 
 
+def _write_manifest(output_dir, manifest) -> None:
+    with open(os.path.join(output_dir, "capture_manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+
+
+def overlay_gaze_range(overlay):
+    """Where the overlay drew its dots in this session, for the capture
+    manifest: the sideways half-range and the elevations of the top, bottom
+    and centre dots in degrees. None when the overlay did not say.
+
+    A dot's label is a fraction of this range, and the overlay pulls the range
+    in to what both eyes can see. That differs between headsets and with a
+    streaming app's field of view setting (Virtual Desktop's FOV Tangent), so
+    the same label is a different gaze angle from one capture to the next."""
+    from next_smartcal import parse_overlay_gaze_range
+
+    gaze_range = parse_overlay_gaze_range(overlay.log_text())
+    if gaze_range is None:
+        return None
+    yaw, top, bottom, centre = (round(value, 3) for value in gaze_range)
+    return {"yaw": yaw, "top": top, "bottom": bottom, "centre": centre}
+
+
 # (dot_code, label, prompt key). The English label names the saved snapshots
 # and timestamp entries (training labels: never translate it); the prompt key
 # picks what is spoken and shown, from lang/*.toml [data_collection_prompts].
@@ -384,29 +407,26 @@ class DataCollectionWindow(OverlayPassesMixin):
         self._session_output_dir = output_dir
 
         # Camera setup is metadata only. NEXT and these captures use raw frames.
-        with open(os.path.join(output_dir, "capture_manifest.json"), "w", encoding="utf-8") as f:
-            json.dump(
+        # The overlay's dot range is added once the session is over.
+        manifest = {
+            "schema": "etvr-capture-v1",
+            "image_coordinate_frame": "raw_camera",
+            "eyes": [
                 {
-                    "schema": "etvr-capture-v1",
-                    "image_coordinate_frame": "raw_camera",
-                    "eyes": [
-                        {
-                            "eye": "Left" if eye.eye_id.name == "LEFT" else "Right",
-                            "camera_rotation_degrees": int(eye.config.rotation_angle),
-                        }
-                        for eye in self.eyes
-                        if eye.started()
-                    ],
-                    "dilation_reference": {
-                        "target_type": "illumination_phase_only",
-                        "backdrop_gray_8bit": {"dim": 24, "bright": 208},
-                        "adaptation_seconds": 3,
-                        "frames_per_phase": 12,
-                    },
-                },
-                f,
-                indent=2,
-            )
+                    "eye": "Left" if eye.eye_id.name == "LEFT" else "Right",
+                    "camera_rotation_degrees": int(eye.config.rotation_angle),
+                }
+                for eye in self.eyes
+                if eye.started()
+            ],
+            "dilation_reference": {
+                "target_type": "illumination_phase_only",
+                "backdrop_gray_8bit": {"dim": 24, "bright": 208},
+                "adaptation_seconds": 3,
+                "frames_per_phase": 12,
+            },
+        }
+        _write_manifest(output_dir, manifest)
 
         n = len(self.active_queues)
         timestamp_files = []
@@ -726,6 +746,17 @@ class DataCollectionWindow(OverlayPassesMixin):
                 vw.release()
 
             if not self.session_cancel.is_set():
+                if use_overlay and overlay is not None:
+                    # After the overlay has closed, so its log is complete.
+                    try:
+                        gaze_range = overlay_gaze_range(overlay)
+                        if gaze_range is None:
+                            logger.warning("The overlay did not report where it drew the dots.")
+                        else:
+                            manifest["gaze_range_degrees"] = gaze_range
+                            _write_manifest(output_dir, manifest)
+                    except Exception:
+                        logger.exception("Could not record the overlay's dot range")
                 zip_name = _zip_output(seed, output_dir)
                 self.gui_queue.put(("capture_ready", os.path.abspath(zip_name)))
                 # The ZIP sits beside the folder, so this only drops the

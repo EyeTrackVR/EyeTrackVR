@@ -323,3 +323,49 @@ def test_overlay_closed_after_it_started_is_not_an_error(fake_overlay, notices):
     fake_overlay(signals=[0], linger=0.3)
     calibration.overlay_ellipse_calibrate([], SimpleNamespace(calib_mode="next"), None, notify=True).wait(timeout=10)
     assert notices == []
+
+
+# ── the ellipse fit follows the range the overlay really used ────────────────
+
+# What the overlay logs on a Quest 3 with Virtual Desktop's FOV Tangent at 85%:
+# both eyes see too little for the full 30 degrees sideways.
+NARROWED_RANGE_LOG = (
+    "[INFO] Gaze range: centre=(0, 0) m (0\u00b0 elev)  \u00b11.47621 m (\u00b126.2\u00b0) x +0.803848/-2.5173 m "
+    "(15\u00b0..-40\u00b0 elev)  coverage=0.7  cap=30\u00b0 lat/15\u00b0 up/40\u00b0 down  lens-polygons=yes  ellipse-scale=1\n"
+)
+
+
+def test_ellipse_scale_is_one_for_the_full_or_an_unknown_range():
+    assert calibration.ellipse_range_scale(None) == (1.0, 1.0)
+    assert calibration.ellipse_range_scale(calibration.OVERLAY_GAZE_RANGE_DEFAULT) == pytest.approx((1.0, 1.0))
+
+
+def test_ellipse_scale_grows_with_how_far_the_dots_were_pulled_in():
+    sideways, vertical = calibration.ellipse_range_scale((26.2, 15.0, -40.0, 0.0))
+    assert sideways == pytest.approx(1.173, abs=0.002)  # tan 30 / tan 26.2
+    assert vertical == pytest.approx(1.0)
+
+    sideways, vertical = calibration.ellipse_range_scale((16.0, 15.0, -28.1, 0.0))
+    assert sideways == pytest.approx(2.013, abs=0.002)
+    assert vertical == pytest.approx(1.380, abs=0.002)  # (tan 15 + tan 40) / (tan 15 + tan 28.1)
+
+    # A range read wrong cannot blow the fit up.
+    assert calibration.ellipse_range_scale((5.0, 1.0, -1.0, 0.0)) == (3.0, 3.0)
+
+
+def test_a_pulled_in_spiral_saves_a_wider_ellipse(fake_overlay, monkeypatch):
+    monkeypatch.setattr(calibration, "ELLIPSE_PARTIAL_MIN_S", 0.0)
+    monkeypatch.setattr(OverlaySession, "log_text", lambda self: NARROWED_RANGE_LOG)
+    fake_overlay(signals=[0], linger=0.3)
+    processor = _ellipse_processor()
+
+    _run_ellipse_until_the_overlay_quits(processor, SimpleNamespace(calib_mode="next"))
+
+    plain = CalibrationEllipse()
+    plain.xs, plain.ys = [0.0, 1.0, 2.0], [0.0, 1.0, 2.0]
+    _, axes = plain.fit_ellipse()
+    assert processor.config.calib_axes == pytest.approx([axes[0] * 1.1733, axes[1]], rel=1e-3)
+    # The running calibration uses the scaled ellipse too.
+    assert list(processor.cal.axes) == pytest.approx(processor.config.calib_axes)
+    out_x, _ = processor.cal.normalize((2.0, 1.0), (1.0, 1.0))
+    assert out_x == pytest.approx(-1.0 / (axes[0] * 1.1733 * 0.8), rel=1e-3)

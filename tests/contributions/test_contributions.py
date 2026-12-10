@@ -404,3 +404,28 @@ def test_capture_allowlist_accepts_signed_blinkdot_labels(name, ok):
     from contributions.bundles import CAPTURE
 
     assert bool(CAPTURE.fullmatch(name)) is ok
+
+
+def test_manifest_accepts_only_a_plausible_gaze_range():
+    from contributions.bundles import check_manifest
+
+    def manifest(gaze):
+        return {"schema": "etvr-capture-v1", "eyes": [], "gaze_range_degrees": gaze}
+
+    good = {"yaw": 33.5, "top": 20, "bottom": -40.0, "centre": 0.0}
+    assert check_manifest(manifest(good))["gaze_range_degrees"] == good
+    assert "gaze_range_degrees" not in check_manifest({"schema": "etvr-capture-v1", "eyes": []})
+    for bad in (
+        [33.5, 20.0, -40.0, 0.0],
+        {**good, "serial": "identifier"},
+        {"yaw": 33.5, "top": 20.0, "bottom": -40.0},
+        {**good, "yaw": "33.5"},
+        {**good, "yaw": True},
+        {**good, "yaw": float("nan")},
+        {**good, "top": float("inf")},
+        {**good, "yaw": 2.0},
+        {**good, "bottom": 25.0},
+        {**good, "centre": 30.0},
+    ):
+        with pytest.raises(ValueError, match="gaze range"):
+            check_manifest(manifest(bad))

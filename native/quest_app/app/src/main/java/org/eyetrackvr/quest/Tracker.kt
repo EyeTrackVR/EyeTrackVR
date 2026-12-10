@@ -65,7 +65,11 @@ class NextModel(context: Context) : AutoCloseable {
 
     /** Fills [pass] from the newest frames. False when neither eye has a fresh one. */
     fun run(frames: Array<Frame?>, rotations: IntArray, nowNs: Long, pass: NextPass): Boolean {
-        val fresh = BooleanArray(2) { frames[it] != null && nowNs - frames[it]!!.timeNs <= STALE_NS }
+        // A picture that would not decode (no size) counts as no picture.
+        val fresh = BooleanArray(2) {
+            val frame = frames[it]
+            frame != null && nowNs - frame.timeNs <= STALE_NS && frame.width > 0
+        }
         for (side in 0..1) {
             val frame = frames[side]
             if (!fresh[side] || frame == null || frame === seen[side]) continue

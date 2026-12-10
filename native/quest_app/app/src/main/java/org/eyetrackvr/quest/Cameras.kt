@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.BitmapFactory
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -306,7 +305,7 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
                     received += read
                     step("Receiving data, no picture in it yet (${received / 1024} KB)")
                 }
-                val frame = stream.add(chunk, 0, read)?.let { jpegFrame(it) } ?: continue
+                val frame = stream.add(chunk, 0, read)?.let { Frame(it, System.nanoTime()) } ?: continue
                 pictures = true
                 onFrame(frame)
             }
@@ -385,22 +384,6 @@ class JpegStream {
         val SOI = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
         val EOI = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
     }
-}
-
-/** A camera's own JPEG as a frame: decoded for its brightness, kept as it is for the stream. */
-fun jpegFrame(jpeg: ByteArray): Frame? {
-    val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
-    val w = bitmap.width
-    val h = bitmap.height
-    val pixels = IntArray(w * h)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    bitmap.recycle()
-    val luma = ByteArray(w * h)
-    for (i in pixels.indices) {
-        val p = pixels[i]
-        luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
-    }
-    return Frame(luma, w, h, System.nanoTime(), false, jpeg)
 }
 
 /** Tells the app when a USB device comes or goes. */

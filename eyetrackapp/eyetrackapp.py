@@ -97,7 +97,6 @@ from settings.algo_settings_widget import AlgoSettingsWidget
 from osc.osc import OSCManager
 from osc.osc_message import OSCMessage
 import calibration_state
-from utils import gaze_preview
 from utils.logging_utils import setup_logging
 from utils.misc_utils import is_nt, is_macos, resource_path
 from utils.tooltips import attach_tooltip
@@ -458,6 +457,10 @@ def main():
             # Populated by scan_sources; consulted by _normalize_camera_input.
             self._source_display_map: dict[str, str] = {}
             self._scan_generation = 0
+            # The Quest app changing between tracking and streaming (quest_link.switch_offer):
+            # the (Quest, mode) already asked about, and when to look next.
+            self._quest_switch_seen = None
+            self._quest_switch_next = 0.0
 
             nav = ttk.Frame(self.root)
             self._nav = nav
@@ -790,49 +793,13 @@ def main():
             # The same margin on every button, so the group's centre is the row's.
             self._global_calibration_btn.pack(side="left", padx=6)
             attach_tooltip(self._global_calibration_btn, tr("tracking.start_calibration_tip"))
-            recenter_btn = ttk.Button(
+            self._recenter_btn = ttk.Button(
                 actions_inner,
                 text=tr("tracking.recenter_btn"),
                 command=self._on_global_recenter,
             )
-            recenter_btn.pack(side="left", padx=6)
-            attach_tooltip(recenter_btn, tr("tracking.recenter_btn_tip"))
-            # Shows the output gaze live in the headset, over a reference dot,
-            # so tracking and calibration can be checked without VRChat.
-            self._preview_btn_text = tk.StringVar(value=tr("tracking.preview_btn"))
-            self._preview_btn = ttk.Button(
-                actions_inner,
-                textvariable=self._preview_btn_text,
-                command=self._on_gaze_preview_toggle,
-            )
-            self._preview_btn.pack(side="left", padx=6)
-            attach_tooltip(self._preview_btn, tr("tracking.preview_btn_tip"))
-            # Measures how far out the calibrated NEXT gaze still lands on
-            # target, out to the edge of the headset view (see
-            # gaze_range_check). Shown with the NEXT tracker only.
-            self._range_check_btn_text = tk.StringVar(value=tr("range_check.button"))
-            self._range_check_btn = ttk.Button(
-                actions_inner,
-                textvariable=self._range_check_btn_text,
-                command=self._on_gaze_range_check,
-            )
-            attach_tooltip(self._range_check_btn, tr("range_check.button_tip"))
-            self._range_check_visible = False
-            # Escape hatch for a bad NEXT Smart Calib fit: clears the saved
-            # transform so the raw model gaze flows again. Only shown while the
-            # NEXT tracker is active AND a fitted transform exists (see
-            # _sync_next_smartcal_reset_button). The calibration itself runs
-            # from the main Start Calibration button.
-            self._next_smartcal_reset_btn = ttk.Button(
-                actions_inner,
-                text=tr("tracking.next_smartcal_reset_btn"),
-                command=self._on_next_smartcal_reset,
-            )
-            attach_tooltip(
-                self._next_smartcal_reset_btn,
-                tr("tracking.next_smartcal_reset_btn_tip"),
-            )
-            self._next_smartcal_reset_visible = False
+            self._recenter_btn.pack(side="left", padx=6)
+            attach_tooltip(self._recenter_btn, tr("tracking.recenter_btn_tip"))
             # Per-user NEXT expression refinement (next_refine_overlay): its own
             # guided run, kept across sessions; Clear forgets it. Shown with
             # the NEXT tracker only (see _sync_next_refine_buttons).
@@ -849,19 +816,6 @@ def main():
             )
             attach_tooltip(self._next_refine_clear_btn, tr("refine.clear_button_tip"))
             self._next_refine_visible = (False, False)
-            # As wide as the buttons above it (wrapping, never cut off), centred
-            # under them, with the text left-aligned.
-            actions_hint = ttk.Label(
-                self._tracking_actions, text=tr("tracking.actions_hint"), justify="left", wraplength=400
-            )
-            actions_hint.pack(pady=(8, 0), anchor="center")
-
-            def wrap_hint(event):
-                width = max(200, event.width - 12)  # inside the buttons' outer margins
-                if int(str(actions_hint.cget("wraplength"))) != width:
-                    actions_hint.configure(wraplength=width)
-
-            actions_inner.bind("<Configure>", wrap_hint, add="+")
             bottom = ttk.Frame(self.root)
             bottom.pack(fill="x", padx=8, pady=4)
             # Help buttons; hidden on the Bug Report page, which is where they lead.
@@ -1661,62 +1615,11 @@ def main():
                 if eye.started():
                     eye.recenter_eyes()
 
-        def _on_gaze_preview_toggle(self):
-            from overlay_calibration import gaze_preview_overlay, stop_gaze_preview
-
-            if gaze_preview.is_running():
-                stop_gaze_preview()
-            else:
-                gaze_preview_overlay(config.settings, notify=True)
-
-        def _sync_gaze_preview_button(self):
-            text = tr("tracking.stop_preview") if gaze_preview.is_running() else tr("tracking.preview_btn")
-            if self._preview_btn_text.get() != text:
-                self._preview_btn_text.set(text)
-
         @staticmethod
         def _overlay_run_is(run) -> bool:
             """Whether ``run`` (calibration_state.OVERLAY_RUN_*) has the
             overlay. Its button then stops it."""
             return calibration_state.var.overlay_run == run
-
-        def _on_gaze_range_check(self):
-            from gaze_range_check import gaze_range_check_overlay
-
-            if self._overlay_run_is(calibration_state.OVERLAY_RUN_RANGE_CHECK):
-                calibration_state.request_overlay_stop()
-                return
-            if calibration_state.var.overlay_active:
-                # A calibration, the preview or a check already has the overlay.
-                import ui_dialog
-
-                ui_dialog.show_info(self.root, "EyeTrackVR", tr("status.overlay_busy"))
-                return
-            eps = [eye.ransac for eye in eyes if eye.started() and getattr(eye, "ransac", None) is not None]
-            if not eps:
-                calibration_state.notify_user("status.no_camera")
-                return
-            gaze_range_check_overlay(eps, config.settings, notify=True)
-
-        def _sync_range_check_button(self):
-            # Without a gaze fit the angles come from the output limits, so the
-            # check could not say whether wider limits would work.
-            calibrated = any(
-                getattr(eye, "next_smartcal_w", None) is not None for eye in (config.left_eye, config.right_eye)
-            )
-            running = self._overlay_run_is(calibration_state.OVERLAY_RUN_RANGE_CHECK)
-            text = tr("range_check.stop_button") if running else tr("range_check.button")
-            if self._range_check_btn_text.get() != text:
-                self._range_check_btn_text.set(text)
-            # A running check keeps its button, which is how it is stopped.
-            show = running or (_next_smartcal_selected() and calibrated and any(e.started() for e in eyes))
-            if show == self._range_check_visible:
-                return
-            self._range_check_visible = show
-            if show:
-                self._range_check_btn.pack(side="left", padx=6, after=self._preview_btn)
-            else:
-                self._range_check_btn.pack_forget()
 
         def _on_ellipse_calibration(self):
             from overlay_calibration import overlay_ellipse_calibrate
@@ -1737,14 +1640,6 @@ def main():
                 calibration_state.notify_user("status.no_camera")
                 return
             next_smartcal_overlay(eps, config.settings, config, notify=True)
-
-        def _on_next_smartcal_reset(self):
-            from next_smartcal import reset_next_smartcal
-
-            eps = [eye.ransac for eye in eyes if eye.started() and getattr(eye, "ransac", None) is not None]
-            if not eps:
-                return
-            reset_next_smartcal(eps, config)
 
         def _on_next_refine(self):
             from next_refine_overlay import next_expression_refine_overlay
@@ -1770,34 +1665,6 @@ def main():
                 if visible:
                     button.pack(side="left", padx=6)
 
-        def _sync_next_smartcal_reset_button(self):
-            # The reset escape hatch is only meaningful when a fitted transform
-            # is actually saved; keeping it hidden otherwise avoids cluttering
-            # the action row for fresh installs.
-            # Lid/brow anchors count too: a run whose gaze fit was rejected can
-            # still have calibrated those, and Reset clears all of it.
-            has_fit = any(
-                getattr(eye, field, None) is not None
-                for eye in (config.left_eye, config.right_eye)
-                for field in (
-                    "next_smartcal_w",
-                    "next_smartcal_lid_neutral",
-                    "next_smartcal_brow_neutral",
-                )
-            )
-            show = (
-                (bool(config.settings.gui_NEXT) or bool(config.settings.gui_NEXT_BSB))
-                and has_fit
-                and any(e.started() for e in eyes)
-            )
-            if show == self._next_smartcal_reset_visible:
-                return
-            self._next_smartcal_reset_visible = show
-            if show:
-                self._next_smartcal_reset_btn.pack(side="left", padx=6, after=self._global_calibration_btn)
-            else:
-                self._next_smartcal_reset_btn.pack_forget()
-
         def _sync_global_calibration_button(self):
             calibrating = self._any_eye_calibrating() or self._overlay_run_is(calibration_state.OVERLAY_RUN_SMARTCAL)
             text = tr("tracking.stop_calibration") if calibrating else tr("tracking.start_calibration")
@@ -1814,6 +1681,35 @@ def main():
                 logger.exception("UI tick failed; continuing")
             if interval is not None:
                 self.root.after(interval, self._tick)
+
+        def _check_quest_switch(self):
+            """Ask once when the Quest app starts tracking for this PC, or goes back to
+            sending its cameras: one Yes changes both eyes' capture sources to match."""
+            now = time.monotonic()
+            if now < self._quest_switch_next:
+                return
+            self._quest_switch_next = now + 1.0
+            offer = quest_link.current_switch_offer()
+            if offer is None:
+                self._quest_switch_seen = None
+                return
+            key = (offer.device.address, offer.device.mode)
+            if key == self._quest_switch_seen or self.current_page != "tracking":
+                return
+            self._quest_switch_seen = key
+            # Outside the tick: the dialog waits for its answer and the tick must keep running.
+            self.root.after(0, lambda: self._offer_quest_switch(offer))
+
+        def _offer_quest_switch(self, offer):
+            import ui_dialog
+
+            tracks = offer.device.mode == quest_link.MODE_TRACK
+            message = tr("camera.quest_switch_track" if tracks else "camera.quest_switch_stream", name=offer.device.name)
+            if not ui_dialog.ask_yes_no(self.root, tr("camera.quest_switch_title"), message):
+                return
+            for var, source in ((self.left_camera_var, offer.left), (self.right_camera_var, offer.right)):
+                var.set("" if source is None else str(source))
+            self.apply_camera_inputs()
 
         def _tick_body(self):
             """One UI frame. Returns the delay to the next tick, or None after shutdown."""
@@ -1833,6 +1729,7 @@ def main():
                     self.shutdown()
                     return None
 
+            self._check_quest_switch()
             try:
                 has_focus = self.root.focus_displayof() is not None
             except KeyError:
@@ -1848,10 +1745,7 @@ def main():
                         if eye.started():
                             eye.render_tick()
                     self._sync_global_calibration_button()
-                    self._sync_next_smartcal_reset_button()
                     self._sync_next_refine_buttons()
-                    self._sync_gaze_preview_button()
-                    self._sync_range_check_button()
                     self._maybe_grow_to_fit()
             else:
                 if not self.focus_paused:

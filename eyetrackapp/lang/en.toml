@@ -76,13 +76,9 @@ stop_calibration = "Stop Calibration"
 recenter_btn = "Recenter Eyes"
 # Tooltip on the recenter button
 recenter_btn_tip = "Look straight ahead, then click to make where you're looking the center."
-# Button: clear the saved NEXT smart-calib transform (shown only when one exists)
-next_smartcal_reset_btn = "Clear Calibration"
-next_smartcal_reset_btn_tip = "Clear your Smart Calib and return to uncalibrated gaze."
 preview_btn = "Preview in Headset"
 stop_preview = "Stop Preview"
 preview_btn_tip = "Shows your gaze as a ring in the headset so you can check tracking and calibration."
-actions_hint = "Calibrate first, then use Preview in Headset to check how well your gaze is tracked."
 # In-headset card during the preview; "\n" separates its title from its subtitle.
 preview_panel = "Follow the dot with your eyes\nThe ring shows where EyeTrackVR sees you looking"
 # Bottom-bar button: open the data collection window
@@ -150,10 +146,14 @@ status_connecting = "Connecting..."
 status_reconnecting = "Reconnecting..."
 # Steam Frame eye camera connected but no frames (headset not worn)
 status_frame_waiting = "Waiting for the eye cameras (put the headset on)"
-status_quest_tracking = "Tracked on the Quest"
+status_quest_tracking = "Tracking on HMD"
 status_quest_waiting = "Waiting for the Quest"
 status_quest_needs_next = "Select the NEXT tracker to use the Quest"
 status_quest_model = "The Quest uses a different NEXT model than this PC"
+# Asked when the Quest app changes between tracking itself and sending its cameras ({name}: the headset)
+quest_switch_title = "Headset tracking"
+quest_switch_track = "{name} now tracks your eyes for this PC. Switch to it?"
+quest_switch_stream = "{name} now sends its camera pictures instead of tracking. Switch to tracking them on this PC?"
 # Steam Frame eye cameras: SteamVR's eye tracker is off / not started yet
 status_frame_eye_tracking_off = "Eye tracking is off in SteamVR settings: turn it on to use the Frame's eye cameras"
 status_frame_not_ready = "Waiting for SteamVR eye tracking to start"
@@ -915,29 +915,15 @@ gaze_marker = "Gaze marker"
 
 [smartcal]
 # Smart Calib result, shown in the headset after a calibration and logged.
-# Errors are in degrees.
-applied = "Calibration saved."
-applied_basic = "Basic calibration saved: tracking was too rough for a full one, so only the centre and range were corrected. Aim the cameras more directly at your pupils for a full calibration."
-kept = "Kept your previous calibration: it was more accurate than this run."
-not_better = "Calibration not saved: this run was less accurate than the uncalibrated tracking. Try again."
-too_few_dots = "Calibration failed: only {used} of {total} dots were tracked. Check that the cameras see your pupils when you look towards the edges."
-no_spread = "Calibration failed: your tracked gaze barely moved between the dots. Check that tracking works, then follow the dots with your eyes."
-one_sided = "Calibration failed: too few dots were tracked above or below the centre. Check that the cameras see your pupils when you look up and down."
-inconsistent = "Calibration failed: the dots did not fit together ({error}° average). Keep your head still and try again."
-degenerate = "Calibration failed: the result was implausible."
+applied = "Calibration set"
+failed = "Calibration failed"
 stopped = "Calibration stopped before it finished. Nothing was changed."
-accuracy = "Average error {mean}°, worst {worst}°, on {used} of {total} dots."
-eye_left = "Left eye"
-eye_right = "Right eye"
 # Instruction in the headset while the Smart Calib dots show
 follow = "Look at the dot\nThe dots start once your eyes are steady. Follow them with your eyes, head still."
 
 [range_check]
 # Gaze range check: a Tracking page button that measures how far out the gaze
 # stays on target. Angles are in degrees.
-button = "Check Gaze Range"
-stop_button = "Stop Gaze Range Check"
-button_tip = "Step dots toward the edge of your view to check how far your calibrated gaze reaches. Changes nothing. Shown after Smart Calib."
 follow = "Look at the dot\nThe dots start once your eyes are steady. Follow them with your eyes, head still."
 title = "Gaze range check"
 verified = "Gaze stays within {error}° of the dot out to:"

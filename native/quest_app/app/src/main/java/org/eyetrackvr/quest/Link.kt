@@ -104,6 +104,8 @@ class PcLink(
                     .put("mode", mode())
                     .put("stream", STREAM_PORT)
                     .put("eyes", JSONArray(eyes()))
+                    // The PC chosen here: that PC offers to change over to this Quest's tracking.
+                    .put("pc", trustedPc())
                     .put("v", 1)
                     .toString().toByteArray(Charsets.UTF_8)
                 s.send(DatagramPacket(reply, reply.size, packet.socketAddress))

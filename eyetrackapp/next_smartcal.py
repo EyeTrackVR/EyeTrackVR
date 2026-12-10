@@ -95,7 +95,7 @@ SMARTCAL_SPACE_ANGLE = "angle"
 # max_deg_down / center_deg). It is what a wide-FOV headset gets; on a narrower
 # one the overlay shrinks the range to what both eyes can see and says so in
 # its log, which parse_overlay_gaze_range reads. These are the fallback.
-_OVERLAY_GAZE_RANGE_DEFAULT = (30.0, 15.0, -40.0, 0.0)
+OVERLAY_GAZE_RANGE_DEFAULT = (30.0, 15.0, -40.0, 0.0)
 
 _NUM = r"-?\d+(?:\.\d+)?(?:e[-+]?\d+)?"
 _GAZE_RANGE_RE = re.compile(
@@ -128,11 +128,11 @@ def parse_overlay_gaze_range(log_text):
 # The inner ring comes first so that the run has a well-conditioned core
 # before the extremes, where the lids can hide the pupil (looking down
 # especially). A lost or inconsistent extreme is then left out of the fit
-# (_drop_inconsistent_dots) instead of costing the run. The extremes reach
-# further out than the old finetune table (0.95 against 0.65 to 0.8), so the
-# fit measures the gain where users notice it. The top and bottom get two more
-# each, so the vertical extremes are not fit from one dot alone. The second
-# centre visit averages out drift over the run (see _solve_angle_fit).
+# (_drop_inconsistent_dots) instead of costing the run. How far out the
+# extremes are in degrees is CALIBRATION_RANGE_DEG's to say. The top and
+# bottom get two more each, so the vertical extremes are not fit from one dot
+# alone. The second centre visit averages out drift over the run (see
+# _solve_angle_fit).
 NEXT_SMARTCAL_DOTS = (
     (0.0, 0.0),
     (-0.475, 0.0),
@@ -162,7 +162,7 @@ def next_smartcal_dot_tangents(gaze_range=None, layout=NEXT_SMARTCAL_DOTS):
     the centre dot's own elevation. ``gaze_range`` is parse_overlay_gaze_range's
     result; None uses the overlay defaults. ``layout`` holds the normalised dot
     positions."""
-    yaw, top, bottom, centre = gaze_range or _OVERLAY_GAZE_RANGE_DEFAULT
+    yaw, top, bottom, centre = gaze_range or OVERLAY_GAZE_RANGE_DEFAULT
     rx = math.tan(math.radians(yaw))
     cy = math.tan(math.radians(centre))
     ry_up = math.tan(math.radians(top)) - cy
@@ -223,8 +223,17 @@ _SMARTCAL_CENTER_WEIGHT = 6.0
 # gaze. Degenerate fits seen in the wild were 10-200x, still far above this.
 _SMARTCAL_MAX_GAIN = 3.2
 _SMARTCAL_MIN_GAIN = 0.08
-_SMARTCAL_MAX_BIAS = 0.30
 _SMARTCAL_ANGLE_REF = math.tan(math.radians(40.0))
+# The offset of a fit is judged by the raw gaze it reads as straight ahead
+# (_raw_centre), which must lie within this of raw 0. It used to be judged by
+# the fit's constant term, which is the raw centre times the gain: a model
+# that reads straight ahead as raw y +0.2 (the NEXT models do, their training
+# range is centred below the horizon) and compresses downward gaze enough to
+# need a gain of 2 got a constant of 0.4 from a correct fit. That was clamped,
+# which moved straight ahead by 5 degrees, and the fit then thrown away.
+_SMARTCAL_MAX_RAW_CENTRE = 0.6
+# Only the basic fit still bounds its offsets themselves (_basic_solve).
+_SMARTCAL_MAX_BIAS = 0.30
 # A consistent fit (residual guard passed) that only overshoots those bounds
 # moderately is CLAMPED onto them instead of thrown away: the weak tiny models
 # under-read so much (held-out ETVR micro gaze_y gain ~0.31) that ~1/3 of users
@@ -268,8 +277,10 @@ _SMARTCAL_OUTLIER_RATIO = 3.0
 _SMARTCAL_MAX_DROPPED = 3
 # Mean angular distance (degrees) between the fitted mapping of the captured
 # points and the dots. A transform that can't get within this of its OWN
-# fitting points is fitting noise.
-_SMARTCAL_MAX_RESIDUAL_DEG = 8.0
+# fitting points is fitting noise. It was 8: a model that reads a user 6 to 8
+# degrees off after its best fit sat right on that limit, so the same user
+# was accepted on one run and refused on the next.
+_SMARTCAL_MAX_RESIDUAL_DEG = 12.0
 # The per-dot raw medians must span at least this much in both axes; if the
 # raw gaze barely moved across the well-separated dots, the samples are
 # degenerate (tracking frozen, eye not following) and lstsq would explode.
@@ -279,7 +290,9 @@ _SMARTCAL_MIN_RAW_SPREAD = 0.10
 # map near the output edge. A degenerate over-gained fit pins small gaze to the
 # corner; this catches it directly. (A warp+affine with det(W) > 0 is injective,
 # so no fold back or monotonicity walk is needed because that was only for the old
-# cubic.) The limit leaves headroom for a real per-user gain without allowing
+# cubic.) The ring is drawn around the raw gaze the fit reads as straight
+# ahead, not around raw 0: for a model whose centre sits off 0, part of a
+# ring around 0 is a far gaze and rightly maps far out. The limit leaves headroom for a real per-user gain without allowing
 # a small raw gaze to clip at the output edge. The ring radius scales with
 # MAX_GAIN: at 0.50 it capped the effective gain near 1.7 on its own, and an
 # under-driving model never reaches raw 0.5 for a user who needs a 2.5x fit
@@ -288,13 +301,14 @@ _SMARTCAL_SANITY_EARLY_R = 0.25
 _SMARTCAL_SANITY_EARLY_MAX = 0.85
 # That ring sits where a saturation curve is still nearly straight, so it says
 # nothing about what the curve does further out, where it acts. A new fit
-# with a curve is therefore also probed on these rings of raw gaze, out to
-# the edge of the model's output (raw +-1, the edge of the range it was
-# trained on): nowhere may it carry a raw gaze further than the steepest
-# straight fit that is accepted would (_SMARTCAL_MAX_GAIN and
-# _SMARTCAL_MAX_BIAS). Only checked when fitting: a curve saved by an older
-# build keeps loading.
+# with a curve is therefore also probed on these rings of raw gaze around
+# its raw centre, out to the edge of the model's output (raw +-1, the edge of
+# the range it was trained on): nowhere may it carry a raw gaze further from
+# straight ahead than the steepest straight fit that is accepted would
+# (_SMARTCAL_MAX_GAIN, plus CURVE_SLACK for a centre that is a little off).
+# Only checked when fitting: a curve saved by an older build keeps loading.
 _SMARTCAL_SANITY_CURVE_RADII = (0.5, 0.75, 1.0)
+_SMARTCAL_SANITY_CURVE_SLACK = 0.15
 
 # ── Lid / brow half of the smart calibration ──────────────────────────────────
 # The user holds a neutral face for the whole dot sequence (they are only moving
@@ -424,6 +438,35 @@ def _desaturate(v: float, saturation: float) -> float:
     return math.copysign(math.atanh(_SMARTCAL_UNDO_KNEE) + beyond, u)
 
 
+def _resaturate(v: float, saturation: float) -> float:
+    """The raw gaze that _desaturate turns into ``v``."""
+    if saturation <= 0.0:
+        return float(v)
+    knee = math.atanh(_SMARTCAL_UNDO_KNEE)
+    if abs(v) <= knee:
+        return saturation * math.tanh(v)
+    return math.copysign(saturation * (_SMARTCAL_UNDO_KNEE + (abs(v) - knee) / _SMARTCAL_UNDO_MAX_SLOPE), v)
+
+
+def _raw_centre(w, b):
+    """The input an affine (W row-major [w11,w12,w21,w22], B) maps to (0, 0):
+    the gaze it reads as straight ahead. None for a W that can't be inverted."""
+    det = w[0] * w[3] - w[1] * w[2]
+    if not math.isfinite(det) or abs(det) < 1e-12:
+        return None
+    return float((w[1] * b[1] - w[3] * b[0]) / det), float((w[2] * b[0] - w[0] * b[1]) / det)
+
+
+def _angle_raw_centre(w, b):
+    """The raw gaze an angle fit reads as straight ahead (that of its
+    below-hinge affine, which the hinge sits on), or None."""
+    centre = _raw_centre(w, b)
+    if centre is None or not math.isfinite(centre[0] + centre[1]):
+        return None
+    sx, sy = _saturation(w)
+    return _resaturate(centre[0], sx), _resaturate(centre[1], sy)
+
+
 def next_smartcal_apply(w, b, warp, x_raw, y_raw):
     """Map a raw NEXT gaze (x_raw, y_raw) through a stored transform, into the
     space that fit lives in: gaze tangents for "angle", output-normalised gaze
@@ -478,9 +521,12 @@ def next_smartcal_transform_is_sane(w, b, warp=None) -> bool:
         if not all(_affine_is_sane(pw, pb, None) for pw, pb in pieces):
             return False
         # The pieces leave out the saturation, so check the whole map too.
+        centre = _angle_raw_centre(w, b)
+        if centre is None:
+            return False
         for ang in np.linspace(0.0, 2.0 * math.pi, 8, endpoint=False):
             r = _SMARTCAL_SANITY_EARLY_R
-            tx, ty = next_smartcal_apply(w, b, warp, math.cos(ang) * r, math.sin(ang) * r)
+            tx, ty = next_smartcal_apply(w, b, warp, centre[0] + math.cos(ang) * r, centre[1] + math.sin(ang) * r)
             gx, gy = (max(-1.0, min(1.0, v / _SMARTCAL_ANGLE_REF)) for v in (tx, ty))
             if not math.isfinite(tx + ty) or math.hypot(gx, gy) > _SMARTCAL_SANITY_EARLY_MAX:
                 return False
@@ -494,10 +540,16 @@ def _curve_stays_in_bounds(w, b) -> bool:
     True for a straight fit, which its own bounds cover."""
     if not any(_saturation(w)):
         return True
+    centre = _angle_raw_centre(w, b)
+    if centre is None:
+        return False
     for r in _SMARTCAL_SANITY_CURVE_RADII:
-        limit = _SMARTCAL_MAX_GAIN * r + math.hypot(_SMARTCAL_MAX_BIAS, _SMARTCAL_MAX_BIAS)
         for ang in np.linspace(0.0, 2.0 * math.pi, 8, endpoint=False):
-            tx, ty = next_smartcal_apply(w, b, SMARTCAL_SPACE_ANGLE, math.cos(ang) * r, math.sin(ang) * r)
+            # The model's output ends at raw +-1: no gaze reads beyond it.
+            x = max(-1.0, min(1.0, centre[0] + math.cos(ang) * r))
+            y = max(-1.0, min(1.0, centre[1] + math.sin(ang) * r))
+            limit = _SMARTCAL_MAX_GAIN * math.hypot(x - centre[0], y - centre[1]) + _SMARTCAL_SANITY_CURVE_SLACK
+            tx, ty = next_smartcal_apply(w, b, SMARTCAL_SPACE_ANGLE, x, y)
             if not math.isfinite(tx + ty) or math.hypot(tx, ty) / _SMARTCAL_ANGLE_REF > limit:
                 return False
     return True
@@ -521,22 +573,30 @@ def _affine_is_sane(w, b, warp) -> bool:
     if np.linalg.det(W) <= 0.0:  # mirror/collapse: never a valid polish
         return False
     svals = np.linalg.svd(W, compute_uv=False)
-    if svals[0] > _SMARTCAL_MAX_GAIN or svals[-1] < _SMARTCAL_MIN_GAIN:
+    # A fit clamped onto MAX_GAIN comes back from the SVD a rounding error
+    # to either side of it: that must not decide whether it is accepted.
+    if svals[0] > _SMARTCAL_MAX_GAIN * (1.0 + 1e-9) or svals[-1] < _SMARTCAL_MIN_GAIN:
         return False
-    if np.max(np.abs(B)) > _SMARTCAL_MAX_BIAS:
+    # The offset: the raw gaze read as straight ahead must be near raw 0.
+    centre = _raw_centre([W[0, 0], W[0, 1], W[1, 0], W[1, 1]], B)
+    if centre is None:
+        return False
+    if warp == "atanh":
+        centre = (math.tanh(centre[0]), math.tanh(centre[1]))
+    if not math.hypot(*centre) <= _SMARTCAL_MAX_RAW_CENTRE:
         return False
 
     # Behavioural guard: a modest gaze must not already be pinned near the edge.
     # Evaluate the full map on the clipped output (what actually reaches OSC)
-    # around a small ring; if any direction is already slammed out, it's the
-    # snap-to-extreme degeneracy.
+    # around a small ring about that centre; if any direction is already
+    # slammed out, it's the snap-to-extreme degeneracy.
     for ang in np.linspace(0.0, 2.0 * math.pi, 8, endpoint=False):
         cx, cy = next_smartcal_apply(
             w,
             b,
             warp,
-            math.cos(ang) * _SMARTCAL_SANITY_EARLY_R,
-            math.sin(ang) * _SMARTCAL_SANITY_EARLY_R,
+            centre[0] + math.cos(ang) * _SMARTCAL_SANITY_EARLY_R,
+            centre[1] + math.sin(ang) * _SMARTCAL_SANITY_EARLY_R,
         )
         if not (math.isfinite(cx) and math.isfinite(cy)):
             return False
@@ -548,29 +608,27 @@ def _affine_is_sane(w, b, warp) -> bool:
 
 
 def clamp_next_smartcal_transform(w, b):
-    """Pull a moderately over-bound affine onto the sanity bounds.
+    """Pull a moderately over-gained affine onto the sanity bounds.
 
     Singular values of W above _SMARTCAL_MAX_GAIN are capped at it (direction
-    and roll kept) and the bias is clipped to +-_SMARTCAL_MAX_BIAS, provided
-    neither exceeds its bound by more than _SMARTCAL_CLAMP_FACTOR. Anything
-    else (mirrored W, a wildly over-gained or offset fit) is returned
-    unchanged so next_smartcal_transform_is_sane still rejects it.
+    and roll kept), provided they exceed it by no more than
+    _SMARTCAL_CLAMP_FACTOR. The raw gaze read as straight ahead stays where
+    the fit put it: lowering a gain must not move the centre. Anything else
+    (mirrored W, a wildly over-gained fit) is returned unchanged so
+    next_smartcal_transform_is_sane still rejects it.
     Returns (w, b, clamped)."""
     W = np.array([[w[0], w[1]], [w[2], w[3]]], dtype=np.float64)
     B = np.asarray(b, dtype=np.float64).reshape(2)
     if not (np.all(np.isfinite(W)) and np.all(np.isfinite(B))) or np.linalg.det(W) <= 0.0:
         return w, b, False
     U, s, Vt = np.linalg.svd(W)
-    over_gain = s[0] > _SMARTCAL_MAX_GAIN
-    over_bias = float(np.max(np.abs(B))) > _SMARTCAL_MAX_BIAS
-    if not (over_gain or over_bias):
+    if not _SMARTCAL_MAX_GAIN < s[0] <= _SMARTCAL_MAX_GAIN * _SMARTCAL_CLAMP_FACTOR:
         return w, b, False
-    if s[0] > _SMARTCAL_MAX_GAIN * _SMARTCAL_CLAMP_FACTOR:
-        return w, b, False
-    if float(np.max(np.abs(B))) > _SMARTCAL_MAX_BIAS * _SMARTCAL_CLAMP_FACTOR:
+    centre = _raw_centre(w, B)
+    if centre is None:
         return w, b, False
     Wc = U @ np.diag(np.minimum(s, _SMARTCAL_MAX_GAIN)) @ Vt
-    Bc = np.clip(B, -_SMARTCAL_MAX_BIAS, _SMARTCAL_MAX_BIAS)
+    Bc = -Wc @ np.asarray(centre, dtype=np.float64)
     return [float(Wc[0, 0]), float(Wc[0, 1]), float(Wc[1, 0]), float(Wc[1, 1])], [float(Bc[0]), float(Bc[1])], True
 
 
@@ -741,8 +799,6 @@ def _heldout_errors_deg(medians: dict, tangents, layout, saturation=(0.0, 0.0)) 
 
 SMARTCAL_APPLIED = "applied"
 SMARTCAL_APPLIED_BASIC = "applied_basic"
-SMARTCAL_KEPT = "kept"
-SMARTCAL_NOT_BETTER = "not_better"
 SMARTCAL_REJECTED = "rejected"
 
 
@@ -751,16 +807,14 @@ class SmartCalEyeResult:
     """How one eye's gaze fit went, for the calibration report.
 
     ``outcome`` is SMARTCAL_APPLIED, SMARTCAL_APPLIED_BASIC (the full fit could
-    not be used, the basic fallback was, see _fit_basic), SMARTCAL_KEPT (the
-    current calibration was more accurate), SMARTCAL_NOT_BETTER (there was
-    none, and the uncalibrated gaze was more accurate) or SMARTCAL_REJECTED,
+    not be used, the basic fallback was, see _fit_basic) or SMARTCAL_REJECTED,
     with ``reason`` one of "too_few_dots", "no_spread", "one_sided",
     "inconsistent" or "degenerate". Errors are in degrees: ``heldout_*`` from
     fits that did not see the dot, ``current_mean`` for the calibration used
     before. ``dropped`` lists the dots left out of the fit as (dot, held-out
     error), ``unrested`` the dots in it that the gaze did not rest on (see
     show_dot_and_capture). ``full_fit`` says why a basic fit was used: the
-    full fit's reason, or "not_better"."""
+    full fit's reason."""
 
     eye: object
     dots_total: int
@@ -882,17 +936,11 @@ def _drop_inconsistent_dots(medians: dict, tangents, layout, saturation=(0.0, 0.
 # fit must then predict held-out dots clearly better than no gaze at all (the
 # mean of the other dots, BASIC_SIGNAL_RATIO; captures without gaze score
 # 0.96 or more): tracking frozen off the centre is recentred onto the dots
-# better than the uncalibrated gaze reads them, and must not be saved. Then,
-# like the full fit, it replaces the current calibration only when it is
-# more accurate on the same dots, here by a margin (BASIC_BETTER_BY).
+# better than the uncalibrated gaze reads them, and must not be saved.
 _SMARTCAL_BASIC_MIN_DOTS = 4
 _SMARTCAL_BASIC_SCALE_MARGIN = 0.9
 _SMARTCAL_BASIC_SIGNAL_RATIO = 0.7
 _SMARTCAL_BASIC_MAX_HELDOUT_DEG = 15.0
-# The basic fit may drop a third of the dots, each judged by itself, which
-# flatters its score against the current mapping on the rest. So unlike the
-# full fit it has to be clearly better: by this factor.
-_SMARTCAL_BASIC_BETTER_BY = 0.9
 # A scale below this (of the uncalibrated range) is not a gain but a lost
 # signal; the clamp keeps it from pinning the gaze to the middle.
 _SMARTCAL_BASIC_MIN_SCALE = 0.25
@@ -1274,19 +1322,18 @@ def _full_fit(ep, medians: dict, tangents, layout, result) -> tuple | None:
     w, b, clamped = _clamp_angle_transform(w, b)
     if clamped:
         logger.info(
-            "NEXT smart cal (eye %s): fit W=%s B=%s exceeds gain %.1f / bias %.2f; "
+            "NEXT smart cal (eye %s): fit W=%s B=%s exceeds gain %.1f; "
             "clamped to W=%s B=%s (model under-reads this user).",
             eye,
             [round(v, 4) for v in w_fit],
             [round(v, 4) for v in b_fit],
             _SMARTCAL_MAX_GAIN,
-            _SMARTCAL_MAX_BIAS,
             [round(v, 4) for v in w],
             [round(v, 4) for v in b],
         )
     if not _new_fit_is_sane(w, b):
         logger.warning(
-            "NEXT smart cal (eye %s): rejected degenerate transform W=%s B=%s (gain/bias/monotonicity out of bounds).",
+            "NEXT smart cal (eye %s): rejected degenerate transform W=%s B=%s (gain or centre out of bounds).",
             eye,
             [round(v, 4) for v in w],
             [round(v, 4) for v in b],
@@ -1302,50 +1349,32 @@ def _full_fit(ep, medians: dict, tangents, layout, result) -> tuple | None:
     return w, b, medians
 
 
-def _replace_if_better(ep, targets, w, b, medians: dict, tangents, settings, result, outcome, by=1.0) -> bool:
-    """Save the fit (w, b) to every eye processor in ``targets`` when it is
-    more accurate than the mapping ``ep`` uses now (its error at most ``by``
-    times the current one), and set ``result.outcome`` to ``outcome``, or to
-    SMARTCAL_KEPT / SMARTCAL_NOT_BETTER when it is not.
+def _apply_fit(ep, targets, w, b, medians: dict, tangents, settings, result, outcome) -> None:
+    """Save the fit (w, b) to every eye processor in ``targets`` and set
+    ``result.outcome`` to ``outcome``.
 
-    The current mapping was not fit on these captures, so its error on them
-    is held out too, as is the new fit's (result.heldout_mean). Neither side
-    is given a margin: what is left is small and pulls both ways (each
-    held-out fit has one dot fewer than the saved one, which counts against
-    the new fit; the dots dropped as outliers were judged by it, which counts
-    for it), and a near tie is two calibrations of the same accuracy."""
+    A fit that passed its own checks always replaces the mapping in use: the
+    user asked for a calibration of the headset as it sits now. It used to be
+    saved only when it scored better than the current mapping on the new
+    captures, which kept an older calibration over a sound new one. The two
+    scores were never alike (the new fit's is from fits that each lack a dot,
+    the current mapping's is not), and the model reads the same dot several
+    degrees apart from one start of the app to the next, which a calibration
+    from the earlier start can't follow. The current mapping's error on these
+    captures is still logged."""
     eye = result.eye
     kind = "basic fit" if outcome == SMARTCAL_APPLIED_BASIC else "new fit"
     new_mean = result.heldout_mean
     current_mean = float(np.mean(np.hypot(*_current_mapping_errors_deg(ep, medians, tangents, settings).T)))
-    # A current mapping that reads no gaze at all (a broken saved fit) is
-    # worse than any fit that got this far.
-    if not math.isfinite(current_mean):
-        current_mean = math.inf
-    else:
+    if math.isfinite(current_mean):
         result.current_mean = current_mean
     logger.info(
-        "NEXT smart cal (eye %s): %s %.1f deg held out, current calibration %.1f deg on the same dots.",
+        "NEXT smart cal (eye %s): %s %.1f deg held out; the mapping it replaces read these dots %.1f deg off.",
         eye,
         kind,
         new_mean,
         current_mean,
     )
-    if new_mean > by * current_mean or (by < 1.0 and new_mean >= current_mean):
-        # Without a saved fit the current mapping is the uncalibrated
-        # gaze: there is no previous calibration to say was kept.
-        calibrated = getattr(ep, "_next_smartcal_w", None) is not None and (
-            getattr(ep, "_next_smartcal_b", None) is not None
-        )
-        logger.warning(
-            "NEXT smart cal (eye %s): the %s is less accurate than the %s. Not applying it.",
-            eye,
-            kind,
-            "current calibration" if calibrated else "uncalibrated gaze",
-        )
-        result.outcome = SMARTCAL_KEPT if calibrated else SMARTCAL_NOT_BETTER
-        return False
-
     for dst in targets:
         dst.config.next_smartcal_w = list(w)
         dst.config.next_smartcal_b = list(b)
@@ -1373,7 +1402,6 @@ def _replace_if_better(ep, targets, w, b, medians: dict, tangents, settings, res
         result.heldout_worst,
         w[5] / w[3] if w[3] else float("nan"),
     )
-    return True
 
 
 def _fit_next_smartcal(
@@ -1381,8 +1409,8 @@ def _fit_next_smartcal(
 ) -> bool:
     """Least-squares fit the per-eye transform from raw gaze to true gaze angle
     (see the module header) on the per-dot raw medians. When that full fit
-    can't be used, or is less accurate than the current mapping, the basic
-    fit (see _fit_basic) is tried on the same captures.
+    can't be used, the basic fit (see _fit_basic) is tried on the same
+    captures. A fit that passes its checks is always saved (see _apply_fit).
 
     ``gaze_range`` is the range the overlay really placed its dots in
     (parse_overlay_gaze_range); None assumes the overlay defaults. ``layout``
@@ -1413,16 +1441,15 @@ def _fit_next_smartcal(
         captured = _dot_medians(ep, len(layout))
         result = SmartCalEyeResult(eye=eye, dots_total=len(layout), dots_used=len(captured))
         full = _full_fit(ep, dict(captured), tangents, layout, result)
-        applied = full is not None and _replace_if_better(
-            ep, targets, *full, tangents, settings, result, SMARTCAL_APPLIED
-        )
-        if not applied and result.outcome in (SMARTCAL_REJECTED, SMARTCAL_NOT_BETTER):
-            basic = SmartCalEyeResult(eye=eye, dots_total=len(layout), full_fit=result.reason or result.outcome)
+        applied = full is not None
+        if applied:
+            _apply_fit(ep, targets, *full, tangents, settings, result, SMARTCAL_APPLIED)
+        else:
+            basic = SmartCalEyeResult(eye=eye, dots_total=len(layout), full_fit=result.reason)
             basic.unrested = [dot for dot in getattr(ep, "_next_smartcal_unrested", None) or () if dot in captured]
             fit = _fit_basic(captured, tangents, layout, settings, basic)
-            if fit is not None and _replace_if_better(
-                ep, targets, *fit, tangents, settings, basic, SMARTCAL_APPLIED_BASIC, _SMARTCAL_BASIC_BETTER_BY
-            ):
+            if fit is not None:
+                _apply_fit(ep, targets, *fit, tangents, settings, basic, SMARTCAL_APPLIED_BASIC)
                 basic.unrested = [dot for dot in basic.unrested if dot in fit[2]]
                 result, applied = basic, True
         if results is not None:
@@ -1562,30 +1589,33 @@ _SMARTCAL_SUMMARY_S = 8.0
 CALIBRATION_COVERAGE = 0.9
 
 
-# The range the NEXT models' training data covers (sideways, up, down in
-# degrees): data collection puts its dots at most this far out
-# (data_collection.py). The calibration covers at least that much, so the fit
-# does not extrapolate where the model still reads gaze, and raising a gaze
-# limit up to it needs no new calibration.
-MODEL_TRAINED_RANGE_DEG = (36.0, 20.0, 40.0)
+# How far out the dots go (sideways, up, down in degrees), before the overlay
+# pulls them in to what both eyes can see. This is the range the eyes work in:
+# past about 25 degrees people turn their head, and the fit is in angles, so
+# it carries on straight beyond the outermost dot.
+#
+# It used to be the range the models were trained on, or the output gaze
+# limits where those are wider (36.7 / 20 / 40 on a wide headset), which put
+# dots 35 degrees sideways and 38 down at the edge of the lens. Nobody holds
+# a fixation there and the lower lid covers the pupil: on recorded runs the
+# raw gaze at 38 degrees down read higher than at 22 down. Those dots did
+# not just fail, they bent the fit for the range people use. Fitting one run
+# and scoring the dots of another within 20 degrees: 6.7 degrees off with
+# the far dots in the fit, 4.8 without them, where the same dots read 4
+# degrees apart between the two runs to begin with.
+CALIBRATION_RANGE_DEG = (30.0, 20.0, 28.0)
 
 
-def calibration_range_args(settings) -> list:
-    """Overlay flags that spread the dots over the configured output gaze
-    limits, or the range the model was trained on where that is wider, so the
-    fit covers the range the outputs use instead of extrapolating to it. The
+def calibration_range_args() -> list:
+    """Overlay flags that spread the dots over CALIBRATION_RANGE_DEG. The
     overlay pulls them in to what both eyes can see on the headset and logs
     the range it used."""
-
-    def extent(name, default, trained):
-        return min(89.0, max(1.0, trained, float(getattr(settings, name, default))))
-
-    yaw, up, down = MODEL_TRAINED_RANGE_DEG
+    yaw, up, down = CALIBRATION_RANGE_DEG
     return [
         f"--coverage={CALIBRATION_COVERAGE:g}",
-        f"--max-deg={extent('gui_gaze_yaw_max_deg', 40.0, yaw):g}",
-        f"--max-deg-up={extent('gui_gaze_pitch_up_deg', 15.0, up):g}",
-        f"--max-deg-down={extent('gui_gaze_pitch_down_deg', 40.0, down):g}",
+        f"--max-deg={yaw:g}",
+        f"--max-deg-up={up:g}",
+        f"--max-deg-down={down:g}",
     ]
 
 
@@ -1721,7 +1751,7 @@ def next_smartcal_overlay(
     started = time.monotonic()
     refinement = _active_refinement()
     try:
-        with OverlaySession("interactive", *calibration_range_args(settings)) as overlay:
+        with OverlaySession("interactive", *calibration_range_args()) as overlay:
             # Fresh sample state for this run.
             for ep in eye_processors:
                 ep._next_smartcal_samples = {}

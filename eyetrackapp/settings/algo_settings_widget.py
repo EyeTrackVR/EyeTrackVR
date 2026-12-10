@@ -44,6 +44,8 @@ from settings.modules.advanced_tracking_algo_settings_module import (
 from settings.modules.blink_algo_module import BlinkAlgoSettingsModule
 from settings.modules.tracking_algorithm_module import TrackingAlgorithmModule
 from ui_theme import color
+from utils import gaze_preview
+from utils.tooltips import attach_tooltip
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         self._preview_viz: list[OutputVisualizer] = []
         self._preview_dim = 120
         self._dpi_scale = 1.0
+        self._preview_btn_text: tk.StringVar | None = None
 
     def advanced_module_types(self) -> tuple:
         return (AdvancedTrackingAlgoSettingsModule,)
@@ -172,9 +175,32 @@ class AlgoSettingsWidget(BaseSettingsWidget):
             self._preview_photos.append(None)
             self._preview_viz.append(viz)
 
+        # Shows the output gaze live in the headset, over a reference dot,
+        # so tracking and calibration can be checked without VRChat.
+        self._preview_btn_text = tk.StringVar(value=tr("tracking.preview_btn"))
+        preview_btn = ttk.Button(section, textvariable=self._preview_btn_text, command=self._on_gaze_preview_toggle)
+        preview_btn.pack(pady=(0, 8), anchor="center")
+        attach_tooltip(preview_btn, tr("tracking.preview_btn_tip"))
+
+    def _on_gaze_preview_toggle(self):
+        from overlay_calibration import gaze_preview_overlay, stop_gaze_preview
+
+        if gaze_preview.is_running():
+            stop_gaze_preview()
+        else:
+            gaze_preview_overlay(self.main_config.settings, notify=True)
+
+    def _sync_gaze_preview_button(self):
+        if self._preview_btn_text is None:
+            return
+        text = tr("tracking.stop_preview") if gaze_preview.is_running() else tr("tracking.preview_btn")
+        if self._preview_btn_text.get() != text:
+            self._preview_btn_text.set(text)
+
     def render_tick(self):
         super().render_tick()  # throttled settings validation (0.2 s)
         self._update_eye_previews()
+        self._sync_gaze_preview_button()
 
     def _update_eye_previews(self):
         if not self._preview_labels:

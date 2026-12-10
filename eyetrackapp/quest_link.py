@@ -11,7 +11,7 @@ rule: the firewall lets answers to our own outbound UDP through, including, by
 default, unicast answers to a broadcast (untested on a locked-down network):
 
   PC -> broadcast:28350   {"etvr":"probe","name":<pc>}          every 2 s
-  Quest -> PC             {"etvr":"quest","name","mode","stream","eyes"}
+  Quest -> PC             {"etvr":"quest","name","mode","stream","eyes","pc"}
   PC -> Quest:28350       {"etvr":"sub","name":<pc>}            every 1 s
   Quest -> PC             OSC /etvr/quest/next  (see parse_pass)
   PC -> Quest:28351 TCP   the camera stream     (see quest_stream)
@@ -75,6 +75,7 @@ class QuestDevice:
     mode: str
     stream_port: int
     eyes: tuple
+    pc: str = ""  # the PC its user confirmed for eye data (MODE_TRACK)
 
     def sources(self) -> list[str]:
         """The capture sources this Quest offers right now, left first."""
@@ -101,9 +102,49 @@ def parse_reply(data: bytes, address: str) -> QuestDevice | None:
             mode=str(reply.get("mode")),
             stream_port=int(reply.get("stream", 0)),
             eyes=tuple(side for side in _SIDES if side in (reply.get("eyes") or ())),
+            pc=str(reply.get("pc") or ""),
         )
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+class SwitchOffer(NamedTuple):
+    device: QuestDevice
+    left: object  # the capture sources to change to
+    right: object
+
+
+def switch_offer(device: QuestDevice, name: str, left, right) -> SwitchOffer | None:
+    """The capture sources this PC should change to now that *device* is in its
+    mode, or None when there is nothing to change. A tracking Quest is only
+    followed once its user chose this PC (*name*) on it; a streaming one only
+    takes over from its own tracking, so it never claims a PC that was not using it."""
+    if not device.eyes:
+        return None
+    if device.mode == MODE_TRACK:
+        if not device.pc or device.pc != name[:40]:
+            return None
+        prefix = QUEST_SOURCE_PREFIX
+    elif device.mode == MODE_STREAM:
+        if not (is_quest_source(left) or is_quest_source(right)):
+            return None
+        prefix = STREAM_SOURCE_PREFIX
+    else:
+        return None
+
+    def text(source) -> str:
+        return "" if source is None else str(source).strip().lower()
+
+    def target(side: str, current):
+        if side in device.eyes:
+            return prefix + side
+        # An eye the Quest has no camera for keeps a camera of this PC, not a Quest one.
+        return None if text(current).startswith((QUEST_SOURCE_PREFIX, STREAM_SOURCE_PREFIX)) else current
+
+    offer = SwitchOffer(device, target("left", left), target("right", right))
+    if text(offer.left) == text(left) and text(offer.right) == text(right):
+        return None
+    return offer
 
 
 class QuestPass(NamedTuple):
@@ -210,6 +251,15 @@ class QuestLink:
             self._new_pass.wait_for(lambda: self._pass is not None and self._pass.seq != after_seq, timeout)
             newest = self._pass
         return newest if newest is not None and newest.seq != after_seq else None
+
+    def switch_offer(self) -> SwitchOffer | None:
+        """What to change the capture sources to, when a Quest changed what it does (see switch_offer)."""
+        left, right = self.config.left_eye.capture_source, self.config.right_eye.capture_source
+        for device in self.devices():
+            offer = switch_offer(device, self.name, left, right)
+            if offer is not None:
+                return offer
+        return None
 
     def scan(self, wait_s: float = 1.0) -> list[str]:
         """Probe now and return every Quest's capture sources."""
@@ -338,6 +388,10 @@ def wait_pass(after_seq, timeout: float) -> QuestPass | None:
         time.sleep(timeout)
         return None
     return _link.wait_pass(after_seq, timeout)
+
+
+def current_switch_offer() -> SwitchOffer | None:
+    return _link.switch_offer() if _link is not None else None
 
 
 def discover_quest_sources() -> list[str]:

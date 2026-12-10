@@ -42,13 +42,14 @@ class MainActivity : Activity() {
     private lateinit var settings: Settings
     private val handler = Handler(Looper.getMainLooper())
     private var onTick: (() -> Unit)? = null
+    private var tickMs = TICK_MS
     private var screen = Screen.MODE
     private val service get() = TrackerService.instance
 
     private val ticker = object : Runnable {
         override fun run() {
             if (service != null) onTick?.invoke()
-            handler.postDelayed(this, 200)
+            handler.postDelayed(this, tickMs)
         }
     }
 
@@ -192,7 +193,7 @@ class MainActivity : Activity() {
             line("${getItem(position)}  \u25BE", 8)
 
         override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
-            line(getItem(position) ?: "", 11).apply { minWidth = dp(200) }
+            line(getItem(position) ?: "", 11).apply { minWidth = dp(EYE) }
     }
 
     /** A radio choice's description: small, muted, under its label. */
@@ -232,6 +233,7 @@ class MainActivity : Activity() {
         footer: LinearLayout.() -> Unit, body: LinearLayout.() -> Unit,
     ) {
         onTick = null
+        tickMs = TICK_MS
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(24))
@@ -307,10 +309,10 @@ class MainActivity : Activity() {
     // ---- screens ---------------------------------------------------------
 
     private fun showMode() {
+        // "Quest only" (Mode.STANDALONE) is not offered for now; everything behind it stays.
         val choices = listOf(
             Triple(Mode.STREAM, R.string.mode_stream, R.string.mode_stream_desc),
             Triple(Mode.PC, R.string.mode_pc, R.string.mode_pc_desc),
-            Triple(Mode.STANDALONE, R.string.mode_standalone, R.string.mode_standalone_desc),
         )
         val group = RadioGroup(this)
         val ids = HashMap<Int, String>()
@@ -361,29 +363,38 @@ class MainActivity : Activity() {
             }
         }) {
             addView(label(getString(if (tracks) R.string.cameras_intro_track else R.string.cameras_intro_stream)))
-            add(row {
-                gravity = Gravity.TOP
-                for (side in 0..1) {
-                    val eye = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(label(getString(if (side == LEFT) R.string.camera_left else R.string.camera_right)))
-                        addView(pickers[side], LinearLayout.LayoutParams(dp(200), WRAP).apply { topMargin = dp(4) })
-                        previews[side].background = fill(SURFACE, BORDER)
-                        previews[side].setPadding(dp(1), dp(1), dp(1), dp(1))
-                        addView(previews[side], LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(8) })
-                        addView(captions[side], LinearLayout.LayoutParams(dp(200), WRAP).apply { topMargin = dp(4) })
-                        if (tracks) {
-                            add(button(getString(R.string.rotate)) {
-                                settings.setRotation(side, (settings.rotation(side) + 90) % 360)
-                            }, top = 6)
+            // As wide as the two eyes, so Swap sits centred under them.
+            add(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(row {
+                    gravity = Gravity.TOP
+                    for (side in 0..1) {
+                        val eye = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(label(getString(if (side == LEFT) R.string.camera_left else R.string.camera_right)))
+                            addView(pickers[side], LinearLayout.LayoutParams(dp(EYE), WRAP).apply { topMargin = dp(4) })
+                            previews[side].background = fill(SURFACE, BORDER)
+                            previews[side].setPadding(dp(1), dp(1), dp(1), dp(1))
+                            addView(previews[side], LinearLayout.LayoutParams(dp(EYE), dp(EYE)).apply { topMargin = dp(8) })
+                            addView(captions[side], LinearLayout.LayoutParams(dp(EYE), WRAP).apply { topMargin = dp(4) })
+                            if (tracks) {
+                                add(button(getString(R.string.rotate)) {
+                                    settings.setRotation(side, (settings.rotation(side) + 90) % 360)
+                                }, top = 6)
+                            }
                         }
+                        add(eye, start = if (side == LEFT) 0 else 16)
                     }
-                    add(eye, start = if (side == LEFT) 0 else 16)
-                }
-                add(button(getString(R.string.swap)) { service?.swapCameras() }, top = 26, start = 16)
+                }, LinearLayout.LayoutParams(WRAP, WRAP)) // its own width, not the button's
+                add(button(getString(R.string.swap)) { service?.swapCameras() }, top = 10)
             }, top = 12)
         }
 
+        // The previews move at about 30 pictures a second; a picture is only drawn once.
+        tickMs = PREVIEW_TICK_MS
+        val drawn = arrayOfNulls<Frame>(2)
+        val drawnRotation = IntArray(2)
         onTick = {
             val s = service!!
             var any = false
@@ -400,7 +411,7 @@ class MainActivity : Activity() {
                 val camera = plugged.firstOrNull { it.key == settings.cameraKey(side) }
                 val frame = s.hub.latest(side)
                 val fps = s.hub.fps(side)
-                captions[side].text = when {
+                val caption = when {
                     camera == null -> getString(R.string.camera_none)
                     s.cameraError(side) != null -> s.cameraError(side)
                     fps <= 0f && camera.uvc && checkSelfPermission(USB_CAMERA) != PackageManager.PERMISSION_GRANTED ->
@@ -408,9 +419,15 @@ class MainActivity : Activity() {
                     fps <= 0f -> s.cameraStatus(side) ?: getString(R.string.camera_waiting)
                     else -> getString(R.string.camera_fps, camera.label, fps.toInt())
                 }
-                if (frame != null && fps > 0f) {
-                    any = true
-                    resizers[side].resize(frame, if (tracks) settings.rotation(side) else 0, plane)
+                if (captions[side].text.toString() != caption) captions[side].text = caption
+                val shown = if (frame != null && fps > 0f) frame else null
+                if (shown != null) any = true
+                val rotation = if (tracks) settings.rotation(side) else 0
+                if (shown === drawn[side] && rotation == drawnRotation[side] && previews[side].drawable != null) continue
+                drawn[side] = shown
+                drawnRotation[side] = rotation
+                if (shown != null) {
+                    resizers[side].resize(shown, rotation, plane)
                     for (i in pixels.indices) {
                         val v = plane[i].toInt().coerceIn(0, 255)
                         pixels[i] = Color.rgb(v, v, v)
@@ -576,6 +593,9 @@ class MainActivity : Activity() {
 
     private companion object {
         const val PREVIEW = 160
+        const val TICK_MS = 200L // how often a page looks at the service
+        const val PREVIEW_TICK_MS = 33L // the cameras page: its previews
+        const val EYE = 150 // an eye's column on the cameras page, in dp: both fit the panel without scrolling
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
