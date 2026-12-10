@@ -49,6 +49,9 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--unregister-integrations"]:
 
     steamvr_driver_registration.sync_quietly(False)
     openxr_layer_registration.sync_quietly(False)
+    from utils import login_autostart  # "Run in background" starts the app at sign-in
+
+    login_autostart.set_enabled(False)
     raise SystemExit(0)
 
 # "Check VR eye gaze" self-test (ovr/gaze_selftest.py): a text report, no GUI. The probe is its
@@ -100,6 +103,8 @@ import calibration_state
 from utils.logging_utils import setup_logging
 from utils.misc_utils import is_nt, is_macos, resource_path
 from utils.tooltips import attach_tooltip
+from utils import login_autostart, tray_icon
+import background_mode
 
 
 APP_VERSION = "EyeTrackApp 0.3.0 RC2"
@@ -185,6 +190,10 @@ def main():
 
     if not single_instance.acquire():
         logger.warning("EyeTrackVR is already running; this copy is exiting")
+        if login_autostart.BACKGROUND_ARG in sys.argv[1:]:
+            return  # a sign-in start with the app already running: nothing to tell anyone
+        if tray_icon.signal_existing():
+            return  # the running copy was in the tray: it opens its window instead
         try:
             import ui_dialog
 
@@ -210,6 +219,12 @@ def main():
     # text at creation time, so the language must be resolved up front; changing
     # it in Settings persists the choice and prompts a restart.
     init_localization(getattr(config.settings, "gui_language", "en"))
+
+    # "Run in background" (background_mode.py): keep the sign-in entry pointing at this
+    # copy (an update or a moved folder changes the path), and start minimized from it.
+    if config.settings.gui_background_mode or login_autostart.is_enabled():
+        login_autostart.set_enabled(bool(config.settings.gui_background_mode))
+    start_hidden = background_mode.start_hidden(sys.argv[1:], config.settings)
 
     def _bug_report_details() -> str:
         """Non-identifying setup summary appended to bug reports (user can untick it)."""
@@ -360,6 +375,8 @@ def main():
     class AppUI:
         def __init__(self):
             self.root = tk.Tk()
+            if start_hidden:
+                self.root.withdraw()  # before anything draws: no flash of the window at sign-in
             self.root.title(APP_VERSION)
             self._dpi_scale = 1.0
             if is_nt:
@@ -443,6 +460,13 @@ def main():
                 initial_mode = "frame"
             self.mode_var = tk.StringVar(value=initial_mode)
             self._last_camera_tracking_key = None
+            # Run in background (background_mode.py): cameras stay off while paused.
+            self._tracking_paused = start_hidden
+            self._tracking_gate = background_mode.TrackingGate()
+            self._background_next = 0.0
+            self._tray = None
+            self._window_shown = not start_hidden
+            self._on_first_show: list = []  # run once the window first shows (started hidden)
             self._grow_layout_key = None
             self._grow_checks_left = 0
             self._timer_high_res = False
@@ -843,6 +867,9 @@ def main():
             ).pack(side="right")
 
             self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
+            self.root.bind("<Unmap>", self._on_root_unmap, add="+")
+            self.root.bind("<Map>", self._on_root_map, add="+")
+            config.register_listener_callback(self._on_background_config_update)
             config.register_listener_callback(self._on_vrcft_output_config_update)
             self._sync_vrcft_nav_visibility()
             self._mode_ui_ready = False
@@ -850,6 +877,7 @@ def main():
             self._mode_ui_ready = True
             self.show_page("tracking")
             self._apply_initial_window_geometry()
+            self._sync_background_mode()
             self._tick()
 
         def _vrcft_module_settings_enabled(self) -> bool:
@@ -1201,6 +1229,8 @@ def main():
                     self._timer_high_res = False
 
         def apply_camera_inputs(self):
+            if self._tracking_paused:
+                return  # in the background with no game: _resume_tracking applies them
             saved_state = (
                 config.left_eye.capture_source,
                 config.right_eye.capture_source,
@@ -1283,6 +1313,129 @@ def main():
             ):
                 config.save()
             self._sync_timer_resolution()
+
+        # ------------------------------------------------ run in background (background_mode.py)
+
+        def _background_enabled(self) -> bool:
+            return bool(getattr(config.settings, "gui_background_mode", False))
+
+        def _window_visible(self) -> bool:
+            try:
+                return self.root.state() in ("normal", "zoomed")
+            except tk.TclError:
+                return False
+
+        def _from_tray(self, action) -> None:
+            """Tray icon callbacks come from its own thread: run them on Tk's."""
+            try:
+                self.root.after(0, action)
+            except (tk.TclError, RuntimeError):
+                pass  # the window is gone
+
+        def show_window(self) -> None:
+            if getattr(self, "_shutting_down", False):
+                return
+            try:
+                self.root.deiconify()
+                self.root.lift()
+                self.root.focus_force()
+            except tk.TclError:
+                return
+            self._background_tick(force=True)
+
+        def _on_root_map(self, event) -> None:
+            if event.widget is not self.root or self._window_shown:
+                return
+            # First show after starting hidden: what was put off until someone looks.
+            self._window_shown = True
+            apply_theme_to_titlebar(self.root)
+            callbacks, self._on_first_show = self._on_first_show, []
+            for callback in callbacks:
+                self.root.after(500, callback)
+
+        def _on_root_unmap(self, event) -> None:
+            if event.widget is not self.root or self._tray is None:
+                return
+            # Minimized with the tray icon up: leave the taskbar, the icon brings it back.
+            try:
+                if self.root.state() == "iconic":
+                    self.root.after_idle(self.root.withdraw)
+            except tk.TclError:
+                pass
+
+        def _on_background_config_update(self, data: dict) -> None:
+            if "gui_background_mode" not in data:
+                return
+            login_autostart.set_enabled(bool(data["gui_background_mode"]))
+            try:
+                self.root.after(0, self._sync_background_mode)
+            except (tk.TclError, RuntimeError):
+                pass
+
+        def _sync_background_mode(self) -> None:
+            """Put the tray icon up or take it down to match the setting."""
+            enabled = self._background_enabled()
+            dfr_controller.scene_wanted = enabled  # the SteamVR game monitor runs for it
+            if enabled and self._tray is None and tray_icon.supported():
+                tray = tray_icon.TrayIcon(
+                    "EyeTrackVR",
+                    resource_path("assets/images/logo.ico"),
+                    on_open=lambda: self._from_tray(self.show_window),
+                    on_quit=lambda: self._from_tray(self.shutdown),
+                    labels={"open": tr("background.tray_open"), "quit": tr("background.tray_quit")},
+                )
+                if tray.start():
+                    self._tray = tray
+                else:
+                    tray.stop()
+                    logger.warning("Run in background: no tray icon, minimizing to the taskbar instead")
+            elif not enabled and self._tray is not None:
+                tray, self._tray = self._tray, None
+                tray.stop()
+            try:
+                if self._tray is None and self.root.state() == "withdrawn":
+                    self.root.iconify()  # nothing to bring it back from: keep it on the taskbar
+            except tk.TclError:
+                pass
+            self._background_tick(force=True)
+
+        def _pause_tracking(self) -> None:
+            logger.info("Run in background: no VR game running, cameras off until one starts")
+            self._tracking_paused = True
+            for eye in (eyes[1], eyes[0]):
+                eye.request_stop()
+            stop_deadline = time.monotonic() + 1.0
+            for eye in (eyes[1], eyes[0]):
+                eye.stop(join_timeout=max(0.0, stop_deadline - time.monotonic()), warn_if_alive=False)
+            self._last_camera_tracking_key = None  # the next apply starts them again
+            self._sync_timer_resolution()
+
+        def _resume_tracking(self, game: str) -> None:
+            if game:
+                logger.info("Run in background: %s is running, tracking", game)
+            self._tracking_paused = False
+            self.apply_camera_inputs()
+
+        def _background_tick(self, force: bool = False) -> None:
+            now = time.monotonic()
+            if not force and now < self._background_next:
+                return
+            self._background_next = now + background_mode.CHECK_INTERVAL_S
+            enabled = self._background_enabled()
+            game = dfr_controller.running_game() if enabled else ""
+            wanted = self._tracking_gate.update(enabled, self._window_visible(), game, now)
+            if wanted and self._tracking_paused:
+                self._resume_tracking(game)
+            elif not wanted and not self._tracking_paused:
+                self._pause_tracking()
+            if self._tray is not None:
+                if self._tracking_paused:
+                    status = tr("background.waiting")
+                elif game:
+                    status = tr("background.tracking_game", name=game)
+                else:
+                    status = tr("background.tracking")
+                self._tray.set_status(status, f"EyeTrackVR - {status}")
 
         def _page_frame(self, page_name: str):
             frame = self._page_frames.get(page_name)
@@ -1725,7 +1878,9 @@ def main():
                     self.shutdown()
                     return None
 
-            self._check_quest_switch()
+            self._background_tick()
+            if not self._tracking_paused:
+                self._check_quest_switch()
             try:
                 has_focus = self.root.focus_displayof() is not None
             except KeyError:
@@ -1767,6 +1922,11 @@ def main():
             # left running after SteamVR quits would hold cameras and ports.
             # A watchdog ends a shutdown that hangs in native code.
             threading.Timer(8.0, lambda: os._exit(0)).start()
+            if self._tray is not None:
+                try:
+                    self._tray.stop()  # else a dead icon stays in the tray until hovered
+                except Exception:
+                    logger.debug("Removing the tray icon failed", exc_info=True)
             # The window goes away at once; the rest happens behind it.
             try:
                 self.root.withdraw()
@@ -1849,7 +2009,15 @@ def main():
 
     update_dialog.install(app.root, config, APP_VERSION, app.shutdown, apply_theme_to_titlebar)
     # Once the window is up, and not on top of the first-run setup wizard.
-    app.root.after(2000, lambda: update_dialog.check_at_startup() if config.settings.gui_setup_wizard_done else None)
+    def _startup_update_check():
+        if not config.settings.gui_setup_wizard_done:
+            return
+        if app._window_shown:
+            update_dialog.check_at_startup()
+        else:  # started in the background: ask once the user opens the window
+            app._on_first_show.append(update_dialog.check_at_startup)
+
+    app.root.after(2000, _startup_update_check)
     # Buttons of the SteamVR dashboard panel do what the main window's buttons do.
     dfr_controller.run_on_ui = lambda action: app.root.after(0, action)
 

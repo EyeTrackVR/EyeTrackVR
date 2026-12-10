@@ -110,8 +110,9 @@ def test_bad_oscquery_answer_is_no_avatar(body):
 
 def test_vrchat_not_listening_is_no_avatar():
     port = free_udp_port()  # nothing listens on this TCP port either, in practice
-    assert pyavatar.fetch_avatar_oscquery(LOCALHOST, port, timeout=1.0) is None
-    assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, port) is None
+    # Short timeouts: Windows takes 2 s to refuse a loopback connection.
+    assert pyavatar.fetch_avatar_oscquery(LOCALHOST, port, timeout=0.2) is None
+    assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, port, timeout=0.2) is None
 
 
 @pytest.mark.parametrize(

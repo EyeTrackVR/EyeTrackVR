@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Horizon OS v69+: a 2D panel and an immersive activity (the calibration scene) in one app. -->
+    <!-- A 2D panel and an immersive activity (the calibration scene) in one app.
+         Made for Horizon OS v69+ (Quest); everything Quest-only here (this element, the
+         horizonos permission, the com.oculus entries) is ignored by other Android headsets. -->
     <horizonos:uses-horizonos-sdk
         xmlns:horizonos="http://schemas.horizonos/sdk"
         horizonos:minSdkVersion="69"
@@ -75,6 +77,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="com.oculus.intent.category.VR" />
+                <!-- The OpenXR standard's name for the same thing, for headsets other than Quest. -->
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

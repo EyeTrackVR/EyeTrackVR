@@ -1,9 +1,9 @@
 """Link to the EyeTrackVR Quest app (packaging/android).
 
 The Quest app reads the USB eye cameras on the headset and either streams them
-(the ``questcam://left`` / ``questcam://right`` capture sources, quest_stream)
+(the ``hmdcam://left`` / ``hmdcam://right`` capture sources, quest_stream)
 or tracks on the headset and sends each NEXT pass's untouched model output, which arrives
-here as the ``quest://left`` / ``quest://right`` capture sources: no camera and
+here as the ``hmd://left`` / ``hmd://right`` capture sources: no camera and
 no model on this PC, everything after the model runs here (quest_next).
 
 Every exchange is started by this PC, so it should need no Windows Firewall
@@ -40,10 +40,10 @@ logger = logging.getLogger(__name__)
 
 PORT = 28350
 PROTOCOL = 1
-QUEST_SOURCE_PREFIX = "quest://"
-QUEST_LEFT_SOURCE = "quest://left"
-QUEST_RIGHT_SOURCE = "quest://right"
-STREAM_SOURCE_PREFIX = "questcam://"  # the Quest's cameras, tracked here (quest_stream)
+QUEST_SOURCE_PREFIX = "hmd://"
+QUEST_LEFT_SOURCE = "hmd://left"
+QUEST_RIGHT_SOURCE = "hmd://right"
+STREAM_SOURCE_PREFIX = "hmdcam://"  # the Quest's cameras, tracked here (quest_stream)
 PASS_ADDRESS = "/etvr/quest/next"
 PASS_OUTPUTS = 12  # the NEXT Hybrid output vector, exactly as the model returned it
 BLANK_FRAME = np.zeros((192, 192, 3), dtype=np.uint8)  # stands in for the camera picture

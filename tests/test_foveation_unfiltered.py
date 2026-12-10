@@ -18,9 +18,7 @@ from eye_processor import EyeProcessor
 from next_model import External_Run_NEXT, NEXT_cls, TimedMedian
 from next_stereo_model import StereoNextCoordinator, stereo_model_file
 from osc.foveation_gaze_sender import FoveationGazeSender
-from osc.osc_message import OSCMessage, OSCMessageType
-from tests import EyeInfoMock
-from tests.osc_helpers import isolate_gaze_outputs
+from tests.osc_helpers import eye_msg
 from utils.calibration_elipse import CalibrationEllipse
 
 
@@ -240,14 +238,11 @@ def test_classic_dfr_gaze_skips_the_one_euro_filter(monkeypatch, eyetrack_settin
 
 
 def _eye_msg(eye_id=EyeId.RIGHT, **kw):
-    fields = dict(x=0.0, y=0.0, blink=1.0, pupil_dilation=0.0, avg_velocity=0.0)
-    fields.update(kw)
-    return OSCMessage(type=OSCMessageType.EYE_INFO, data=(eye_id, EyeInfoMock(**fields)))
+    return eye_msg(eye_id, **kw)
 
 
 @pytest.fixture()
-def sender(monkeypatch, tmp_path):
-    isolate_gaze_outputs(monkeypatch, tmp_path)  # a unique block: concurrent runs must not share one
+def sender():
     s = FoveationGazeSender()
     client = SimpleNamespace(messages=[])
     client.send_message = lambda address, value: client.messages.append(value)

@@ -24,7 +24,10 @@ would stay on fixed foveation until it restarts.
 OpenXR games, on SteamVR or any other runtime (VDXR, WMR, Pimax, Monado, WiVRn), are seen
 through EyeTrackVR's OpenXR layer's reports (ovr/xr_apps.py): whether Quad-Views-Foveated
 or the game itself reads EyeTrackVR's gaze, or the headset's own eye tracking is in use.
-That part also runs on Linux, where injection doesn't exist.
+That part also runs on Linux, where injection doesn't exist, and is all there is on a
+Windows PC without SteamVR (no OpenVR games to inject into): PimaxMagic4All is then left
+out of the states and of Set up. Where nothing can work (a Steam Frame, macOS:
+ovr/foveation_support.py) the state is UNSUPPORTED and the app shows no panel.
 
 New games can be turned on automatically (gui_dfr_auto_enable). Only games whose
 executable is known, so the anti-cheat check really looked, and never over a choice the
@@ -156,7 +159,7 @@ OTHER_RENDERERS = (("vulkan-1.dll", "Vulkan"), ("d3d12.dll", "Direct3D 12"))
 # Scene apps that are SteamVR itself, not games.
 IGNORED_KEY_PREFIXES = ("system.", "openvr.tool.", "openvr.component.")
 
-UNSUPPORTED = "unsupported"  # not Windows
+UNSUPPORTED = "unsupported"  # nothing works here (ovr/foveation_support.py)
 STEAMVR_OFF = "steamvr_off"
 NO_GAME = "no_game"
 TOOL_MISSING = "tool_missing"  # no complete PimaxMagic4All copy
@@ -176,9 +179,18 @@ XR_QUAD_VIEWS = "xr_quad_views"  # Quad-Views-Foveated is reading EyeTrackVR's g
 XR_QUAD_VIEWS_NO_GAZE = "xr_quad_views_no_gaze"  # QVF set up eye tracking, but no gaze is arriving
 XR_GAME_GAZE = "xr_game_gaze"  # the game reads EyeTrackVR's gaze itself
 XR_RUNTIME_GAZE = "xr_runtime_gaze"  # the headset's own eye tracking (the runtime's) is in use
+XR_DRIVER_GAZE = "xr_driver_gaze"  # SteamVR's eye tracking, which EyeTrackVR's SteamVR driver feeds
 XR_RESTART = "xr_restart"  # started while gaze was off; it won't look again until restarted
 XR_NO_EYE_TRACKING = "xr_no_eye_tracking"  # OpenXR game not reading EyeTrackVR's gaze (as far as the layer sees)
-XR_STATES = (XR_QUAD_VIEWS, XR_QUAD_VIEWS_NO_GAZE, XR_GAME_GAZE, XR_RUNTIME_GAZE, XR_RESTART, XR_NO_EYE_TRACKING)
+XR_STATES = (
+    XR_QUAD_VIEWS,
+    XR_QUAD_VIEWS_NO_GAZE,
+    XR_GAME_GAZE,
+    XR_RUNTIME_GAZE,
+    XR_DRIVER_GAZE,
+    XR_RESTART,
+    XR_NO_EYE_TRACKING,
+)
 
 NATIVE = "native"  # the game has its own eye-tracked foveated rendering
 OPENXR = "openxr"  # OpenXR game: quad views, not injection
@@ -216,6 +228,7 @@ class Status:
     xr_only: bool = False  # an OpenXR game outside SteamVR's view: no per-game settings
     setup_needed: bool = False  # PimaxMagic4All isn't set up (shown under an OpenXR game's state)
     runtime: str = ""  # OpenXR runtime, for OpenXR games
+    injection: bool = True  # PimaxMagic4All applies here (Windows with SteamVR installed)
 
 
 def status_text(status: Status) -> str:
@@ -405,14 +418,19 @@ def is_quad_views_game(key: str = "", exe: str = "", app_name: str = "") -> bool
     )
 
 
-def xr_state(app, quad_views: bool, gaze_ready: bool, key: str = "") -> str:
+def xr_state(app, quad_views: bool, gaze_ready: bool, key: str = "", driver_gaze: bool = False) -> str:
     """What an OpenXR game's layer report (ovr/xr_apps.XrApp) says about its foveation.
     ``quad_views``: Quad-Views-Foveated installed (always True where it can't be).
-    ``gaze_ready``: EyeTrackVR is publishing gaze now."""
+    ``gaze_ready``: EyeTrackVR is publishing gaze now.
+    ``driver_gaze``: the runtime's eye tracking is EyeTrackVR's own, through its SteamVR
+    driver (the layer steps aside for a runtime whose eye gaze works)."""
     from ovr import xr_apps
 
     if app.gaze_source == xr_apps.GAZE_RUNTIME:
-        return XR_RUNTIME_GAZE
+        if app.qvf:
+            # The layer can't count gaze reads it passes through to the runtime.
+            return XR_QUAD_VIEWS_NO_GAZE if driver_gaze and not gaze_ready else XR_QUAD_VIEWS
+        return XR_DRIVER_GAZE if driver_gaze else XR_RUNTIME_GAZE
     recent = app.gaze_recent()
     if app.qvf:
         return XR_QUAD_VIEWS if recent else XR_QUAD_VIEWS_NO_GAZE
@@ -460,6 +478,32 @@ def _quad_views_installed() -> bool:
     from ovr import quad_views
 
     return quad_views.installed()
+
+
+def _platform_supported() -> bool:
+    from ovr import foveation_support
+
+    return foveation_support.supported()
+
+
+def _steamvr_installed() -> bool:
+    from ovr import foveation_support
+
+    return foveation_support.steamvr_installed()
+
+
+def _other_runtime() -> bool:
+    """An OpenXR runtime other than SteamVR's is the active one."""
+    from ovr import foveation_support
+
+    return bool(foveation_support.other_openxr_runtime())
+
+
+def _driver_registered() -> bool:
+    """EyeTrackVR's SteamVR driver is in SteamVR's driver list."""
+    from ovr import steamvr_driver_registration
+
+    return bool(steamvr_driver_registration.registered_entries())
 
 
 def _vrserver_running() -> bool:
@@ -630,6 +674,10 @@ class DfrController:
         quad_views_ok=None,
         xr_apps=None,
         xr_gaze_ready=None,
+        supported=None,
+        steamvr_installed=None,
+        other_runtime=None,
+        driver_registered=None,
     ):
         self.config = config  # EyeTrackConfig
         self.registry = registry if registry is not None else (Registry() if sys.platform == "win32" else None)
@@ -646,6 +694,10 @@ class DfrController:
         self._tracking = tracking or tracking_from_log
         self._xr_apps = xr_apps or _read_xr_apps
         self._xr_gaze_ready = xr_gaze_ready or _xr_gaze_published
+        self._supported = supported or _platform_supported
+        self._steamvr_installed = steamvr_installed or _steamvr_installed
+        self._other_runtime = other_runtime or _other_runtime
+        self._driver_registered = driver_registered or _driver_registered
         self._lock = threading.RLock()
         self._scene = _Scene()
         self._process = _Process()
@@ -656,7 +708,13 @@ class DfrController:
         self._written: dict[str, int] = {}  # registry values this run wrote
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._status = Status(UNSUPPORTED if sys.platform != "win32" else STEAMVR_OFF)
+        # Until the first tick. Linux has no SteamVR-only idle state (see _evaluate).
+        if sys.platform == "win32":
+            self._status = Status(STEAMVR_OFF)
+        elif sys.platform.startswith("linux"):
+            self._status = Status(NO_GAME, injection=False)
+        else:
+            self._status = Status(UNSUPPORTED, injection=False)
         self._next_monitor_start = 0.0
         self._cache: dict[str, tuple[float, object]] = {}
         # Dashboard panel (ovr/vr_dashboard.py). ``actions`` are the app's handlers for
@@ -665,6 +723,9 @@ class DfrController:
         self.actions: dict = {}
         self.run_on_ui = None
         self._sent_state: dict | None = None
+        # Background mode (background_mode.py) needs the SteamVR scene app even with the
+        # dashboard off and DFR not set up: the companion process then runs for it too.
+        self.scene_wanted = False
 
     # --------------------------------------------------------- settings
 
@@ -748,6 +809,7 @@ class DfrController:
             self._cache.pop("tool", None)
             self._cache.pop("system", None)
             self._cache.pop("quad_views", None)
+            self._cache.pop("steamvr_installed", None)
         self.tick()
 
     def retry_attach(self) -> None:
@@ -791,6 +853,17 @@ class DfrController:
 
     def status(self) -> Status:
         return self._status  # replaced whole by tick(); no lock, so the UI never waits on one
+
+    def running_game(self) -> str:
+        """The VR game running now, by name, or "": the SteamVR scene app (not SteamVR
+        Home or a tool), else an OpenXR app the layer reports on another runtime."""
+        scene = self._scene  # replaced whole, like _status
+        if is_game_key(scene.key):
+            return scene.name or scene.key
+        status = self._status
+        if status.game_key:
+            return status.game_name or status.game_key
+        return ""
 
     # --------------------------------------------------------- monitor
 
@@ -952,7 +1025,7 @@ class DfrController:
             "game": game,
             # Injection is Windows-only: elsewhere the panel has no foveated rendering part
             # (Linux shows OpenXR games in the app's own panel only).
-            "dfr_supported": status.state != UNSUPPORTED and self.registry is not None,
+            "dfr_supported": status.state != UNSUPPORTED and status.injection and self.registry is not None,
             "qualities": list(user_modes()),
             "note": {
                 NATIVE: tr("dfr.note_native"),
@@ -965,6 +1038,7 @@ class DfrController:
                 XR_QUAD_VIEWS_NO_GAZE: tr("dfr.note_xr_no_gaze"),
                 XR_GAME_GAZE: tr("dfr.note_native"),
                 XR_RUNTIME_GAZE: tr("dfr.note_xr_runtime_gaze"),
+                XR_DRIVER_GAZE: tr("dfr.note_native"),
                 XR_RESTART: tr("dfr.note_xr_restart"),
                 XR_NO_EYE_TRACKING: tr("dfr.note_none"),
             }.get(status.state, ""),
@@ -1147,7 +1221,7 @@ class DfrController:
     def _companion_for_dashboard(self) -> bool:
         """With DFR not usable (not set up, or not Windows) the companion process still
         runs for the dashboard panel, if that is on. Returns whether SteamVR runs."""
-        steamvr = self._dashboard_wanted() and bool(
+        steamvr = (self._dashboard_wanted() or self.scene_wanted) and bool(
             self._cached("steamvr", self.PROCESS_CHECK_S, self._steamvr_running)
         )
         self._ensure_monitor(steamvr)
@@ -1167,11 +1241,24 @@ class DfrController:
 
         return xr_apps.for_pid(self._xr_list(), pid) if pid else None
 
+    def _driver_feeds(self, app) -> bool:
+        """This game's runtime eye tracking is EyeTrackVR's: it runs on SteamVR, and
+        EyeTrackVR's SteamVR driver is registered there."""
+        from ovr import xr_apps, xr_runtime
+
+        if app.gaze_source != xr_apps.GAZE_RUNTIME or xr_runtime.kind_of(app.runtime) != xr_runtime.STEAMVR:
+            return False
+        try:
+            return bool(self._cached("driver", self.SYSTEM_CHECK_S, self._driver_registered))
+        except Exception:
+            logger.debug("Could not read SteamVR's driver list", exc_info=True)
+            return False
+
     def _xr_status(self, app, quad_views: bool, **kwargs) -> Status:
         """An OpenXR game seen only through the layer (no SteamVR game for it)."""
         gaze = bool(self._cached("xr_gaze", self.PROCESS_CHECK_S, self._xr_gaze_ready))
         return Status(
-            xr_state(app, quad_views, gaze),
+            xr_state(app, quad_views, gaze, driver_gaze=self._driver_feeds(app)),
             game_key=f"openxr:{app.exe_name or app.name}",
             game_name=app.name,
             method=METHOD_OPENXR,
@@ -1189,14 +1276,25 @@ class DfrController:
     def _evaluate(self) -> Status:
         if sys.platform != "win32" and self.registry is None:
             steamvr = self._companion_for_dashboard()
-            if not sys.platform.startswith("linux"):
-                return Status(UNSUPPORTED, steamvr=steamvr)
+            if not self._supported():  # a Steam Frame, macOS
+                return Status(UNSUPPORTED, steamvr=steamvr, injection=False)
             # Linux: OpenXR games only (no injection). Nothing to install, so quad_views=True.
+            # SteamVR is one runtime among several (Monado, WiVRn), so idle never asks for it.
             app = self._foreground_xr()
             if app is not None:
-                return self._xr_status(app, True, steamvr=steamvr)
-            return Status(NO_GAME if steamvr else STEAMVR_OFF, steamvr=steamvr)
+                return self._xr_status(app, True, steamvr=steamvr, injection=False)
+            return Status(NO_GAME, steamvr=steamvr, injection=False)
         tool_dir, missing = self._cached("tool", self.TOOL_CHECK_S, self._tool_state)
+        if not self._cached("steamvr_installed", self.SYSTEM_CHECK_S, self._steamvr_installed):
+            # No SteamVR on this PC, so no OpenVR games for PimaxMagic4All: OpenXR games on
+            # the active runtime (VDXR, Meta, WMR, Pimax...) only, and nothing to poll.
+            self._ensure_monitor(False)
+            self._apply_off(None)
+            quad_views = bool(self._cached("quad_views", self.SYSTEM_CHECK_S, self._quad_views_ok))
+            app = self._foreground_xr()
+            if app is not None:
+                return self._xr_status(app, quad_views, tool_dir=tool_dir, injection=False)
+            return Status(NO_GAME, tool_dir=tool_dir, quad_views=quad_views, injection=False)
         # One-time setup first. Until it is done nothing else runs: no SteamVR
         # polling and no monitor process for someone who doesn't use this.
         setup = None
@@ -1224,8 +1322,10 @@ class DfrController:
             app = self._foreground_xr()  # an OpenXR game on another runtime (VDXR, WMR...)
             if app is not None:
                 return self._xr_status(app, quad_views, tool_dir=tool_dir, steamvr=steamvr)
+            # With another OpenXR runtime active, the next game may never touch SteamVR.
+            elsewhere = steamvr or self._cached("other_runtime", self.SYSTEM_CHECK_S, self._other_runtime)
             return Status(
-                NO_GAME if steamvr else STEAMVR_OFF, tool_dir=tool_dir, steamvr=steamvr, quad_views=quad_views
+                NO_GAME if elsewhere else STEAMVR_OFF, tool_dir=tool_dir, steamvr=steamvr, quad_views=quad_views
             )
 
         game = self.game_settings(scene.key)
@@ -1254,7 +1354,8 @@ class DfrController:
             app = self._xr_app_for(process.pid)
             if app is not None:
                 gaze = bool(self._cached("xr_gaze", self.PROCESS_CHECK_S, self._xr_gaze_ready))
-                status.state, status.runtime = xr_state(app, quad_views, gaze, scene.key), app.runtime
+                status.runtime = app.runtime
+                status.state = xr_state(app, quad_views, gaze, scene.key, self._driver_feeds(app))
             else:
                 status.state = OPENXR if quad_views else NEEDS_QUAD_VIEWS
         elif status.method == METHOD_NONE:

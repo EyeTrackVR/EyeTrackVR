@@ -56,12 +56,22 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
-        val wanted = mutableListOf(Manifest.permission.CAMERA, USB_CAMERA)
+        val wanted = mutableListOf(Manifest.permission.CAMERA)
+        if (hasUsbCameraPermission) wanted += USB_CAMERA
         if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
         val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) TrackerService.start(this) else requestPermissions(missing.toTypedArray(), 1)
         show(if (settings.setupDone && settings.mode.isNotEmpty()) Screen.STATUS else Screen.MODE)
     }
+
+    /** Horizon OS (Quest) has its own permission for USB cameras; other headsets only know Android's. */
+    private val hasUsbCameraPermission: Boolean by lazy {
+        runCatching { packageManager.getPermissionInfo(USB_CAMERA, 0) }.isSuccess
+    }
+
+    private fun cameraBlocked(): Boolean =
+        checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            (hasUsbCameraPermission && checkSelfPermission(USB_CAMERA) != PackageManager.PERMISSION_GRANTED)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         // Started either way: serial trackers work without the camera permissions.
@@ -414,7 +424,7 @@ class MainActivity : Activity() {
                 val caption = when {
                     camera == null -> getString(R.string.camera_none)
                     s.cameraError(side) != null -> s.cameraError(side)
-                    fps <= 0f && camera.uvc && checkSelfPermission(USB_CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                    fps <= 0f && camera.uvc && cameraBlocked() ->
                         getString(R.string.camera_blocked)
                     fps <= 0f -> s.cameraStatus(side) ?: getString(R.string.camera_waiting)
                     else -> getString(R.string.camera_fps, camera.label, fps.toInt())
@@ -599,7 +609,7 @@ class MainActivity : Activity() {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-        // Horizon OS's permission for USB cameras; unknown (and so never granted) elsewhere.
+        // Horizon OS's permission for USB cameras; unknown elsewhere (see hasUsbCameraPermission).
         const val USB_CAMERA = "horizonos.permission.USB_CAMERA"
 
         // ui_theme.py DARK and sv_ttk's dark theme.

@@ -7,6 +7,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import time
 
 import pytest
@@ -29,7 +30,7 @@ from osc.gaze_shared_memory import (
 )
 from osc.osc_message import OSCMessage, OSCMessageType
 from tests import EyeInfoMock
-from tests.osc_helpers import collect_stray_garbage, isolate_gaze_outputs, running_manager, wait_until_sent
+from tests.osc_helpers import collect_stray_garbage, running_manager, wait_until_sent
 
 HEADER_PATH = os.path.join(os.path.dirname(__file__), "..", "native", "sdk", "eyetrackvr_gaze.h")
 
@@ -40,11 +41,10 @@ def _main_thread_gc():
 
 
 @pytest.fixture(autouse=True)
-def private_block(monkeypatch, tmp_path):
+def private_block(monkeypatch):
     """Never touch the block a running EyeTrackVR publishes. Where the OS has no
     supported clock (macOS) the writer is off in the app; the layout and seqlock
     rules are platform independent, so run them against a plain file there."""
-    isolate_gaze_outputs(monkeypatch, tmp_path)
     if shm_module.clock_id() is None:
         monkeypatch.setattr(shm_module, "clock_id", lambda: CLOCK_MONOTONIC_NS)
 
@@ -67,7 +67,7 @@ def _eye(pitch, yaw, openness=1.0):
 # ---------------------------------------------------------------- layout
 
 
-def test_layout_matches_c_header(tmp_path):
+def test_layout_matches_c_header():
     """Offsets in the Python writer agree with the struct in the C header."""
     with open(HEADER_PATH, encoding="utf-8") as f:
         header = f.read()
@@ -89,7 +89,7 @@ def test_layout_matches_c_header(tmp_path):
     assert 'L"Local\\\\EyeTrackVR.Gaze.v1"' in header
     assert '"/eyetrackvr_gaze_v1"' in header
     assert shm_module.POSIX_PATH != "/dev/shm/eyetrackvr_gaze_v1"  # fixture is active
-    assert shm_module.POSIX_PATH.startswith(str(tmp_path))
+    assert os.path.realpath(shm_module.POSIX_PATH).startswith(os.path.realpath(tempfile.gettempdir()))
     # header 16 + body 32 + 3 eyes * 32 + fov 12 + reserved 100
     assert 16 + 32 + 3 * 32 + 12 + 100 == shm_module.SIZE
 

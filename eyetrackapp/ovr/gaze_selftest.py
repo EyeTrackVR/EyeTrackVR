@@ -319,6 +319,12 @@ def quad_views_installed() -> bool | None:
     return quad_views.installed()
 
 
+def platform_supported() -> bool:
+    from ovr import foveation_support
+
+    return foveation_support.supported()
+
+
 def steamvr_running() -> bool:
     if sys.platform not in ("win32", "linux"):
         return False  # no SteamVR (and no openvr package) on macOS
@@ -629,6 +635,7 @@ class Probes:
     xr_runtime: Callable[[], object] = field(default_factory=lambda: _default_probe("xr_runtime_info"))
     xr_apps: Callable[[], list] = field(default_factory=lambda: _default_probe("xr_app_list"))
     quad_views: Callable[[], bool | None] = field(default_factory=lambda: _default_probe("quad_views_installed"))
+    supported: Callable[[], bool] = field(default_factory=lambda: _default_probe("platform_supported"))
     frozen: bool = field(default_factory=lambda: bool(getattr(sys, "frozen", False)))
 
 
@@ -740,9 +747,28 @@ def check_mutex(p: Probes) -> Check:
     )
 
 
-def check_driver(p: Probes) -> Check:
+def openxr_only_runtime(p: Probes) -> str:
+    """The active OpenXR runtime's name on a PC without SteamVR (VDXR, Meta, WMR, Monado,
+    WiVRn...), else "". There the OpenXR layer is the whole path and the SteamVR checks
+    don't apply."""
+    from ovr import xr_runtime
+
+    try:
+        if p.driver_state().paths_file is not None:
+            return ""
+        runtime = p.xr_runtime()
+    except Exception:
+        return ""
+    if runtime is None or not runtime.exists or runtime.kind == xr_runtime.STEAMVR:
+        return ""
+    return runtime.name
+
+
+def check_driver(p: Probes, openxr_only: str = "") -> Check:
     title = "SteamVR driver"
     s = p.driver_state()
+    if openxr_only:
+        return Check("driver", title, SKIP, f"SteamVR is not installed; {openxr_only} games use the OpenXR layer")
     if not (s.has_manifest and s.has_binary):
         missing = ", ".join(
             n for n, ok in (("driver.vrdrivermanifest", s.has_manifest), (s.binary_relpath, s.has_binary)) if not ok
@@ -804,10 +830,16 @@ def check_driver(p: Probes) -> Check:
     return Check("driver", title, PASS, f"registered: {s.expected_dir}")
 
 
-def check_layer(p: Probes) -> Check:
+def check_layer(p: Probes, openxr_only: str = "") -> Check:
     title = "OpenXR layer"
     s = p.layer_state()
-    only = "Only non-SteamVR OpenXR runtimes need it; it does not affect the SteamVR checks."
+    # A warning beside SteamVR; without SteamVR it is the only way gaze reaches a game.
+    level = FAIL if openxr_only else WARN
+    only = (
+        f"It is how gaze reaches games on {openxr_only}."
+        if openxr_only
+        else "Only non-SteamVR OpenXR runtimes need it; it does not affect the SteamVR checks."
+    )
     if not s.bundled:
         build = (
             "Reinstall EyeTrackVR."
@@ -815,20 +847,22 @@ def check_layer(p: Probes) -> Check:
             else "Build it: cmake -S native/openxr_layer -B build/openxr_layer && "
             "cmake --build build/openxr_layer --config Release, then restart EyeTrackVR."
         )
-        return Check("openxr_layer", title, WARN, f"layer not found at {s.expected_dir}", hint=f"{build} {only}")
+        return Check("openxr_layer", title, level, f"layer not found at {s.expected_dir}", hint=f"{build} {only}")
     if s.installed:
         return Check("openxr_layer", title, PASS, "installed as an implicit layer", "\n".join(s.entries))
     other = f" (registered elsewhere: {', '.join(s.entries)})" if s.entries else ""
     return Check(
         "openxr_layer",
         title,
-        WARN,
+        level,
         f"not installed for this install{other}",
         hint=f'Turn "Foveated rendering support" off and on again, or restart EyeTrackVR. {only}',
     )
 
 
-def check_steamvr_running(p: Probes) -> Check:
+def check_steamvr_running(p: Probes, openxr_only: str = "") -> Check:
+    if openxr_only:
+        return Check("steamvr", "SteamVR running", SKIP, f"SteamVR is not installed; {openxr_only} is the runtime")
     if p.steamvr_running():
         return Check("steamvr", "SteamVR running", PASS, "vrserver is running")
     return Check(
@@ -1089,14 +1123,24 @@ _XR_TEXT = {
     "xr_quad_views_no_gaze": (WARN, "Quad-Views-Foveated is set up, but no gaze is arriving"),
     "xr_game_gaze": (PASS, "the game reads EyeTrackVR's gaze itself"),
     "xr_runtime_gaze": (PASS, "uses the headset's own eye tracking (from the runtime)"),
+    "xr_driver_gaze": (PASS, "reads EyeTrackVR's gaze from SteamVR (EyeTrackVR's SteamVR driver)"),
     "xr_restart": (WARN, "started before gaze was on: restart the game"),
     "xr_no_eye_tracking": (PASS, "isn't reading EyeTrackVR's gaze"),
     "needs_quad_views": (WARN, "quad views game, but Quad-Views-Foveated is not installed"),
 }
 
 
-def check_xr_apps(p: Probes, gaze_ready: bool) -> Check:
-    from ovr import dfr
+def check_xr_apps(p: Probes, gaze_ready: bool, driver_ok: bool = False) -> Check:
+    from ovr import dfr, xr_apps, xr_runtime
+
+    def state_of(app) -> str:
+        # SteamVR's eye tracking is EyeTrackVR's while its driver is registered there.
+        driver_gaze = (
+            driver_ok
+            and app.gaze_source == xr_apps.GAZE_RUNTIME
+            and xr_runtime.kind_of(app.runtime) == xr_runtime.STEAMVR
+        )
+        return dfr.xr_state(app, quad_views is not False, gaze_ready, driver_gaze=driver_gaze)
 
     title = "OpenXR games"
     apps = p.xr_apps()
@@ -1111,18 +1155,14 @@ def check_xr_apps(p: Probes, gaze_ready: bool) -> Check:
     quad_views = p.quad_views()
     rows, worst = [], PASS
     for app in apps:
-        state = dfr.xr_state(app, quad_views is not False, gaze_ready)
+        state = state_of(app)
         status, text = _XR_TEXT.get(state, (PASS, state))
         if status == WARN:
             worst = WARN
         reads = f", gaze reads: QVF {app.qvf_gaze_reads}, game {app.app_gaze_reads}"
         where = ", ".join(x for x in (app.runtime, app.system, app.graphics) if x)
         rows.append(f"{app.name} (pid {app.pid}; {where}): {text}{reads}")
-    first = (
-        rows[0].split(" (pid", 1)[0]
-        + ": "
-        + _XR_TEXT.get(dfr.xr_state(apps[0], quad_views is not False, gaze_ready), (PASS, ""))[1]
-    )
+    first = rows[0].split(" (pid", 1)[0] + ": " + _XR_TEXT.get(state_of(apps[0]), (PASS, ""))[1]
     hint = ""
     if worst == WARN:
         hint = (
@@ -1135,8 +1175,20 @@ def check_xr_apps(p: Probes, gaze_ready: bool) -> Check:
 def run_checks(config, probes: Probes | None = None) -> list[Check]:
     """All checks in dependency order; a check whose prerequisite failed is skipped."""
     p = probes or Probes()
+    if not p.supported():
+        return [
+            Check(
+                "platform",
+                "This device",
+                SKIP,
+                "foveated rendering support is not available here, so EyeTrackVR publishes no gaze for VR",
+                hint="Nothing to check on this device: EyeTrackVR's SteamVR driver and OpenXR layer are for "
+                "Windows and Linux PCs. On a Steam Frame the headset's own eye tracking does this.",
+            )
+        ]
     done: dict[str, Check] = {}
     out: list[Check] = []
+    openxr_only = openxr_only_runtime(p)
 
     def run(check_id: str, title: str, requires: tuple[str, ...], fn) -> None:
         for dep in requires:
@@ -1157,9 +1209,9 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
     run("setting", "Setting", (), lambda: check_setting(config))
     run("publisher", "Publisher", ("setting",), lambda: check_publisher(p))
     run("mutex", "Publisher mutex", ("setting",), lambda: check_mutex(p))
-    run("driver", "SteamVR driver", ("setting",), lambda: check_driver(p))
-    run("openxr_layer", "OpenXR layer", ("setting",), lambda: check_layer(p))
-    run("steamvr", "SteamVR running", (), lambda: check_steamvr_running(p))
+    run("driver", "SteamVR driver", ("setting",), lambda: check_driver(p, openxr_only))
+    run("openxr_layer", "OpenXR layer", ("setting",), lambda: check_layer(p, openxr_only))
+    run("steamvr", "SteamVR running", (), lambda: check_steamvr_running(p, openxr_only))
     running = done["steamvr"].status == PASS
     run("vrserver_log", "SteamVR log", ("driver",), lambda: check_vrserver_log(p, running))
     probe: dict = {}
@@ -1175,7 +1227,8 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
     run("openxr_runtime", "OpenXR runtime", (), lambda: check_xr_runtime(p))
     run("quad_views", "Quad-Views-Foveated", (), lambda: check_quad_views(p))
     gaze_ready = done["publisher"].status == PASS
-    run("openxr_apps", "OpenXR games", ("setting",), lambda: check_xr_apps(p, gaze_ready))
+    driver_ok = done["driver"].status == PASS
+    run("openxr_apps", "OpenXR games", ("setting",), lambda: check_xr_apps(p, gaze_ready, driver_ok))
     return out
 
 
@@ -1184,6 +1237,8 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
 
 def next_steps(checks: list[Check]) -> str:
     """One paragraph: what to do about the first failure (or warning)."""
+    if len(checks) == 1 and checks[0].id == "platform":
+        return checks[0].hint
     failed = next((c for c in checks if c.status == FAIL), None)
     if failed is not None:
         return f"First failure: {failed.title}. " + (failed.hint or failed.message)
@@ -1191,6 +1246,14 @@ def next_steps(checks: list[Check]) -> str:
     if warned:
         first = warned[0]
         return f"Nothing failed. First warning: {first.title}. " + (first.hint or first.message)
+    by_id = {c.id: c for c in checks}
+    if "steamvr" in by_id and by_id["steamvr"].status == SKIP and by_id["steamvr"].message.startswith("SteamVR is not"):
+        if "openxr_apps" in by_id and by_id["openxr_apps"].status == PASS:
+            return "Nothing failed: EyeTrackVR publishes fresh gaze and the OpenXR layer serves it to your game."
+        return (
+            "Nothing failed. SteamVR is not installed, so only the OpenXR path was checked: EyeTrackVR's OpenXR "
+            "layer is installed. Start an OpenXR game while EyeTrackVR tracks and run this again to see what it gets."
+        )
     if any(c.status == SKIP for c in checks if c.id in ("openvr_hmd", "openvr_foveation")):
         return "Nothing failed, but the SteamVR checks were skipped. Run this again with SteamVR running."
     return (

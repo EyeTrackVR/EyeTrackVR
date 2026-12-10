@@ -221,7 +221,7 @@ def test_http_serves_host_info_tree_attributes_and_404_on_loopback_only(monkeypa
     finally:
         advertiser.stop()
     with pytest.raises(OSError):
-        urllib.request.urlopen(f"http://{LOCALHOST}:{advertiser.http_port}/", timeout=2)
+        urllib.request.urlopen(f"http://{LOCALHOST}:{advertiser.http_port}/", timeout=0.25)
 
 
 # ------------------------------------------------------------- real multicast

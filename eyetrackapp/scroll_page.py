@@ -36,9 +36,17 @@ class ScrollPage(ttk.Frame):
         self.canvas.pack(side="left", fill="both", expand=True)
         self._asked_width = None
         self._pixels_owed = 0
-        self.body = ttk.Frame(self.canvas)
-        self._window = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
-        self.body.bind("<Configure>", self._sync, add="+")
+        # The canvas shows a holder as tall as its content asks, and never
+        # shorter than the page (the row's minsize): its height then follows the
+        # content, so content that grows or shrinks later (a section shown, text
+        # wrapping) reaches _sync. A fixed height would hide those changes.
+        self._holder = ttk.Frame(self.canvas)
+        self._holder.columnconfigure(0, weight=1)
+        self._holder.rowconfigure(0, weight=1)
+        self.body = ttk.Frame(self._holder)
+        self.body.grid(row=0, column=0, sticky="nsew")
+        self._window = self.canvas.create_window(0, 0, window=self._holder, anchor="nw")
+        self._holder.bind("<Configure>", self._sync, add="+")
         self.canvas.bind("<Configure>", self._sync, add="+")
         _install_wheel(self.winfo_toplevel())
 
@@ -57,9 +65,9 @@ class ScrollPage(ttk.Frame):
                 self.canvas.configure(width=need_w)
             if width <= 1 or height <= 1:
                 return
-            full = max(height, need_h)
-            self.canvas.itemconfigure(self._window, width=width, height=full)
-            self.canvas.configure(scrollregion=(0, 0, width, full))
+            self._holder.rowconfigure(0, minsize=height)
+            self.canvas.itemconfigure(self._window, width=width)
+            self.canvas.configure(scrollregion=(0, 0, width, max(height, need_h)))
             overflow = need_h > height
             if overflow and not self.overflowing:
                 self.scrollbar.pack(side="right", fill="y", before=self.canvas)

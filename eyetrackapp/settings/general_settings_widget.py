@@ -37,11 +37,14 @@ from settings.modules.osc_settings_module import OSCSettingsModule
 
 class SettingsWidget(BaseSettingsWidget):
     def __init__(self, widget_id: EyeId, main_config: EyeTrackConfig):
+        from ovr import foveation_support
+
         settings_modules = [
             GeneralSettingsModule,
             OneEuroSettingsModule,
             OSCSettingsModule,
-            FoveationSettingsModule,
+            # Left out where it can do nothing (a Steam Frame, macOS).
+            *([FoveationSettingsModule] if foveation_support.supported() else []),
             AdvancedOSCSettingsModule,
         ]
         super().__init__(widget_id, main_config, settings_modules)

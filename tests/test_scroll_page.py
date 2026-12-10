@@ -57,6 +57,28 @@ def test_a_tall_page_scrolls_and_stops_when_the_window_grows(root):
     assert page.canvas.yview()[0] == 0.0  # back to the top
 
 
+def test_content_that_grows_after_the_page_is_up_starts_scrolling(root):
+    # The Advanced page swaps its short first-open notice for the settings, and
+    # wrapped text gets taller once the page has its width.
+    from tkinter import ttk
+
+    root.geometry("400x200")
+    page = _page(root, 100)
+    _settle(root)
+    assert not page.overflowing
+    more = ttk.Frame(page.body, width=300, height=500)
+    more.pack()
+    _settle(root)
+    assert page.overflowing
+    page.scroll(5)
+    assert page.canvas.yview()[0] > 0.0
+    more.destroy()
+    _settle(root)
+    assert not page.overflowing
+    assert page.canvas.yview()[0] == 0.0
+    assert page.body.winfo_height() == page.canvas.winfo_height()
+
+
 def test_the_page_asks_for_its_contents_width_but_not_its_height(root):
     # The window sizes itself to the widest page; the window's height decides
     # how much shows, so the bottom bar is never pushed out of view.

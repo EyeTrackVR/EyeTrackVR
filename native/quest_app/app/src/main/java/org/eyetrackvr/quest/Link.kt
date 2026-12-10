@@ -100,7 +100,7 @@ class PcLink(
                 pcs[name] = Pc(name, packet.address, System.currentTimeMillis())
                 val reply = JSONObject()
                     .put("etvr", "quest")
-                    .put("name", Build.MODEL ?: "Quest")
+                    .put("name", Build.MODEL ?: "Headset")
                     .put("mode", mode())
                     .put("stream", STREAM_PORT)
                     .put("eyes", JSONArray(eyes()))

@@ -14,11 +14,17 @@ import next_stereo_model
 from eye import EyeId
 from next_model import MODEL_SIZES, NEXT_cls, compose_variant
 from next_stereo_model import NEXT_Stereo_cls, StereoNextCoordinator, _Frame, stereo_model_file
-from tests.next_stubs import IdentityFilter, StaticSession, stereo_runner
+from tests.next_stubs import IdentityFilter, StaticSession, onnx_sessions_loaded_once, stereo_runner
 
 # Every shipped headset x model size, so each export is held to the same contract.
 HYBRID_VARIANTS = tuple(compose_variant(hmd, size) for hmd in ("ETVR", "BSB", "PSVR") for size in MODEL_SIZES)
 BOTH = {EyeId.LEFT: True, EyeId.RIGHT: True}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _each_export_loaded_once():
+    with onnx_sessions_loaded_once():
+        yield
 
 
 @pytest.fixture(params=HYBRID_VARIANTS)

@@ -64,7 +64,17 @@ def tool(tmp_path):
 
 
 def make(
-    tool_dir, *, steamvr=True, dfr_ui=False, system_ok=True, gaze=True, loads=True, registry=None, quad_views=True
+    tool_dir,
+    *,
+    steamvr=True,
+    dfr_ui=False,
+    system_ok=True,
+    gaze=True,
+    loads=True,
+    registry=None,
+    quad_views=True,
+    steamvr_installed=True,
+    other_runtime=False,
 ):
     """``loads``: what the game's module list says after MagicAttach ran. True: the DLLs
     load at once, False: not until the test adds the pid to ``c.injected``, None: the
@@ -97,7 +107,13 @@ def make(
         quad_views_ok=lambda: c.quad_views,
         xr_apps=lambda: c.xr,
         xr_gaze_ready=lambda: c.gaze,
+        supported=lambda: c.supported,
+        steamvr_installed=lambda: c.steamvr_installed,
+        other_runtime=lambda: c.other_runtime,
+        driver_registered=lambda: c.driver,
     )
+    c.supported, c.steamvr_installed, c.other_runtime = True, steamvr_installed, other_runtime
+    c.driver = False  # EyeTrackVR's SteamVR driver is registered with SteamVR
     c.quad_views = quad_views
     c.xr = []  # the OpenXR layer's reports (ovr/xr_apps.py)
     c.modules = {"d3d11.dll", "openvr_api.dll"}  # a Direct3D 11 OpenVR game
@@ -616,6 +632,7 @@ def test_setup_runs_only_the_steps_that_are_missing(tool, tmp_path):
             steamvr_running=lambda: steamvr,
             quad_views_installed=lambda: True,
             download_quad_views=lambda: pytest.fail("must not download"),
+            steamvr_installed=lambda: True,
         )
 
     c, _ = make(tmp_path / "missing", system_ok=False)
@@ -656,6 +673,7 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
             steamvr_running=lambda: False,
             quad_views_installed=lambda: state["qv"],
             download_quad_views=download_quad_views,
+            steamvr_installed=lambda: True,
         )
 
     msi = tmp_path / "qv.msi"
@@ -863,8 +881,14 @@ def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
 
     # The real strings: a state without one raises KeyError instead of showing its key.
     with open(LANG_EN, "rb") as file:
-        strings = tomllib.load(file)["dfr"]
-    monkeypatch.setattr(dfr_panel, "tr", lambda key, **fmt: strings[key.split(".")[1]].format(**fmt))
+        tables = tomllib.load(file)
+    strings = tables["dfr"]
+
+    def tr(key, **fmt):
+        table, name = key.split(".")
+        return tables[table][name].format(**fmt)
+
+    monkeypatch.setattr(dfr_panel, "tr", tr)
     for reason in ("DOWNLOAD_FAILED", "BAD_DOWNLOAD", "WRITE_FAILED", "STEAMVR_RUNNING", "SYSTEM_FILES_FAILED"):
         assert "setup_" + getattr(dfr_setup, reason) in strings
 
@@ -996,3 +1020,164 @@ def test_quad_views_settings_ask_only_before_replacing_the_users_own(tmp_path):
     assert not quad_views.apply_settings(ask(False), path) and asked == [False]
     assert path.read_text(encoding="utf-8") == "peripheral_multiplier=0.3\n"
     assert quad_views.apply_settings(ask(True), path) and path.read_text(encoding="utf-8") == quad_views.SETTINGS
+
+
+# ------------------------------------------------------------------ without SteamVR, Linux, Steam Frame
+
+
+def test_without_steamvr_only_openxr_games_count(tmp_path):
+    # A PC that never ran SteamVR (VDXR, Meta, WMR...): no OpenVR games, so PimaxMagic4All
+    # is not asked for, nothing is polled, and OpenXR games show as they are.
+    c, attaches = make(tmp_path / "missing", steamvr_installed=False, quad_views=False)
+    c._steamvr_running = lambda: pytest.fail("no SteamVR to look for")
+    st = c.tick()
+    assert (st.state, st.injection, st.quad_views) == (dfr.NO_GAME, False, False)  # Set up adds Quad-Views-Foveated
+    c.quad_views = True
+    assert c.tick().state == dfr.NO_GAME
+    c.xr = [xr_app(qvf=True, qvf_gaze_reads=5, gaze_ago_ms=100)]
+    st = c.tick()
+    assert (st.state, st.setup_needed, st.injection) == (dfr.XR_QUAD_VIEWS, False, False)
+    assert attaches == [] and c.registry.values == {}
+    # SteamVR installed later: PimaxMagic4All's setup is offered again.
+    c.steamvr_installed, c.xr = True, []
+    c._steamvr_running = lambda: False
+    assert c.tick().state == dfr.TOOL_MISSING
+
+
+def test_idle_does_not_ask_for_steamvr_while_another_runtime_is_active(tool):
+    c, _ = make(tool, steamvr=False, other_runtime=True)
+    assert c.tick().state == dfr.NO_GAME  # "Start a game", not "Start SteamVR"
+    c.other_runtime = False
+    assert c.tick().state == dfr.STEAMVR_OFF
+
+
+@pytest.mark.parametrize(
+    "report, driver, gaze, expected",
+    [
+        # SteamVR's eye tracking is EyeTrackVR's while its driver is registered there...
+        (dict(), True, True, dfr.XR_DRIVER_GAZE),
+        (dict(), False, True, dfr.XR_RUNTIME_GAZE),  # ...else it is the headset's own
+        # The layer can't count reads it passes through: Quad-Views-Foveated having set up is the sign.
+        (dict(qvf=True), True, True, dfr.XR_QUAD_VIEWS),
+        (dict(qvf=True), True, False, dfr.XR_QUAD_VIEWS_NO_GAZE),
+        (dict(qvf=True), False, False, dfr.XR_QUAD_VIEWS),
+        (dict(runtime="VirtualDesktopXR"), True, True, dfr.XR_RUNTIME_GAZE),  # a Quest Pro on VDXR
+    ],
+)
+def test_openxr_game_on_steamvr_reads_gaze_through_the_driver(tool, report, driver, gaze, expected):
+    c, _ = make(tool, gaze=gaze)
+    c.driver = driver
+    c.xr = [xr_app(pid=100, **{"runtime": "SteamVR/OpenXR", "gaze_source": "runtime", **report})]
+    scene(c, 100)
+    assert c.tick().state == expected
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_linux_shows_openxr_games_and_never_asks_for_steamvr(tool, monkeypatch, dashboard):
+    c, attaches = make(tool, steamvr=dashboard)
+    c.config.settings.gui_vr_dashboard = dashboard
+    c.registry = None
+    monkeypatch.setattr(dfr.sys, "platform", "linux")
+    st = c.tick()
+    assert (st.state, st.injection, st.steamvr) == (dfr.NO_GAME, False, dashboard)  # Monado, WiVRn or SteamVR
+    c.xr = [xr_app(runtime="Monado", graphics="vulkan", app_gaze_reads=4, gaze_ago_ms=100)]
+    st = c.tick()
+    assert (st.state, st.xr_only, st.quad_views, st.injection) == (dfr.XR_GAME_GAZE, True, True, False)
+    assert attaches == []
+
+
+def test_steam_frame_has_no_foveated_rendering(tool, monkeypatch):
+    c, _ = make(tool)
+    c.registry = None
+    c.supported = False  # ovr/foveation_support.py
+    monkeypatch.setattr(dfr.sys, "platform", "linux")
+    c.xr = [xr_app()]  # even a report would not be shown
+    st = c.tick()
+    assert (st.state, st.injection) == (dfr.UNSUPPORTED, False)
+    assert c.dashboard_state(st)["dfr_supported"] is False
+
+
+def test_setup_without_steamvr_installs_quad_views_only(tmp_path):
+    steps, installs = [], []
+    state = {"qv": False, "works": True}
+
+    def install(tool_dir, msi):
+        installs.append((tool_dir, msi))
+        state["qv"] = state["works"]
+        return True
+
+    def run(c, download_quad_views=lambda: tmp_path / "qvf.msi"):
+        return dfr_setup.run(
+            c,
+            steps.append,
+            download=lambda: pytest.fail("PimaxMagic4All has no games to work in"),
+            install=install,
+            installed=lambda d: pytest.fail("no system files to check"),
+            present=lambda: False,
+            steamvr_running=lambda: False,
+            quad_views_installed=lambda: state["qv"],
+            download_quad_views=download_quad_views,
+            steamvr_installed=lambda: False,
+        )
+
+    c, _ = make(tmp_path / "missing", steamvr_installed=False)
+    c.config.settings.gui_dfr_tool_dir = "C:\\chosen"
+    assert run(c) == "" and steps == ["download_quad_views", "system_files"]
+    assert installs == [(None, tmp_path / "qvf.msi")]
+    dfr_setup.finish(c, "")
+    assert c.config.settings.gui_dfr_tool_dir == "C:\\chosen"  # nothing was set up to replace it
+    steps.clear()
+    assert run(c, lambda: pytest.fail("already installed")) == "" and steps == []
+
+    # Alone, its failure is the setup's failure.
+    state.update(qv=False, works=False)
+    with pytest.raises(dfr_setup.SetupError) as error:
+        run(c)
+    assert error.value.reason == dfr_setup.SYSTEM_FILES_FAILED  # the prompt was declined
+
+    def offline():
+        raise OSError("offline")
+
+    with pytest.raises(dfr_setup.SetupError) as error:
+        run(c, offline)
+    assert error.value.reason == dfr_setup.DOWNLOAD_FAILED
+
+    def tampered():
+        raise ValueError("checksum")
+
+    with pytest.raises(dfr_setup.SetupError) as error:
+        run(c, tampered)
+    assert error.value.reason == dfr_setup.BAD_DOWNLOAD
+
+
+def test_panel_hides_the_automatic_switch_without_pimaxmagic4all(monkeypatch, tk_root):  # noqa: F811
+    from settings import dfr_panel
+
+    monkeypatch.setattr(dfr_panel.sys, "platform", "win32")
+    status = dfr.Status(dfr.NO_GAME, quad_views=False, injection=False)
+    controller = types.SimpleNamespace(status=lambda: status, tool_dir=lambda: "")
+    config = types.SimpleNamespace(settings=types.SimpleNamespace(gui_foveation_gaze=True))
+    panel = dfr_panel.DfrPanel(controller, config)
+    panel.build(tk_root)
+    panel._refresh()
+    assert panel.auto_cb.winfo_manager() != "pack"
+    assert panel.setup_btn.winfo_manager() == "pack"  # Quad-Views-Foveated is still worth adding
+    assert dfr_panel.tr("dfr.quad_views_missing") in panel.status_label.cget("text")
+    status.injection = True
+    panel._refresh()
+    assert panel.auto_cb.winfo_manager() == "pack"
+
+
+def test_idle_panel_on_linux_says_what_follows_the_eyes(monkeypatch, tk_root):  # noqa: F811
+    from settings import dfr_panel
+
+    monkeypatch.setattr(dfr_panel.sys, "platform", "linux")
+    status = dfr.Status(dfr.NO_GAME, injection=False)
+    controller = types.SimpleNamespace(status=lambda: status, tool_dir=lambda: "")
+    config = types.SimpleNamespace(settings=types.SimpleNamespace(gui_foveation_gaze=True))
+    panel = dfr_panel.DfrPanel(controller, config)
+    panel.build(tk_root)
+    panel._refresh()
+    text = panel.status_label.cget("text")
+    assert dfr_panel.tr("wizard.foveation_linux_hint") in text and dfr_panel.tr("dfr.state_no_game") in text
+    assert panel.setup_btn.winfo_manager() != "pack" and panel.auto_cb.winfo_manager() != "pack"

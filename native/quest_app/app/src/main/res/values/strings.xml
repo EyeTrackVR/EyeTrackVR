@@ -14,21 +14,21 @@
     <string name="mode_title">Your setup</string>
     <string name="mode_intro">Where should eye tracking run?</string>
     <string name="mode_stream">PC VR, PC tracks</string>
-    <string name="mode_stream_desc">This Quest sends the camera pictures to EyeTrackVR on your PC.</string>
-    <string name="mode_pc">PC VR, Quest tracks</string>
-    <string name="mode_pc_desc">This Quest tracks your eyes and sends the result to EyeTrackVR on your PC. Uses less Wi-Fi.</string>
-    <string name="mode_standalone">Quest only</string>
-    <string name="mode_standalone_desc">This Quest tracks your eyes for VRChat on this headset. No PC.</string>
+    <string name="mode_stream_desc">This headset sends the camera pictures to EyeTrackVR on your PC.</string>
+    <string name="mode_pc">PC VR, headset tracks</string>
+    <string name="mode_pc_desc">This headset tracks your eyes and sends the result to EyeTrackVR on your PC. Uses less Wi-Fi.</string>
+    <string name="mode_standalone">Headset only</string>
+    <string name="mode_standalone_desc">This headset tracks your eyes for VRChat on it. No PC.</string>
 
     <string name="cameras_title">Connect your cameras</string>
-    <string name="cameras_intro_stream">Plug your cameras into this Quest and choose the camera of each eye. One camera is enough: leave the other eye without one.</string>
-    <string name="cameras_intro_track">Plug your cameras into this Quest and choose the camera of each eye, eyebrows at the top. One camera is enough: leave the other eye without one.</string>
+    <string name="cameras_intro_stream">Plug your cameras into this headset and choose the camera of each eye. One camera is enough: leave the other eye without one.</string>
+    <string name="cameras_intro_track">Plug your cameras into this headset and choose the camera of each eye, eyebrows at the top. One camera is enough: leave the other eye without one.</string>
     <string name="camera_left">Left eye</string>
     <string name="camera_right">Right eye</string>
     <string name="camera_none">No camera</string>
     <string name="camera_choice_none">No camera</string>
     <string name="camera_waiting">Starting…</string>
-    <string name="camera_blocked">Blocked. Allow it in Settings → Privacy &amp; safety → App permissions → Connected cameras.</string>
+    <string name="camera_blocked">Blocked. Allow this app to use connected (USB) cameras in the headset\'s Settings. On a Quest: Privacy &amp; safety → App permissions → Connected cameras.</string>
     <string name="camera_fps">%1$s · %2$d fps</string>
     <string name="swap">Swap</string>
     <string name="rotate">Rotate</string>
@@ -48,9 +48,9 @@
 
     <string name="status_no_cameras">No camera pictures: check the cameras in the setup wizard</string>
     <string name="status_stream">Streaming to your PC</string>
-    <string name="status_stream_hint">On the PC: Setup wizard → Rescan, then choose questcam://left and questcam://right (one eye: only that one).</string>
+    <string name="status_stream_hint">On the PC: Setup wizard → Rescan, then choose hmdcam://left and hmdcam://right (one eye: only that one).</string>
     <string name="status_pc_waiting">Waiting for %1$s</string>
-    <string name="status_pc_hint">On the PC: Setup wizard → Rescan, choose quest://left and quest://right (one eye: only that one), and select the NEXT tracker.</string>
+    <string name="status_pc_hint">On the PC: Setup wizard → Rescan, choose hmd://left and hmd://right (one eye: only that one), and select the NEXT tracker.</string>
     <string name="status_pc_sending">Tracking for %1$s</string>
     <string name="status_pc_sending_hint">Calibrate on the PC: Start Calibration in EyeTrackVR.</string>
     <string name="status_standalone">Sending to VRChat on this headset</string>

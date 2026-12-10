@@ -373,9 +373,10 @@ class OSCManager:
         """While foveation gaze is on, register EyeTrackVR's SteamVR driver and install its OpenXR
         layer; remove both otherwise. Off the caller's thread: it touches SteamVR's config file
         and the OpenXR layer registry / folder."""
-        from ovr import openxr_layer_registration, steamvr_driver_registration
+        from ovr import foveation_support, openxr_layer_registration, steamvr_driver_registration
 
-        enabled = bool(self.settings.gui_foveation_gaze)
+        # Off where it can't work (a Steam Frame): that also clears a registration left behind.
+        enabled = foveation_support.enabled(self.settings)
 
         def sync():
             steamvr_driver_registration.sync_quietly(enabled)
@@ -510,7 +511,9 @@ class OSCSender:
 
         # Foveated rendering tools (PimaxMagic4All) read gaze on this PC,
         # independent of the VRChat output mode above.
-        use_foveation = bool(self.config.gui_foveation_gaze)
+        from ovr import foveation_support
+
+        use_foveation = foveation_support.enabled(self.config)
         if use_foveation:
             self.foveation_client = self._make_client("Foveation gaze", FOVEATION_HOST, FOVEATION_PORT)
             if self.foveation_client is None:

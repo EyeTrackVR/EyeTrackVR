@@ -23,7 +23,6 @@ from tests.osc_helpers import (
     collect_stray_garbage,
     drain,
     eye_msg,
-    isolate_gaze_outputs,
     no_pyvrcft_discovery,
     receive_until,
     run_messages,
@@ -44,11 +43,6 @@ PITCH_YAW = "/tracking/eye/LeftRightPitchYaw"
 @pytest.fixture(autouse=True, scope="module")
 def _main_thread_gc():
     collect_stray_garbage()
-
-
-@pytest.fixture(autouse=True)
-def _private_gaze_outputs(monkeypatch, tmp_path):
-    isolate_gaze_outputs(monkeypatch, tmp_path)
 
 
 def _sent(main_config, mode, display, messages, *, falloff=False, invert=False):

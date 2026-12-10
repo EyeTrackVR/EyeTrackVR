@@ -225,6 +225,7 @@ def probes(tmp_path):
         xr_runtime=lambda: xr_runtime.Runtime("C:\\VD\\virtualdesktop-openxr.json", "VDXR", xr_runtime.VDXR),
         xr_apps=lambda: [_xr_game()],
         quad_views=lambda: True,
+        supported=lambda: True,
         frozen=True,
     )
     p.calls = calls
@@ -704,3 +705,58 @@ def test_openxr_checks_without_runtime_game_or_quad_views(probes):
     checks = _by_id(st.run_checks(ON, probes))
     assert [checks[c].status for c in ("openxr_runtime", "quad_views", "openxr_apps")] == [SKIP, SKIP, SKIP]
     assert st.next_steps(list(checks.values())).startswith("Every link works")
+
+
+# ------------------------------------------------------------------ without SteamVR, Steam Frame
+
+
+def _no_steamvr(probes, tmp_path):
+    probes.driver_state = lambda: _driver_state(tmp_path, paths_file=None, registered=None)
+    probes.steamvr_running = lambda: False
+
+
+def test_without_steamvr_the_openxr_layer_is_the_whole_path(probes, tmp_path):
+    # VDXR on a PC that never ran SteamVR: nothing about SteamVR is a failure.
+    _no_steamvr(probes, tmp_path)
+    checks = st.run_checks(ON, probes)
+    by_id = _by_id(checks)
+    steamvr_checks = ("driver", "steamvr", "vrserver_log", "openvr_hmd", "openvr_foveation")
+    assert [by_id[c].status for c in steamvr_checks] == [SKIP] * 5
+    assert "VDXR" in by_id["driver"].message and probes.calls.openvr == 0
+    assert [by_id[c].status for c in ("publisher", "openxr_layer", "openxr_runtime", "openxr_apps")] == [PASS] * 4
+    assert st.next_steps(checks).startswith("Nothing failed: EyeTrackVR publishes fresh gaze and the OpenXR layer")
+
+    probes.xr_apps = lambda: []
+    assert "Start an OpenXR game" in st.next_steps(st.run_checks(ON, probes))
+
+    # There the layer is no longer "a warning only".
+    probes.layer_state = lambda: st.LayerState(tmp_path, True, False)
+    checks = st.run_checks(ON, probes)
+    assert _by_id(checks)["openxr_layer"].status == FAIL
+    steps = st.next_steps(checks)
+    assert steps.startswith("First failure: OpenXR layer.") and "games on VDXR" in steps
+
+
+def test_without_steamvr_or_another_runtime_steamvr_is_still_what_is_missing(probes, tmp_path):
+    _no_steamvr(probes, tmp_path)
+    probes.xr_runtime = lambda: None
+    probes.xr_apps = lambda: []
+    checks = st.run_checks(ON, probes)
+    assert _by_id(checks)["driver"].status == FAIL and "never run" in _by_id(checks)["driver"].message
+    assert st.next_steps(checks).startswith("First failure: SteamVR driver. Install SteamVR")
+
+
+def test_openxr_game_on_steamvr_is_credited_to_the_driver(probes, tmp_path):
+    probes.xr_apps = lambda: [_xr_game(runtime="SteamVR/OpenXR", gaze_source="runtime", qvf=False, qvf_gaze_reads=0)]
+    assert "EyeTrackVR's SteamVR driver" in _by_id(st.run_checks(ON, probes))["openxr_apps"].message
+    probes.driver_state = lambda: _driver_state(tmp_path, registered=[])  # not ours: the headset's own tracker
+    assert "headset's own eye tracking" in _by_id(st.run_checks(ON, probes))["openxr_apps"].message
+
+
+def test_unsupported_device_gets_one_line_and_no_failure(probes):
+    probes.supported = lambda: False  # a Steam Frame
+    probes.read_gaze = lambda: pytest.fail("nothing to probe")
+    checks = st.run_checks(ON, probes)
+    assert [(c.id, c.status) for c in checks] == [("platform", SKIP)]
+    report = st.format_report(checks)
+    assert "not available here" in report and "Steam Frame" in report and "Every link works" not in report

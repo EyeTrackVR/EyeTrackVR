@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from ovr import dfr, quad_views
+from ovr import dfr, foveation_support, quad_views
 
 logger = logging.getLogger(__name__)
 
@@ -135,17 +135,24 @@ def run(
     steamvr_running=dfr._vrserver_running,
     quad_views_installed=quad_views.installed,
     download_quad_views=quad_views.download,
+    steamvr_installed=foveation_support.steamvr_installed,
 ) -> str:
     """Everything between "nothing installed" and "ready": download PimaxMagic4All if no
     complete copy is around and Quad-Views-Foveated if it is not installed, then install
     the System32 files and Quad-Views-Foveated in one elevated step. Returns the folder
     that is now set up; raises SetupError for PimaxMagic4All only. Quad-Views-Foveated is
     best effort (it only matters for OpenXR games): check quad_views.installed() after.
+
+    On a PC without SteamVR there are no OpenVR games for PimaxMagic4All, so it is left
+    out: only Quad-Views-Foveated is installed, its failure is then the SetupError, and
+    "" is returned.
+
     ``progress`` gets "download" / "download_quad_views" / "system_files" as each step
     starts. Blocking, and it changes no settings: call it off the UI thread, then hand
     the result to ``finish`` on the UI thread."""
-    tool_dir = controller.tool_dir()
-    if dfr.tool_missing_files(tool_dir):
+    pimax = bool(steamvr_installed())
+    tool_dir = controller.tool_dir() if pimax else ""
+    if pimax and dfr.tool_missing_files(tool_dir):
         progress("download")
         tool_dir = str(download())
     msi = None
@@ -155,7 +162,9 @@ def run(
             msi = download_quad_views()
         except Exception as e:
             logger.warning("DFR: Quad-Views-Foveated could not be downloaded (%s)", e)
-    need_system_files = not installed(tool_dir)
+            if not pimax:
+                raise SetupError(BAD_DOWNLOAD if isinstance(e, ValueError) else DOWNLOAD_FAILED, str(e)) from e
+    need_system_files = pimax and not installed(tool_dir)
     if need_system_files and present() and steamvr_running():
         raise SetupError(STEAMVR_RUNNING)
     if need_system_files or msi is not None:
@@ -163,7 +172,10 @@ def run(
         if not install(tool_dir if need_system_files else None, msi) and need_system_files:
             raise SetupError(SYSTEM_FILES_FAILED)
     if msi is not None:
-        logger.info("DFR: Quad-Views-Foveated %s", "installed" if quad_views_installed() else "not installed")
+        added = quad_views_installed()
+        logger.info("DFR: Quad-Views-Foveated %s", "installed" if added else "not installed")
+        if not pimax and not added:
+            raise SetupError(SYSTEM_FILES_FAILED)  # the Windows prompt was declined, or the MSI failed
     return tool_dir
 
 
@@ -175,9 +187,9 @@ def apply_quad_views_settings(ask) -> None:
 
 
 def finish(controller: dfr.DfrController, tool_dir: str) -> None:
-    """Make the controller use the folder ``run`` set up."""
+    """Make the controller use the folder ``run`` set up ("": PimaxMagic4All was left out)."""
     chosen = str(getattr(controller.settings, "gui_dfr_tool_dir", "") or "")
-    if chosen and os.path.normcase(chosen) != os.path.normcase(tool_dir):
+    if tool_dir and chosen and os.path.normcase(chosen) != os.path.normcase(tool_dir):
         controller.set_tool_dir("")  # an incomplete chosen folder would hide the downloaded copy
     else:
         controller.recheck_setup()

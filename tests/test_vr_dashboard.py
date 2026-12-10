@@ -369,6 +369,11 @@ def controller(tmp_path, dashboard=True, complete=True):
         is_active=lambda pid: True,
         modules=lambda pid: {"d3d11.dll", "openvr_api.dll"},
         xr_apps=lambda: [],
+        # Never the real check: under a patched sys.platform it would ask the platform
+        # module what this machine is, which caches the patched answer for the whole run.
+        supported=lambda: True,
+        steamvr_installed=lambda: True,
+        other_runtime=lambda: False,
     )
     c.monitors = []
     c._ensure_monitor = c.monitors.append
@@ -416,6 +421,10 @@ def test_other_platforms_get_the_panel_without_foveated_rendering(tmp_path, monk
     monkeypatch.setattr(dfr.sys, "platform", "linux")
     # Linux shows OpenXR games (ovr/xr_apps.py), but has no injection switch for the dashboard.
     assert c.tick().state == dfr.NO_GAME and c.monitors[-1] is True
+    assert c._monitor_socket.lines[-1]["dfr_supported"] is False
+    # A Steam Frame: no foveated rendering at all, but recenter and calibrate still work.
+    c._supported = lambda: False
+    assert c.tick().state == dfr.UNSUPPORTED and c.monitors[-1] is True
     assert c._monitor_socket.lines[-1]["dfr_supported"] is False
 
 

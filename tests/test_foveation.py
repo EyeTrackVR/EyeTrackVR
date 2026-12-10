@@ -16,7 +16,6 @@ from pyvrcft import osc as pyosc
 from tests.osc_helpers import (
     collect_stray_garbage,
     eye_msg,
-    isolate_gaze_outputs,
     run_messages,
     running_manager,
     use_free_ports,
@@ -30,11 +29,6 @@ WIRE = foveation_module.pm4a_wire_angles  # what PimaxMagic4All needs for a gaze
 @pytest.fixture(autouse=True, scope="module")
 def _main_thread_gc():
     collect_stray_garbage()
-
-
-@pytest.fixture(autouse=True)
-def _private_gaze_outputs(monkeypatch, tmp_path):
-    isolate_gaze_outputs(monkeypatch, tmp_path)
 
 
 def _eye_msg(eye_id=EyeId.RIGHT, **kw):

@@ -422,7 +422,8 @@ class AppAdapter:
         self.app.show_page("tracking")
 
     # Foveated rendering: the "Foveated rendering support" setting, and on Windows the
-    # one-time install of PimaxMagic4All and Quad-Views-Foveated (ovr/dfr_setup.py).
+    # one-time install of PimaxMagic4All and Quad-Views-Foveated (ovr/dfr_setup.py). The
+    # step is skipped where the gaze can reach nothing (ovr/foveation_support.py).
 
     def foveation_on(self) -> bool:
         return bool(getattr(self.settings, "gui_foveation_gaze", False))
@@ -431,8 +432,21 @@ class AppAdapter:
         if self.foveation_on() != on:
             self.config.update({"gui_foveation_gaze": on}, save=True)
 
+    def foveation_supported(self) -> bool:
+        """False where the gaze can reach nothing (a Steam Frame, macOS): no step for it."""
+        from ovr import foveation_support
+
+        return foveation_support.supported()
+
     def dfr_installable(self) -> bool:
         return sys.platform == "win32"
+
+    def dfr_pimax_applies(self) -> bool:
+        """PimaxMagic4All works in SteamVR games: without SteamVR on the PC only
+        Quad-Views-Foveated (OpenXR games on any runtime) is worth installing."""
+        from ovr import foveation_support
+
+        return foveation_support.steamvr_installed()
 
     def foveation_routes(self) -> dict | None:
         """Where EyeTrackVR's gaze goes on this PC, or None where it goes nowhere (macOS):
@@ -924,8 +938,10 @@ class SetupWizard:
         rows = ttk.Frame(self.dfr_box)
         rows.pack(fill="x", pady=(12, 0))
         self.dfr_status = {}
+        self.dfr_names = {}
         for row, name in enumerate(("PimaxMagic4All", "Quad-Views-Foveated")):
-            ttk.Label(rows, text=name, font=self._bold_font).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=3)
+            self.dfr_names[name] = ttk.Label(rows, text=name, font=self._bold_font)
+            self.dfr_names[name].grid(row=row, column=0, sticky="w", padx=(0, 12), pady=3)
             label = self._label(rows, share=0.6)
             label.grid(row=row, column=1, sticky="w", pady=3)
             self.dfr_status[name] = label
@@ -1025,7 +1041,11 @@ class SetupWizard:
             STEP_DONE: tr("wizard.done_title"),
         }
         self.title_label.configure(text=titles[step])
-        self.step_label.configure(text=tr("wizard.step_of", current=step + 1, total=STEP_COUNT))
+        # A step this machine never has isn't counted. (The Quest's rotation skip depends
+        # on a choice made on the way, so that one keeps its number.)
+        absent = [s for s in (STEP_FOVEATION,) if self._skipped(s)]
+        current = step + 1 - sum(1 for s in absent if s < step)
+        self.step_label.configure(text=tr("wizard.step_of", current=current, total=STEP_COUNT - len(absent)))
         if step == STEP_CAMERAS:
             self._enter_cameras()
         elif step == STEP_ROTATE:
@@ -1052,11 +1072,34 @@ class SetupWizard:
         elif self.step == STEP_DONE:
             self.finish()
             return
-        self.show_step(self.step + (2 if self.step + 1 == STEP_ROTATE and self._quest_tracks() else 1))
+        step = self.step + 1
+        while step < STEP_DONE and self._skipped(step):
+            step += 1
+        self.show_step(step)
 
     def back(self) -> None:
         if not self._closed and self.step > STEP_LANGUAGE:
-            self.show_step(self.step - (2 if self.step - 1 == STEP_ROTATE and self._quest_tracks() else 1))
+            step = self.step - 1
+            while step > STEP_LANGUAGE and self._skipped(step):
+                step -= 1
+            self.show_step(step)
+
+    def _skipped(self, step: int) -> bool:
+        """Steps with nothing to do here: rotation when the Quest tracks, foveated
+        rendering where the gaze can reach nothing (a Steam Frame)."""
+        if step == STEP_ROTATE:
+            return self._quest_tracks()
+        if step == STEP_FOVEATION:
+            return not self._adapter_flag("foveation_supported", True)
+        return False
+
+    def _adapter_flag(self, name: str, default: bool) -> bool:
+        getter = getattr(self.adapter, name, None)
+        try:
+            return bool(getter()) if getter else default
+        except Exception:
+            logger.warning("Could not check %s", name, exc_info=True)
+            return default
 
     def _quest_tracks(self) -> bool:
         """The Quest app tracks (quest_link): there is no picture here to turn."""
@@ -1133,6 +1176,8 @@ class SetupWizard:
         setter = getattr(self.adapter, "set_dfr_auto_enable", None)
         if setter is None or not self.adapter.dfr_installable() or not self.foveation_var.get():
             return
+        if not self._adapter_flag("dfr_pimax_applies", True):
+            return  # the choice wasn't shown: it is PimaxMagic4All's
         try:
             setter(bool(self._auto_choice))
         except Exception:
@@ -1179,19 +1224,31 @@ class SetupWizard:
         if not installable or not on:
             return
         self.dfr_box.pack(fill="x")
-        self.auto_box.pack(fill="x")
+        # Without SteamVR on the PC, PimaxMagic4All and its automatic switch don't apply.
+        pimax = self._adapter_flag("dfr_pimax_applies", True)
+        if pimax:
+            self.auto_box.pack(fill="x")
         try:
             done = tuple(self.adapter.dfr_installed())
         except Exception:
             logger.warning("Could not check the foveated rendering tools", exc_info=True)
             done = (False, False)
+        needed = []
         for name, ok in zip(self.dfr_status, done):
+            shown = pimax or name != "PimaxMagic4All"
+            for widget in (self.dfr_names[name], self.dfr_status[name]):
+                if shown:
+                    widget.grid()
+                else:
+                    widget.grid_remove()
+            if shown:
+                needed.append(ok)
             self.dfr_status[name].configure(
                 text=tr("wizard.foveation_installed") if ok else tr("wizard.foveation_missing")
             )
         busy = self._dfr_step is not None
         message = ""
-        if all(done) and not busy:
+        if all(needed) and not busy:
             self.dfr_install_btn.pack_forget()
         else:
             self.dfr_install_btn.pack(anchor="w", pady=(10, 0))

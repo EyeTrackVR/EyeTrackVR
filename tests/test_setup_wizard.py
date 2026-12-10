@@ -568,6 +568,14 @@ class FakeAdapter:
 
     routes = None  # where gaze goes: None on macOS
     auto_enable = True  # the first run ticks "turn on automatically"
+    supported = True  # False on a Steam Frame: no foveated rendering step
+    pimax = True  # False without SteamVR on the PC: Quad-Views-Foveated only
+
+    def foveation_supported(self):
+        return self.supported
+
+    def dfr_pimax_applies(self):
+        return self.pimax
 
     def foveation_routes(self):
         return self.routes
@@ -1202,6 +1210,42 @@ def test_foveation_step_reports_a_failed_install(tk_root, inline_thread):
     assert _text(w.dfr_message) == sw.tr("dfr.setup_system_files_failed")
     assert _shown(w.dfr_install_btn) and not _disabled(w.dfr_install_btn)
     assert ("finish_dfr_install",) not in fake.calls
+    w.close()
+
+
+def test_foveation_step_is_skipped_where_nothing_can_use_the_gaze(tk_root):
+    fake = FakeAdapter()
+    fake.supported = False  # a Steam Frame
+    w = sw.SetupWizard(tk_root, fake)
+    assert _text(w.step_label) == sw.tr("wizard.step_of", current=1, total=sw.STEP_COUNT - 1)
+    w.step = sw.STEP_ROTATE
+    w.next()
+    assert w.step == sw.STEP_DONE
+    assert _text(w.step_label) == sw.tr("wizard.step_of", current=sw.STEP_COUNT - 1, total=sw.STEP_COUNT - 1)
+    assert not any(call[0] in ("set_foveation", "set_dfr_auto_enable") for call in fake.calls)
+    w.back()
+    assert w.step == sw.STEP_ROTATE
+    w.close()
+
+
+def test_foveation_step_without_steamvr_offers_quad_views_only(tk_root, inline_thread):
+    fake = FakeAdapter()
+    fake.pimax = False  # the PC has never run SteamVR: no OpenVR games for PimaxMagic4All
+    fake.routes = {"steamvr": False, "runtime": "Virtual Desktop (VDXR)", "runtime_steamvr": False}
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_FOVEATION)
+    assert not _shown(w.dfr_names["PimaxMagic4All"]) and not _shown(w.dfr_status["PimaxMagic4All"])
+    assert _shown(w.dfr_names["Quad-Views-Foveated"]) and _shown(w.dfr_install_btn)
+    assert not _shown(w.auto_box)  # "turn on automatically" is PimaxMagic4All's
+    fake.installed = (False, True)  # Quad-Views-Foveated alone is everything there is to install
+    w._refresh_foveation()
+    assert not _shown(w.dfr_install_btn)
+    w.next()
+    assert w.step == sw.STEP_DONE and not any(call[0] == "set_dfr_auto_enable" for call in fake.calls)
+    # SteamVR shows up later (the step is opened again): both rows are back.
+    fake.pimax = True
+    w.show_step(sw.STEP_FOVEATION)
+    assert _shown(w.dfr_names["PimaxMagic4All"]) and _shown(w.auto_box) and _shown(w.dfr_install_btn)
     w.close()
 
 

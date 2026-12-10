@@ -26,6 +26,7 @@ _LEAF = {
     "gui_eye_dominant_diff_thresh": "eye_diff_threshold",
     "gui_use_overlay_cal": "use_overlay_cal",
     "gui_light_mode": "light_mode",
+    "gui_background_mode": "background_mode",
 }
 
 
@@ -53,6 +54,7 @@ class GeneralSettingsValidationModel(BaseValidationModel):
     gui_use_overlay_cal: bool
     gui_language: str
     gui_light_mode: bool
+    gui_background_mode: bool
 
 
 class GeneralSettingsModule(BaseSettingsModule):
@@ -79,6 +81,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         self.gui_use_overlay_cal = f"-USEOVERLAYCAL{widget_id}-"
         self.gui_language = f"-LANGUAGE{widget_id}-"
         self.gui_light_mode = f"-LIGHTMODE{widget_id}-"
+        self.gui_background_mode = f"-BACKGROUNDMODE{widget_id}-"
         # Populated in build(): maps the dropdown's visible native name to the
         # locale code we persist, and back.
         self._lang_display_to_code: dict[str, str] = {}
@@ -269,6 +272,11 @@ class GeneralSettingsModule(BaseSettingsModule):
                 self.gui_outer_side_falloff,
                 self.config.gui_outer_side_falloff,
                 "gui_outer_side_falloff",
+            ),
+            (
+                self.gui_background_mode,
+                self.config.gui_background_mode,
+                "gui_background_mode",
             ),
         ]
         ncol = 3

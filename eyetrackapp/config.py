@@ -563,6 +563,9 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_use_gpu: bool = True  # simple checkbox vs drop down with cuda, openvino etc.
 
     gui_openvr_autostart: bool = False
+    # Run in background (background_mode.py): start minimized at sign-in, minimize to the
+    # tray, and only track while a VR game runs or the window is open.
+    gui_background_mode: bool = False
 
     # Always "classic" (ellipse calibration); nothing reads it. Kept because the
     # calibration entry points still assign it, and assigning a field the model

@@ -110,7 +110,7 @@ def _port_is_free(port):
         sock.bind(("127.0.0.1", port))
 
 
-def test_the_app_shows_every_dot_then_fits_and_reports(fake_overlay, monkeypatch):
+def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp_path, monkeypatch):
     record = fake_overlay()
     eye = _Eye(monkeypatch)
 
@@ -134,6 +134,31 @@ def test_the_app_shows_every_dot_then_fits_and_reports(fake_overlay, monkeypatch
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
     assert not var.overlay_active
     _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
+
+    # The run is recorded, and the recording replays to the same fit.
+    (path,) = (tmp_path / "smartcal").glob("*.json")
+    recording = json.loads(path.read_text())
+    assert recording["format"] == 2 and recording["layout"] == [list(dot) for dot in NEXT_SMARTCAL_DOTS]
+    assert recording["gaze_range"] == [30.0, 15.0, -40.0, 0.0]
+    kinds = [kind for _, kind, _ in recording["events"]]
+    assert kinds[:4] == ["ready", "held", "capture", "captured"]
+    assert kinds[4:] == ["show", "held", "capture", "captured"] * (len(NEXT_SMARTCAL_DOTS) - 1) + ["end"]
+    assert recording["results"][0]["outcome"] == "applied" and recording["results"][0]["eye"] == "left"
+    assert eye.processor._next_smartcal_trace is None
+
+    samples = samples_from_recording(recording)["left"]
+    assert sorted(samples) == list(range(len(NEXT_SMARTCAL_DOTS)))
+    replayed = SimpleNamespace(
+        eye_id=EyeId.LEFT,
+        config=SimpleNamespace(),
+        _next_smartcal_w=None,
+        _next_smartcal_b=None,
+        _next_smartcal_samples=samples,
+    )
+    layout = [tuple(dot) for dot in recording["layout"]]
+    assert next_smartcal._fit_next_smartcal([replayed], Mock(), SETTINGS, tuple(recording["gaze_range"]), layout)
+    # The recording rounds raw gaze to 5 decimals.
+    assert replayed._next_smartcal_w == pytest.approx(eye.processor._next_smartcal_w, abs=1e-4)
 
 
 def test_a_dot_is_captured_once_the_gaze_rests_on_it(fake_overlay, monkeypatch):
@@ -179,37 +204,6 @@ def test_a_noisy_camera_still_gets_a_fit(fake_overlay, tmp_path, monkeypatch, no
             eye.processor._next_smartcal_w, eye.processor._next_smartcal_b, SMARTCAL_SPACE_ANGLE, *_model(*tangents)
         )
         assert [math.degrees(math.atan(t)) for t in fitted] == pytest.approx([yaw, pitch], abs=4.0)
-
-
-def test_each_run_is_recorded_and_replays_to_the_same_fit(fake_overlay, tmp_path, monkeypatch):
-    fake_overlay()
-    eye = _Eye(monkeypatch)
-
-    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock()).wait(timeout=30)
-
-    (path,) = (tmp_path / "smartcal").glob("*.json")
-    recording = json.loads(path.read_text())
-    assert recording["format"] == 2 and recording["layout"] == [list(dot) for dot in NEXT_SMARTCAL_DOTS]
-    assert recording["gaze_range"] == [30.0, 15.0, -40.0, 0.0]
-    kinds = [kind for _, kind, _ in recording["events"]]
-    assert kinds[:4] == ["ready", "held", "capture", "captured"]
-    assert kinds[4:] == ["show", "held", "capture", "captured"] * (len(NEXT_SMARTCAL_DOTS) - 1) + ["end"]
-    assert recording["results"][0]["outcome"] == "applied" and recording["results"][0]["eye"] == "left"
-    assert eye.processor._next_smartcal_trace is None
-
-    samples = samples_from_recording(recording)["left"]
-    assert sorted(samples) == list(range(len(NEXT_SMARTCAL_DOTS)))
-    replayed = SimpleNamespace(
-        eye_id=EyeId.LEFT,
-        config=SimpleNamespace(),
-        _next_smartcal_w=None,
-        _next_smartcal_b=None,
-        _next_smartcal_samples=samples,
-    )
-    layout = [tuple(dot) for dot in recording["layout"]]
-    assert next_smartcal._fit_next_smartcal([replayed], Mock(), SETTINGS, tuple(recording["gaze_range"]), layout)
-    # The recording rounds raw gaze to 5 decimals.
-    assert replayed._next_smartcal_w == pytest.approx(eye.processor._next_smartcal_w, abs=1e-4)
 
 
 def test_recording_can_be_turned_off(fake_overlay, tmp_path, monkeypatch):

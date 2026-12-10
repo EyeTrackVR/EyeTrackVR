@@ -5,8 +5,9 @@ Until PimaxMagic4All is set up it shows one "Set up" button (ovr/dfr_setup.py). 
 that: the SteamVR game in front and a per-game switch, quality and vertical flip,
 backed by ovr/dfr.py, plus "turn on automatically in new games". OpenXR games on any
 runtime show what the OpenXR layer reports for them (ovr/xr_apps.py), with no per-game
-settings. On Linux only that part exists. Live: it polls the controller, and changes apply to the running
-game at once. Not a settings module, since its state is per game and changes are
+settings. On Linux only that part exists, and on a Windows PC without SteamVR Set up
+adds Quad-Views-Foveated alone. Live: it polls the controller, and changes apply to the
+running game at once. Not a settings module, since its state is per game and changes are
 applied immediately rather than through the validate-and-save cycle.
 """
 
@@ -238,6 +239,9 @@ class DfrPanel:
                 )
             )
         text = dfr.status_text(status)
+        if status.state == dfr.NO_GAME and sys.platform.startswith("linux"):
+            # Idle on Linux: say what will follow the eyes, since no tool is installed here.
+            text += ("" if text.endswith("。") else " ") + tr("wizard.foveation_linux_hint")
         if not status.quad_views and status.state not in dfr.SET_UP_STATES:
             text += ("" if text.endswith("。") else " ") + tr("dfr.quad_views_missing")
         return text
@@ -273,7 +277,8 @@ class DfrPanel:
             (self.quality_row, usable),
             (self.method_row, has_game and status.state != dfr.BLOCKED and not status.xr_only),
         )
-        auto_shown = sys.platform == "win32" and status.state not in dfr.SETUP_STATES
+        # Only PimaxMagic4All has a switch to turn on by itself.
+        auto_shown = sys.platform == "win32" and status.injection and status.state not in dfr.SETUP_STATES
         _show(self.auto_cb, auto_shown, after=self.action_row, anchor="w", padx=8, pady=(0, 6))
         if self.auto_var.get() != self._auto_enabled():
             self.auto_var.set(self._auto_enabled())

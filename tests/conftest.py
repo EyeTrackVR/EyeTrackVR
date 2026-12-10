@@ -1,3 +1,4 @@
+import itertools
 import os
 import socket
 import sys
@@ -19,8 +20,33 @@ _REAL_CONFIG_PATHS = {
 }
 
 
+_scratch_numbers = itertools.count()
+
+
+@pytest.fixture(scope="session")
+def _scratch_root(tmp_path_factory):
+    return tmp_path_factory.mktemp("isolated")
+
+
+@pytest.fixture
+def scratch_dirs(_scratch_root):
+    """``scratch_dirs(name)`` makes an empty folder of this test's own. The
+    autouse fixtures below need several per test, and tmp_path_factory.mktemp
+    lists its whole base folder on every call, which over the suite cost more
+    than the tests' own setup put together."""
+    root = _scratch_root / str(next(_scratch_numbers))
+    root.mkdir()
+
+    def make(name):
+        folder = root / name
+        folder.mkdir()
+        return folder
+
+    return make
+
+
 @pytest.fixture(autouse=True)
-def isolated_user_data(monkeypatch, tmp_path_factory):
+def isolated_user_data(monkeypatch, scratch_dirs):
     """Every test gets an empty user data folder of its own and runs from an
     empty working directory, so nothing a test saves (settings, calibration
     statistics, IBO/EBPD images, captures, logs, the VR manifest) lands in the
@@ -28,7 +54,7 @@ def isolated_user_data(monkeypatch, tmp_path_factory):
     there leaks into a test. A test that patches one of these names itself
     still wins: its patch is applied after this one and undone before it.
     Returns the folder."""
-    folder = tmp_path_factory.mktemp("user_data")
+    folder = scratch_dirs("user_data")
     # user_data_path()/user_data_dir() read this at call time, which covers
     # ellipse_based_pupil_dilation,
     # data_collection.capture_dir() and logging_utils.
@@ -47,7 +73,7 @@ def isolated_user_data(monkeypatch, tmp_path_factory):
                 monkeypatch.setattr(module, name, isolated)
     # Log files and the tracking-log switch live beside the app, i.e. in the checkout.
     monkeypatch.setattr(logging_utils, "_app_root", lambda: folder)
-    workdir = tmp_path_factory.mktemp("cwd")
+    workdir = scratch_dirs("cwd")
     monkeypatch.chdir(workdir)
     return folder
 
@@ -69,7 +95,7 @@ class _FakeRegistry:
 
 
 @pytest.fixture(autouse=True)
-def no_real_vr_config(monkeypatch, tmp_path_factory):
+def no_real_vr_config(monkeypatch, scratch_dirs):
     """Starting OSCManager syncs the SteamVR driver registration and the OpenXR layer; never
     let a test touch this machine's openvrpaths.vrpath, OpenXR registry keys or layer folder."""
     from osc import foveation_gaze_sender
@@ -79,7 +105,7 @@ def no_real_vr_config(monkeypatch, tmp_path_factory):
 
     monkeypatch.setattr(steamvr_driver_registration, "openvrpaths_file", lambda: None)
     monkeypatch.setattr(openxr_layer_registration, "WindowsRegistry", _FakeRegistry)
-    implicit = tmp_path_factory.mktemp("implicit.d")
+    implicit = scratch_dirs("implicit.d")
     monkeypatch.setattr(openxr_layer_registration, "implicit_layer_dir", lambda: implicit)
 
 
@@ -241,10 +267,10 @@ def count_calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolated_gaze_outputs(monkeypatch, tmp_path):
+def isolated_gaze_outputs(monkeypatch, scratch_dirs):
     """Foveation gaze is on by default, so any test that starts an OSCManager
     publishes gaze: keep every test off the real shared memory block, mutex and
     UDP port 9020 that a running EyeTrackVR / PimaxMagic4All use."""
     from tests.osc_helpers import isolate_gaze_outputs
 
-    isolate_gaze_outputs(monkeypatch, tmp_path)
+    isolate_gaze_outputs(monkeypatch, scratch_dirs("gaze"))

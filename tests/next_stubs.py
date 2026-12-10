@@ -2,11 +2,15 @@
 straight through, a shared-model runner without an ONNX session, and an eye
 processor with only what NEXT's post-processing reads."""
 
+import contextlib
 from queue import Queue
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
+import next_model
+import next_stereo_model
 import one_euro_filter
 from eye import EyeId
 from eye_processor import EyeProcessor
@@ -25,6 +29,27 @@ class IdentityFilter:
 
     def __call__(self, values):
         return np.asarray(values, dtype=np.float32)
+
+
+@contextlib.contextmanager
+def onnx_sessions_loaded_once():
+    """While this is open, NEXT runners share one ONNX session per export
+    instead of loading it for every runner: a module that builds a runner per
+    test and per export otherwise spends most of its time loading the same
+    dozen files. A session keeps nothing between passes (filters and frame
+    history live on the runner), so each test still gets a runner of its own."""
+    sessions = {}
+    with pytest.MonkeyPatch.context() as patch:
+        for module in (next_model, next_stereo_model):
+
+            def create(model_path, options, *, use_gpu, _real=module.create_inference_session, **kwargs):
+                key = (str(model_path), bool(use_gpu), options.intra_op_num_threads)
+                if key not in sessions:
+                    sessions[key] = _real(model_path, options, use_gpu=use_gpu, **kwargs)
+                return sessions[key]
+
+            patch.setattr(module, "create_inference_session", create)
+        yield
 
 
 class StaticSession:

@@ -1,4 +1,4 @@
-"""The Quest app's camera stream ("PC VR, PC tracks"): questcam://left|right.
+"""The Quest app's camera stream ("PC VR, PC tracks"): hmdcam://left|right.
 
 One TCP connection carries both eyes, opened by this PC to the Quest found by
 quest_link. Built for a live picture, not a complete one:

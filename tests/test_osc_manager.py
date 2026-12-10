@@ -24,7 +24,6 @@ from tests.osc_helpers import (
     LOCALHOST,
     eye_msg,
     fast_server_shutdown,
-    isolate_gaze_outputs,
     no_multicast,
     no_pyvrcft_discovery,
     run_messages,
@@ -42,8 +41,7 @@ def _main_thread_gc():
 
 
 @pytest.fixture(autouse=True)
-def _private_gaze_outputs(monkeypatch, tmp_path):
-    isolate_gaze_outputs(monkeypatch, tmp_path)
+def _fast_shutdown(monkeypatch):
     fast_server_shutdown(monkeypatch)
 
 

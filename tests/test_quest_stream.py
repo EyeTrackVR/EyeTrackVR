@@ -33,7 +33,7 @@ def quest():
     server = socket.create_server(("127.0.0.1", 0))
     stream = None
 
-    def serve(script, left="questcam://left", right="questcam://right"):
+    def serve(script, left="hmdcam://left", right="hmdcam://right"):
         nonlocal stream
         eye = lambda source: types.SimpleNamespace(capture_source=source)  # noqa: E731
         device = QuestDevice("Quest 3", "127.0.0.1", MODE_STREAM, server.getsockname()[1], ("left", "right"))
@@ -78,7 +78,9 @@ def test_the_newest_picture_of_each_eye_is_kept_and_every_frame_acknowledged(que
     stream, done = quest(script)
     assert done.wait(3)
     assert acks == [1, 2, 3]
-    left = stream.latest("left", None, 1.0)
+    # A frame is acknowledged before it is stored, so the last one may still be
+    # on its way in: wait for the left picture that is not the first one.
+    left = stream.latest("left", 1, 1.0)
     assert left[0] == b"new" and stream.latest("right", None, 1.0)[0] == b"right"
     # Nothing newer than what the caller already has.
     assert stream.latest("left", left[1], 0.05) is None
@@ -108,6 +110,6 @@ def test_capture_times_keep_their_spacing_whatever_the_network_adds():
 
 
 def test_stream_sources_are_not_the_tracked_on_quest_sources():
-    assert quest_stream.stream_side("questcam://Left") == "left"
-    assert quest_stream.stream_side("quest://left") is None
-    assert quest_stream.stream_side("questcam://both") is None
+    assert quest_stream.stream_side("hmdcam://Left") == "left"
+    assert quest_stream.stream_side("hmd://left") is None
+    assert quest_stream.stream_side("hmdcam://both") is None

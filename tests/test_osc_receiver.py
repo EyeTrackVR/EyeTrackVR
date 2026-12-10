@@ -111,7 +111,7 @@ def test_receiver_stop_withdraws_the_advertisement_and_frees_the_port(receiver_c
     thread.join(5)
     assert not thread.is_alive() and receiver.advertiser is None
     with pytest.raises(OSError):
-        urllib.request.urlopen(f"http://{LOCALHOST}:{http_port}/", timeout=2)
+        urllib.request.urlopen(f"http://{LOCALHOST}:{http_port}/", timeout=0.25)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rebind:
         rebind.bind((LOCALHOST, osc_port))  # free for a restarted pyVRCFT sender
 

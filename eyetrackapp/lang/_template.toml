@@ -471,6 +471,10 @@ light_mode_tip = ""
 light_mode_restart_title = ""
 # EN: "Restart EyeTrackVR to apply the new theme."
 light_mode_restart_note = ""
+# EN: "Run in Background, Track Only in Games"
+background_mode = ""
+# EN: "Start minimized when you sign in, minimize to the system tray, and only run the cameras while a VR game is running or this window is open. Open the app from its tray icon."
+background_mode_tip = ""
 
 [algo_tracking]
 # EN: "NEXT calib Lids and Brows"
@@ -702,6 +706,19 @@ eyebrow_rising = ""
 # EN: "Eyebrow Lowering"
 eyebrow_lowering = ""
 
+# Run in background: the tray icon (background_mode.py)
+[background]
+# EN: "Open EyeTrackVR"
+tray_open = ""
+# EN: "Quit EyeTrackVR"
+tray_quit = ""
+# EN: "Waiting for a game"
+waiting = ""
+# EN: "Tracking: {name}"  (keep {name})
+tracking_game = ""
+# EN: "Tracking"
+tracking = ""
+
 [openvr]
 # EN: "EyeTrackVR is already running. Switch to the open window instead."
 already_running = ""
@@ -841,6 +858,8 @@ state_xr_quad_views_no_gaze = ""
 state_xr_game_gaze = ""
 # EN: "OpenXR game: it uses the headset's own eye tracking."
 state_xr_runtime_gaze = ""
+# EN: "OpenXR game on SteamVR: it gets EyeTrackVR's gaze through the SteamVR driver. Use its own foveated rendering setting, if it has one."
+state_xr_driver_gaze = ""
 # EN: "This game started before EyeTrackVR's gaze was on. Restart the game while tracking to use it."
 state_xr_restart = ""
 # EN: "This OpenXR game isn't reading EyeTrackVR's gaze, so EyeTrackVR can't foveate it."

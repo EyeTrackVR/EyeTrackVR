@@ -34,7 +34,7 @@ def reply(mode, eyes=("left", "right")):
 
 
 def test_a_pass_arrives_as_the_models_own_output():
-    link = make_link("quest://left", "quest://right")
+    link = make_link("hmd://left", "hmd://right")
     link.handle(pass_datagram(seq=7, valid=1), QUEST, link.wanted_sides())
 
     got = link.wait_pass(None, 0)
@@ -46,13 +46,13 @@ def test_a_pass_arrives_as_the_models_own_output():
 
 
 def test_a_model_without_a_pupil_head_sends_nan():
-    link = make_link("quest://left", "quest://right")
+    link = make_link("hmd://left", "hmd://right")
     link.handle(pass_datagram(pupil=(float("nan"), float("nan"))), QUEST, link.wanted_sides())
     assert link.latest_pass().pupil is None
 
 
 def test_a_late_datagram_does_not_replace_a_newer_pass():
-    link = make_link("quest://left", "quest://right")
+    link = make_link("hmd://left", "hmd://right")
     for seq in (5, 4):
         link.handle(pass_datagram(seq=seq), QUEST, link.wanted_sides())
     assert link.latest_pass().seq == 5
@@ -69,16 +69,16 @@ def test_passes_are_ignored_until_a_quest_source_is_selected():
 def test_a_probe_reply_offers_the_sources_for_its_mode():
     link = make_link("", "")
     link.handle(reply("stream"), QUEST, {})
-    assert [s for d in link.devices() for s in d.sources()] == ["questcam://left", "questcam://right"]
+    assert [s for d in link.devices() for s in d.sources()] == ["hmdcam://left", "hmdcam://right"]
     assert not any(quest_link.is_quest_source(s) for d in link.devices() for s in d.sources())
     link.handle(reply("pc", eyes=("right",)), QUEST, {})
-    assert [s for d in link.devices() for s in d.sources()] == ["quest://right"]
+    assert [s for d in link.devices() for s in d.sources()] == ["hmd://right"]
     link.handle(reply("standalone"), QUEST, {})
     assert [s for d in link.devices() for s in d.sources()] == []
 
 
 def test_junk_datagrams_are_ignored():
-    link = make_link("quest://left", "quest://right")
+    link = make_link("hmd://left", "hmd://right")
     bad_raw = [float("nan")] + RAW[1:]
     for data in (b"", b"{not json", b'{"etvr":"probe"}', b"/etvr/quest/next\x00", pass_datagram(raw=bad_raw)):
         link.handle(data, QUEST, link.wanted_sides())
@@ -90,34 +90,34 @@ def quest(mode, eyes=("left", "right"), pc=""):
 
 
 def test_a_quest_that_chose_this_pc_offers_its_tracking():
-    offer = quest_link.switch_offer(quest("pc", pc="pc"), "pc", "questcam://left", "questcam://right")
-    assert (offer.left, offer.right) == ("quest://left", "quest://right")
+    offer = quest_link.switch_offer(quest("pc", pc="pc"), "pc", "hmdcam://left", "hmdcam://right")
+    assert (offer.left, offer.right) == ("hmd://left", "hmd://right")
     # Chosen for another PC, or for none yet: nothing to offer here.
-    assert quest_link.switch_offer(quest("pc", pc="other"), "pc", "questcam://left", "questcam://right") is None
+    assert quest_link.switch_offer(quest("pc", pc="other"), "pc", "hmdcam://left", "hmdcam://right") is None
     assert quest_link.switch_offer(quest("pc"), "pc", None, None) is None
     # Already on it.
-    assert quest_link.switch_offer(quest("pc", pc="pc"), "pc", "quest://left", "quest://right") is None
+    assert quest_link.switch_offer(quest("pc", pc="pc"), "pc", "hmd://left", "hmd://right") is None
 
 
 def test_a_quest_back_to_streaming_offers_its_cameras_only_to_the_pc_it_tracked_for():
-    offer = quest_link.switch_offer(quest("stream"), "pc", "quest://left", "quest://right")
-    assert (offer.left, offer.right) == ("questcam://left", "questcam://right")
+    offer = quest_link.switch_offer(quest("stream"), "pc", "hmd://left", "hmd://right")
+    assert (offer.left, offer.right) == ("hmdcam://left", "hmdcam://right")
     assert quest_link.switch_offer(quest("stream"), "pc", 0, "COM3") is None
-    assert quest_link.switch_offer(quest("stream"), "pc", "questcam://left", "questcam://right") is None
+    assert quest_link.switch_offer(quest("stream"), "pc", "hmdcam://left", "hmdcam://right") is None
 
 
 def test_a_one_camera_quest_leaves_the_other_eye_to_this_pc():
-    offer = quest_link.switch_offer(quest("pc", eyes=("right",), pc="pc"), "pc", "questcam://left", 2)
-    assert (offer.left, offer.right) == (None, "quest://right")
+    offer = quest_link.switch_offer(quest("pc", eyes=("right",), pc="pc"), "pc", "hmdcam://left", 2)
+    assert (offer.left, offer.right) == (None, "hmd://right")
     offer = quest_link.switch_offer(quest("pc", eyes=("left",), pc="pc"), "pc", None, 2)
-    assert (offer.left, offer.right) == ("quest://left", 2)
+    assert (offer.left, offer.right) == ("hmd://left", 2)
     # No camera pictures on the Quest at all: nothing to change to.
-    assert quest_link.switch_offer(quest("pc", eyes=(), pc="pc"), "pc", "questcam://left", None) is None
+    assert quest_link.switch_offer(quest("pc", eyes=(), pc="pc"), "pc", "hmdcam://left", None) is None
 
 
 def test_the_link_reads_the_chosen_pc_from_the_reply():
-    link = make_link("questcam://left", "questcam://right")
+    link = make_link("hmdcam://left", "hmdcam://right")
     data = json.dumps({"etvr": "quest", "name": "Quest 3", "mode": "pc", "stream": 28351, "eyes": ["left"], "pc": "pc"})
     link.handle(data.encode(), "10.0.0.9", {})
     offer = link.switch_offer()
-    assert (offer.device.pc, offer.left, offer.right) == ("pc", "quest://left", None)
+    assert (offer.device.pc, offer.left, offer.right) == ("pc", "hmd://left", None)
