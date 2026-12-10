@@ -11,6 +11,9 @@ object Mode {
     fun tracks(mode: String) = mode == PC || mode == STANDALONE
 }
 
+/** The camera key of an eye the user chose to leave without a camera. */
+const val CAMERA_NONE = "none"
+
 class Settings(context: Context) {
     val prefs: SharedPreferences = context.getSharedPreferences("etvr", Context.MODE_PRIVATE)
 
@@ -27,6 +30,7 @@ class Settings(context: Context) {
         get() = prefs.getString("pc_name", "") ?: ""
         set(value) = prefs.edit().putString("pc_name", value).apply()
 
+    /** The camera of an eye: its key, [CAMERA_NONE], or empty to take whichever is free. */
     fun cameraKey(side: Int): String = prefs.getString("camera_${SIDE_NAMES[side]}", "") ?: ""
 
     fun setCameraKey(side: Int, key: String) = prefs.edit().putString("camera_${SIDE_NAMES[side]}", key).apply()

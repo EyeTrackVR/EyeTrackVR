@@ -7,7 +7,8 @@ Build and install: packaging\android\build.bat --install  (Quest in developer mo
 The app shows up on the headset under Library > Unknown Sources.
 
 Plug the eye cameras into the Quest's USB-C port (a hub for two), open the app
-and pick a setup:
+and pick a setup. The cameras page has a dropdown per eye to choose its camera;
+one camera is enough (leave the other eye on "No camera").
 
   PC VR, PC tracks     cameras -> PC (questcam://left and questcam://right).
                        PC: Setup wizard > Rescan.

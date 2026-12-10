@@ -33,9 +33,13 @@ fun registerReceiverCompat(context: Context, receiver: BroadcastReceiver, filter
     }
 }
 
-/** A USB device that can be an eye camera. */
-class CameraDevice(val device: UsbDevice, val uvc: Boolean, val key: String) {
-    val label: String = (device.productName ?: "USB camera") + if (uvc) "" else " (serial)"
+/** A USB device that can be an eye camera. [number] tells identical ones apart (0: the only one). */
+class CameraDevice(val device: UsbDevice, val uvc: Boolean, val key: String, number: Int) {
+    /** A UVC camera that streams over a bulk endpoint (EyeTrackVR boards): read by [UvcBulkSource]. */
+    val bulk: Boolean = uvc && UvcBulk.streamInterface(device) != null
+
+    val label: String = (device.productName ?: "USB camera") +
+        (if (number > 0) " $number" else "") + if (uvc) "" else " (serial)"
 }
 
 object CameraDevices {
@@ -50,51 +54,150 @@ object CameraDevices {
 
     /**
      * Cameras plugged in now, in a stable order. The key survives a replug:
-     * vendor:product, then which of several identical devices it is.
+     * vendor:product and name (EyeTrackVR boards are named for their eye), then
+     * which of several identical devices it is.
      */
     fun list(context: Context): List<CameraDevice> {
         val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
         val found = manager.deviceList.values
             .filter { isUvc(it) || isSerial(it) }
             .sortedBy { it.deviceName }
+        val ids = found.map { "%04x:%04x:%s".format(it.vendorId, it.productId, it.productName ?: "") }
         val seen = HashMap<String, Int>()
-        return found.map { device ->
-            val id = "%04x:%04x".format(device.vendorId, device.productId)
+        return found.mapIndexed { i, device ->
+            val id = ids[i]
             val index = (seen[id] ?: 0) + 1
             seen[id] = index
-            CameraDevice(device, isUvc(device), "$id#$index")
+            CameraDevice(device, isUvc(device), "$id#$index", if (ids.count { it == id } > 1) index else 0)
         }
     }
+}
+
+/**
+ * USB access, one request at a time: a second request made while the headset
+ * still shows the first one's dialog is never answered. Main thread only.
+ */
+object UsbAccess {
+    private class Request(val device: UsbDevice, val done: (Boolean) -> Unit)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val queue = ArrayDeque<Request>()
+    private var asking: Request? = null
+    private var receiver: BroadcastReceiver? = null
+
+    /** [done] hears whether this app may use [device], at once when it already may. */
+    fun request(context: Context, device: UsbDevice, done: (Boolean) -> Unit) {
+        queue.addLast(Request(device, done))
+        next(context.applicationContext)
+    }
+
+    private fun next(context: Context) {
+        if (asking != null) return
+        val request = queue.removeFirstOrNull() ?: return
+        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        if (manager.hasPermission(request.device)) {
+            request.done(true)
+            next(context)
+            return
+        }
+        asking = request
+        val action = "${context.packageName}.USB_PERMISSION"
+        val answer = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = finish(context, request)
+        }
+        receiver = answer
+        registerReceiverCompat(context, answer, IntentFilter(action), exported = false)
+        val pending = PendingIntent.getBroadcast(
+            context, request.device.deviceId, Intent(action).setPackage(context.packageName),
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        Log.i(TAG, "Asking for USB access to ${request.device.productName} (${request.device.deviceName})")
+        try {
+            manager.requestPermission(request.device, pending)
+        } catch (e: Exception) {
+            Log.w(TAG, "USB access could not be asked for", e)
+            finish(context, request)
+            return
+        }
+        // A dialog closed without an answer must not hold up the next camera for ever.
+        handler.postDelayed({ finish(context, request) }, TIMEOUT_MS)
+    }
+
+    private fun finish(context: Context, request: Request) {
+        if (asking !== request) return
+        asking = null
+        handler.removeCallbacksAndMessages(null)
+        receiver?.let { runCatching { context.unregisterReceiver(it) } }
+        receiver = null
+        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        val granted = runCatching { manager.hasPermission(request.device) }.getOrDefault(false)
+        Log.i(TAG, "USB access to ${request.device.deviceName}: ${if (granted) "granted" else "refused"}")
+        request.done(granted)
+        next(context)
+    }
+
+    private const val TIMEOUT_MS = 60_000L
 }
 
 /** A running camera. [start] and [stop] are called on the main thread. */
 abstract class CameraSource(protected val onFrame: (Frame) -> Unit) {
     @Volatile var error: String? = null
         protected set
+
+    /** How far the camera has got, for the panel while no picture has arrived yet. */
+    @Volatile var status: String? = null
+        private set
+
+    protected fun step(text: String) {
+        if (text == status) return
+        status = text
+        Log.i(TAG, "${javaClass.simpleName}: $text")
+    }
+
     abstract fun start()
     abstract fun stop()
 }
 
-/** A UVC camera through UVCAndroid: select (asks for USB permission) -> open -> NV21 frames. */
-class UvcSource(private val camera: CameraDevice, onFrame: (Frame) -> Unit) : CameraSource(onFrame) {
+/** A UVC camera through UVCAndroid: USB access -> select -> open -> NV21 frames. */
+class UvcSource(private val context: Context, private val camera: CameraDevice, onFrame: (Frame) -> Unit) :
+    CameraSource(onFrame) {
     private var helper: ICameraHelper? = null
     private var selected = false
+    private var running = false
     // Sizes a frame may have, as width to height: the one asked for, then the camera's own.
     @Volatile private var sizes: List<Pair<Int, Int>> = emptyList()
 
     override fun start() {
+        running = true
+        step("Asking for USB access…")
+        UsbAccess.request(context, camera.device) { granted ->
+            if (running) {
+                if (granted) open() else error = "USB permission denied"
+            }
+        }
+    }
+
+    private fun open() {
         val h = CameraHelper()
         helper = h
+        step("Looking for the camera…")
         h.setStateCallback(object : ICameraHelper.StateCallback {
             override fun onAttach(device: UsbDevice) {
                 if (device.deviceName != camera.device.deviceName || selected) return
                 selected = true
+                step("Connecting…")
                 h.selectDevice(device)
             }
 
             override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
+                step("Opening the camera…")
                 // Two cameras share one USB link: do not let the first reserve all of it.
                 h.openCamera(UVCParam().apply { quirks = UVCCamera.UVC_QUIRK_FIX_BANDWIDTH })
+            }
+
+            override fun onError(device: UsbDevice, e: com.herohan.uvcapp.CameraException) {
+                Log.w(TAG, "UVC camera error", e)
+                error = "Camera error: ${e.message ?: e.toString()}"
             }
 
             override fun onCameraOpen(device: UsbDevice) {
@@ -117,27 +220,36 @@ class UvcSource(private val camera: CameraDevice, onFrame: (Frame) -> Unit) : Ca
                 }
                 h.previewSize?.let { candidates += it.width to it.height }
                 sizes = candidates.distinct()
+                step("Open (${sizes.joinToString(" or ") { "${it.first}x${it.second}" }}), waiting for pictures…")
                 h.setFrameCallback({ buffer ->
                     val bytes = ByteArray(buffer.remaining())
                     buffer.get(bytes)
                     val size = sizes.firstOrNull { it.first * it.second * 3 / 2 == bytes.size }
                     if (size != null) {
                         onFrame(Frame(bytes, size.first, size.second, System.nanoTime(), true, null))
+                    } else if (error == null) {
+                        // A mode the camera chose itself: say so instead of showing nothing.
+                        error = "Pictures of an unexpected size (${bytes.size} bytes)"
+                        Log.w(TAG, "UVC frame of ${bytes.size} bytes, expected one of $sizes")
                     }
                 }, UVCCamera.PIXEL_FORMAT_NV21)
                 h.startPreview()
             }
 
-            override fun onCameraClose(device: UsbDevice) {}
+            override fun onCameraClose(device: UsbDevice) {
+                if (device.deviceName == camera.device.deviceName) step("The camera closed")
+            }
+
             override fun onDeviceClose(device: UsbDevice) {}
             override fun onDetach(device: UsbDevice) {}
             override fun onCancel(device: UsbDevice) {
-                error = "USB permission denied"
+                if (device.deviceName == camera.device.deviceName) error = "USB permission denied"
             }
         })
     }
 
     override fun stop() {
+        running = false
         helper?.release()
         helper = null
     }
@@ -151,35 +263,19 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
     CameraSource(onFrame) {
     @Volatile private var running = false
     private var thread: Thread? = null
-    private var receiver: BroadcastReceiver? = null
 
     override fun start() {
         running = true
-        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        if (manager.hasPermission(camera.device)) {
-            open(manager)
-            return
-        }
-        val action = "${context.packageName}.USB_PERMISSION"
-        val answer = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                unregister()
-                if (!running) return
-                if (manager.hasPermission(camera.device)) open(manager) else error = "USB permission denied"
+        step("Asking for USB access…")
+        UsbAccess.request(context, camera.device) { granted ->
+            if (running) {
+                if (granted) {
+                    open(context.getSystemService(Context.USB_SERVICE) as UsbManager)
+                } else {
+                    error = "USB permission denied"
+                }
             }
         }
-        receiver = answer
-        registerReceiverCompat(context, answer, IntentFilter(action), exported = false)
-        val intent = Intent(action).setPackage(context.packageName)
-        val pending = PendingIntent.getBroadcast(
-            context, camera.device.deviceId, intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        manager.requestPermission(camera.device, pending)
-    }
-
-    private fun unregister() {
-        receiver?.let { runCatching { context.unregisterReceiver(it) } }
-        receiver = null
     }
 
     private fun open(manager: UsbManager) {
@@ -193,43 +289,26 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
             val connection = manager.openDevice(camera.device) ?: throw IllegalStateException("Cannot open the USB device")
             val port = driver.ports[0]
             opened = port
+            step("Opening the serial port…")
             port.open(connection)
             port.setParameters(3_000_000, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
             runCatching { port.setDTR(true) }
             error = null
+            step("Open, waiting for pictures…")
             val chunk = ByteArray(16384)
-            val buffer = ByteArray(MAX_BUFFER)
-            var length = 0
+            val stream = JpegStream()
+            var received = 0L
+            var pictures = false
             while (running) {
                 val read = port.read(chunk, 200)
                 if (read <= 0) continue
-                if (length + read > buffer.size) length = 0 // no frame end in sight: resync
-                System.arraycopy(chunk, 0, buffer, length, read)
-                length += read
-                // Hand over every whole JPEG in the buffer, decoding only the newest.
-                var newest: ByteArray? = null
-                while (true) {
-                    val start = find(buffer, length, 0, SOI)
-                    if (start < 0) {
-                        // Keep the tail: a start marker may be split across two reads.
-                        val keep = minOf(length, SOI.size - 1)
-                        System.arraycopy(buffer, length - keep, buffer, 0, keep)
-                        length = keep
-                        break
-                    }
-                    val end = find(buffer, length, start + 3, EOI)
-                    if (end < 0) {
-                        if (start > 0) {
-                            System.arraycopy(buffer, start, buffer, 0, length - start)
-                            length -= start
-                        }
-                        break
-                    }
-                    newest = buffer.copyOfRange(start, end + 2)
-                    System.arraycopy(buffer, end + 2, buffer, 0, length - end - 2)
-                    length -= end + 2
+                if (!pictures) {
+                    received += read
+                    step("Receiving data, no picture in it yet (${received / 1024} KB)")
                 }
-                newest?.let { decode(it) }
+                val frame = stream.add(chunk, 0, read)?.let { jpegFrame(it) } ?: continue
+                pictures = true
+                onFrame(frame)
             }
         } catch (e: Exception) {
             if (running) {
@@ -241,47 +320,87 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
         }
     }
 
-    private fun decode(jpeg: ByteArray) {
-        val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        bitmap.recycle()
-        val luma = ByteArray(w * h)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
-        }
-        onFrame(Frame(luma, w, h, System.nanoTime(), false, jpeg))
-    }
-
     override fun stop() {
         running = false
-        unregister()
         thread = null
+    }
+}
+
+/**
+ * Finds the JPEGs in a stream of bytes by their start and end markers
+ * (camera.py's serial capture).
+ */
+class JpegStream {
+    private val buffer = ByteArray(MAX_BUFFER)
+    private var length = 0
+
+    /** Takes [count] more bytes. Returns the newest whole JPEG they completed, if any. */
+    fun add(data: ByteArray, offset: Int, count: Int): ByteArray? {
+        if (count > buffer.size) return null
+        if (length + count > buffer.size) length = 0 // no frame end in sight: resync
+        System.arraycopy(data, offset, buffer, length, count)
+        length += count
+        var newest: ByteArray? = null
+        while (true) {
+            val start = find(0, SOI)
+            if (start < 0) {
+                // Keep the tail: a start marker may be split across two reads.
+                val keep = minOf(length, SOI.size - 1)
+                System.arraycopy(buffer, length - keep, buffer, 0, keep)
+                length = keep
+                break
+            }
+            val end = find(start + 3, EOI)
+            if (end < 0) {
+                if (start > 0) {
+                    System.arraycopy(buffer, start, buffer, 0, length - start)
+                    length -= start
+                }
+                break
+            }
+            newest = buffer.copyOfRange(start, end + 2)
+            System.arraycopy(buffer, end + 2, buffer, 0, length - end - 2)
+            length -= end + 2
+        }
+        return newest
+    }
+
+    private fun find(from: Int, pattern: ByteArray): Int {
+        var i = from
+        val last = length - pattern.size
+        outer@ while (i <= last) {
+            for (j in pattern.indices) {
+                if (buffer[i + j] != pattern[j]) {
+                    i++
+                    continue@outer
+                }
+            }
+            return i
+        }
+        return -1
     }
 
     private companion object {
         const val MAX_BUFFER = 256 * 1024
         val SOI = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
         val EOI = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
-
-        fun find(data: ByteArray, length: Int, from: Int, pattern: ByteArray): Int {
-            var i = from
-            val last = length - pattern.size
-            outer@ while (i <= last) {
-                for (j in pattern.indices) {
-                    if (data[i + j] != pattern[j]) {
-                        i++
-                        continue@outer
-                    }
-                }
-                return i
-            }
-            return -1
-        }
     }
+}
+
+/** A camera's own JPEG as a frame: decoded for its brightness, kept as it is for the stream. */
+fun jpegFrame(jpeg: ByteArray): Frame? {
+    val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    bitmap.recycle()
+    val luma = ByteArray(w * h)
+    for (i in pixels.indices) {
+        val p = pixels[i]
+        luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
+    }
+    return Frame(luma, w, h, System.nanoTime(), false, jpeg)
 }
 
 /** Tells the app when a USB device comes or goes. */

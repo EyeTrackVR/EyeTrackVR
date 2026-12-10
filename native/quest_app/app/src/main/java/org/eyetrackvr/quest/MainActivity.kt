@@ -18,6 +18,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -25,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 
 /**
@@ -161,6 +164,35 @@ class MainActivity : Activity() {
         buttonDrawable = states(android.R.attr.state_checked to on, rest = off)
         background = null
         setPadding(dp(8), dp(6), 0, dp(2))
+    }
+
+    /** sv_ttk's TCombobox: a button-like box that drops a list. */
+    private fun dropdown(onPick: (Int) -> Unit) = Spinner(this, Spinner.MODE_DROPDOWN).apply {
+        background = states(
+            android.R.attr.state_pressed to fill(0xFF1F1E23.toInt(), 0xFF2C2B30.toInt()),
+            rest = fill(0xFF252429.toInt(), 0xFF2C2B30.toInt()),
+        )
+        setPopupBackgroundDrawable(fill(SURFACE, BORDER))
+        setPadding(0, 0, 0, 0)
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onPick(position)
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    /** The lines of a [dropdown]: the chosen one carries the arrow. */
+    private fun choices(items: List<String>) = object : ArrayAdapter<String>(this, 0, items) {
+        private fun line(text: String, vertical: Int) = label(text).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(vertical), dp(12), dp(vertical))
+        }
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+            line("${getItem(position)}  \u25BE", 8)
+
+        override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+            line(getItem(position) ?: "", 11).apply { minWidth = dp(200) }
     }
 
     /** A radio choice's description: small, muted, under its label. */
@@ -310,6 +342,16 @@ class MainActivity : Activity() {
         val resizers = Array(2) { AreaResizer(PREVIEW) }
         val plane = FloatArray(PREVIEW * PREVIEW)
         val pixels = IntArray(PREVIEW * PREVIEW)
+        // The cameras each dropdown offers: "none" first, then what is plugged in.
+        var keys = listOf(CAMERA_NONE)
+        var listed: List<String>? = null
+        fun chosen(side: Int) = keys.indexOf(settings.cameraKey(side)).coerceAtLeast(0)
+        val pickers = Array(2) { side ->
+            dropdown { position ->
+                // Only the user's own pick: showing the current camera also lands here.
+                if (position != chosen(side) && position < keys.size) service?.selectCamera(side, keys[position])
+            }
+        }
 
         val next = wizardPage(Screen.CAMERAS, R.string.cameras_title, onNext = {
             when (settings.mode) {
@@ -325,9 +367,10 @@ class MainActivity : Activity() {
                     val eye = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                         addView(label(getString(if (side == LEFT) R.string.camera_left else R.string.camera_right)))
+                        addView(pickers[side], LinearLayout.LayoutParams(dp(200), WRAP).apply { topMargin = dp(4) })
                         previews[side].background = fill(SURFACE, BORDER)
                         previews[side].setPadding(dp(1), dp(1), dp(1), dp(1))
-                        addView(previews[side], LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(4) })
+                        addView(previews[side], LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(8) })
                         addView(captions[side], LinearLayout.LayoutParams(dp(200), WRAP).apply { topMargin = dp(4) })
                         if (tracks) {
                             add(button(getString(R.string.rotate)) {
@@ -337,15 +380,24 @@ class MainActivity : Activity() {
                     }
                     add(eye, start = if (side == LEFT) 0 else 16)
                 }
-                add(button(getString(R.string.swap)) { service?.swapCameras() }, top = 24, start = 16)
+                add(button(getString(R.string.swap)) { service?.swapCameras() }, top = 26, start = 16)
             }, top = 12)
         }
 
         onTick = {
             val s = service!!
             var any = false
+            val plugged = s.cameras
+            val now = plugged.map { "${it.key} ${it.label}" }
+            if (now != listed) {
+                listed = now
+                keys = listOf(CAMERA_NONE) + plugged.map { it.key }
+                val names = listOf(getString(R.string.camera_choice_none)) + plugged.map { it.label }
+                for (side in 0..1) pickers[side].adapter = choices(names)
+            }
             for (side in 0..1) {
-                val camera = s.cameras.firstOrNull { it.key == settings.cameraKey(side) }
+                if (pickers[side].selectedItemPosition != chosen(side)) pickers[side].setSelection(chosen(side))
+                val camera = plugged.firstOrNull { it.key == settings.cameraKey(side) }
                 val frame = s.hub.latest(side)
                 val fps = s.hub.fps(side)
                 captions[side].text = when {
@@ -353,7 +405,7 @@ class MainActivity : Activity() {
                     s.cameraError(side) != null -> s.cameraError(side)
                     fps <= 0f && camera.uvc && checkSelfPermission(USB_CAMERA) != PackageManager.PERMISSION_GRANTED ->
                         getString(R.string.camera_blocked)
-                    fps <= 0f -> getString(R.string.camera_waiting)
+                    fps <= 0f -> s.cameraStatus(side) ?: getString(R.string.camera_waiting)
                     else -> getString(R.string.camera_fps, camera.label, fps.toInt())
                 }
                 if (frame != null && fps > 0f) {

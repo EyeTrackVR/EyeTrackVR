@@ -120,13 +120,14 @@ class TrackerService : Service() {
     fun refresh() {
         val found = CameraDevices.list(this)
         cameras = found
-        // A side without a camera takes the first one the other side is not using.
+        // A side without a camera takes the first one the other side is not using,
+        // unless the user left that eye without one (single-eye tracking).
         for (side in 0..1) {
-            if (found.any { it.key == settings.cameraKey(side) }) continue
+            val key = settings.cameraKey(side)
+            if (key == CAMERA_NONE || found.any { it.key == key }) continue
             val other = settings.cameraKey(1 - side)
             found.firstOrNull { it.key != other }?.let { settings.setCameraKey(side, it.key) }
         }
-        var delayMs = 0L
         for (side in 0..1) {
             val camera = found.firstOrNull { it.key == settings.cameraKey(side) }
             val id = if (camera == null) "" else "${camera.key}|${camera.device.deviceName}"
@@ -134,9 +135,7 @@ class TrackerService : Service() {
             stopSource(side)
             sourceIds[side] = id
             if (camera == null) continue
-            // One at a time: each camera may put up its own USB permission dialog.
-            main.postDelayed({ if (sourceIds[side] == id) startSource(side, camera) }, delayMs)
-            delayMs += 1200
+            startSource(side, camera)
         }
 
         val mode = settings.mode
@@ -156,7 +155,11 @@ class TrackerService : Service() {
 
     private fun startSource(side: Int, camera: CameraDevice) {
         val onFrame = { frame: Frame -> hub.put(side, frame) }
-        val source = if (camera.uvc) UvcSource(camera, onFrame) else SerialSource(this, camera, onFrame)
+        val source = when {
+            camera.bulk -> UvcBulkSource(this, camera, onFrame)
+            camera.uvc -> UvcSource(this, camera, onFrame)
+            else -> SerialSource(this, camera, onFrame)
+        }
         sources[side] = source
         try {
             source.start()
@@ -173,6 +176,23 @@ class TrackerService : Service() {
     }
 
     fun cameraError(side: Int): String? = sources[side]?.error
+
+    fun cameraStatus(side: Int): String? = sources[side]?.status
+
+    /**
+     * The user's choice of camera for an eye ([CAMERA_NONE] for none). A camera
+     * the other eye was using changes places with this eye's.
+     */
+    fun selectCamera(side: Int, key: String) {
+        val previous = settings.cameraKey(side)
+        if (key == previous) return
+        if (key != CAMERA_NONE && settings.cameraKey(1 - side) == key) {
+            swapCameras()
+            return
+        }
+        settings.setCameraKey(side, key)
+        refresh()
+    }
 
     fun restartCameras() {
         for (side in 0..1) stopSource(side)
