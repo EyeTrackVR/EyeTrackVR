@@ -409,9 +409,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             positions[name] = (row, col)
         return positions
 
-    def _add_slider_with_controls(
-        self, parent, row, label, var, min_v, max_v, tip, step=1, zero_text=None, decimals=0
-    ):
+    def _add_slider_with_controls(self, parent, row, label, var, min_v, max_v, tip, step=1, zero_text=None, decimals=0):
         slider_length = 160
 
         def snap(value):

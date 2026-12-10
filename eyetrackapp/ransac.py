@@ -38,8 +38,6 @@ from utils.misc_utils import clamp
 logger = logging.getLogger(__name__)
 
 
-
-
 def ellipse_model(data, y, f):
     """
     There is no need to make this process a function, since making the process a function will slow it down a little by calling it.

@@ -84,6 +84,7 @@ def test_junk_datagrams_are_ignored():
         link.handle(data, QUEST, link.wanted_sides())
     assert link.devices() == [] and link.latest_pass() is None and not link.tracking()
 
+
 def quest(mode, eyes=("left", "right"), pc=""):
     return quest_link.QuestDevice("Quest 3", "10.0.0.9", mode, 28351, tuple(eyes), pc)
 

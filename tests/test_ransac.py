@@ -94,4 +94,3 @@ def test_ransac_leaves_the_clean_frame_unmodified(monkeypatch):
     # The shown image is a copy of the working image with the eyeball outline on it.
     assert proc.current_image_gray is not clean
     assert not np.array_equal(proc.current_image_gray, img)
-
