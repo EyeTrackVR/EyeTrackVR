@@ -219,7 +219,7 @@ DEFAULT_MODEL_VARIANT = "ETVR"
 #   LARGE  NEXT_LARGE_<HMD>_<DATE>.onnx   MobileNetV3-Large, 3.85M
 #   XL     NEXT_XL_<HMD>_<DATE>.onnx      EfficientNet-B0, 5.17M (ETVR, BSB)
 # <DATE> is MODEL_DATE, the training run the shipped exports come from.
-MODEL_DATE = "112926"
+MODEL_DATE = "121026"
 MODEL_SIZES = ("LITE", "NORMAL", "LARGE", "XL")
 DEFAULT_MODEL_SIZE = "NORMAL"
 # Files tried per size, in order; the first one on disk wins. PSVR has no XL,
@@ -276,6 +276,15 @@ def model_file_for_variant(variant: str) -> str:
     return f"assets/models/NEXT_{hmd}_{MODEL_DATE}.onnx"
 
 
+def calibration_model_name(model_path):
+    """The name a user calibration is tied to: the model's file name, or None
+    without a file. LITE is NORMAL at half precision and reads the same, so
+    the two share one name."""
+    if not isinstance(model_path, str) or not model_path:
+        return None
+    return os.path.basename(model_path).replace(".fp16", "")
+
+
 # ImageNet normalization constants (CHW channel order after BGR->RGB)
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
@@ -293,6 +302,7 @@ class NEXT_cls:
 
     def __init__(self, variant: str = DEFAULT_MODEL_VARIANT, use_gpu: bool = False, eye_id=EyeId.LEFT):
         self.variant = variant
+        self.model_path = model_file_for_variant(variant)
         self.use_gpu = bool(use_gpu)
         self.eye_id = eye_id
         onnxruntime.disable_telemetry_events()
@@ -304,7 +314,7 @@ class NEXT_cls:
         options.enable_mem_pattern = False
 
         ort_session, self.uses_directml = create_inference_session(
-            resource_path(model_file_for_variant(variant)),
+            resource_path(self.model_path),
             options,
             use_gpu=self.use_gpu,
             component=f"NEXT {variant}",

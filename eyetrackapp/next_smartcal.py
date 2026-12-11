@@ -26,7 +26,6 @@ from eye import EyeId
 from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode_from_settings
 from next_refinement import GAZE_MIN_LID, capture_windows, fit_gaze_refinement, frames_between, invert_mapping
 from utils.async_call import Async
-from utils.misc_utils import PlaySound, SND_ASYNC, SND_FILENAME, resource_path
 from gaze_capture import GazeTrace, open_lid
 from utils.overlay_launch import (
     CMD_DOT,
@@ -41,6 +40,7 @@ from utils.overlay_launch import (
     SIG_READY,
     OverlaySession,
     OverlayStopped,
+    announce,
 )
 
 logger = logging.getLogger(__name__)
@@ -89,6 +89,61 @@ logger = logging.getLogger(__name__)
 # sample maps to a large-but-finite warped value instead of inf.
 _SMARTCAL_WARP_CLAMP = 0.999
 SMARTCAL_SPACE_ANGLE = "angle"
+
+# The camera-config fields of one stored Smart Calib. An eye processor holds
+# the calibration in effect under the same names with a leading underscore.
+# config.next_smartcal_model names the model the stored one was made on.
+SMARTCAL_CONFIG_FIELDS = (
+    "next_smartcal_w",
+    "next_smartcal_b",
+    "next_smartcal_warp",
+    "next_smartcal_gaze_space",
+    "next_smartcal_lid_neutral",
+    "next_smartcal_brow_neutral",
+)
+
+
+def bind_smartcal_to_model(ep, model: str) -> bool:
+    """Put an eye's stored calibration in effect only on the model it was
+    made on; returns whether it is in effect.
+
+    Each model reads the same eye differently, so a mapping fitted on one
+    is wrong on another (several degrees of gaze, and a shifted resting lid
+    and brow). On another model the calibration is off and the model's own
+    output is used; the stored values stay, so going back to the model they
+    were made on brings them back."""
+    config = ep.config
+    made_on = getattr(config, "next_smartcal_model", None)
+    stored = {name: getattr(config, name, None) for name in SMARTCAL_CONFIG_FIELDS}
+    in_effect = made_on == model
+    for name, value in stored.items():
+        if isinstance(value, (list, tuple)):
+            value = list(value)
+        setattr(ep, "_" + name, value if in_effect else None)
+    ep._next_fit_mismatch_logged = False
+    if not in_effect and any(value is not None for value in stored.values()):
+        logger.warning(
+            "NEXT smart cal (eye %s): the stored calibration was made on %s and the model running "
+            "now is %s, so it is off. Run NEXT Smart Calib on this model.",
+            getattr(ep, "eye_id", "?"),
+            made_on or "an earlier model",
+            model,
+        )
+    return in_effect
+
+
+def _claim_for_model(ep) -> None:
+    """Make the stored calibration belong to the running model, before a new
+    part of it is saved. Parts stored for another model are dropped (they
+    are off already), so a new gaze fit never sits beside another model's
+    lid and brow anchors."""
+    model = getattr(ep, "_next_model", None)
+    if model is None or getattr(ep.config, "next_smartcal_model", None) == model:
+        return
+    for name in SMARTCAL_CONFIG_FIELDS:
+        setattr(ep.config, name, None)
+    ep.config.next_smartcal_model = model
+
 
 # The overlay's default gaze range in degrees: lateral half-range, top and
 # bottom elevation, elevation of the centre dot (fov.h max_deg / max_deg_up /
@@ -195,8 +250,8 @@ def smartcal_gaze_to_tangents(x: float, y: float, settings):
 
 
 # Each dot is captured for this long once the gaze rests on it (see
-# show_dot_and_capture). The dot stays up until then, so a slow saccade or a
-# slow camera only delays the next dot instead of mixing two fixations.
+# show_dot_and_capture), or for what is left of the dot's time when the gaze
+# came to rest late.
 NEXT_SMARTCAL_CAPTURE_WINDOW_S = 0.45
 # A dot needs a few clean frames for its median to mean anything.
 _SMARTCAL_MIN_SAMPLES_PER_DOT = 5
@@ -389,6 +444,7 @@ def _fit_next_smartcal_neutrals(eye_processors: list) -> bool:
                 _SMARTCAL_LID_NEUTRAL_MAX,
             )
         else:
+            _claim_for_model(ep)
             ep.config.next_smartcal_lid_neutral = lid
             ep._next_smartcal_lid_neutral = lid
             saved_any = True
@@ -402,6 +458,7 @@ def _fit_next_smartcal_neutrals(eye_processors: list) -> bool:
                 _SMARTCAL_BROW_NEUTRAL_MAX,
             )
         else:
+            _claim_for_model(ep)
             ep.config.next_smartcal_brow_neutral = brow
             ep._next_smartcal_brow_neutral = brow
             saved_any = True
@@ -662,6 +719,7 @@ def reset_next_smartcal(eye_processors: list, baseconfig) -> None:
         ep.config.next_smartcal_warp = None
         ep.config.next_smartcal_lid_neutral = None
         ep.config.next_smartcal_brow_neutral = None
+        ep.config.next_smartcal_model = None
     # The session gaze refinement was fitted against these transforms.
     settings = getattr(baseconfig, "settings", None)
     if settings is not None:
@@ -1376,6 +1434,7 @@ def _apply_fit(ep, targets, w, b, medians: dict, tangents, settings, result, out
         current_mean,
     )
     for dst in targets:
+        _claim_for_model(dst)
         dst.config.next_smartcal_w = list(w)
         dst.config.next_smartcal_b = list(b)
         dst.config.next_smartcal_warp = SMARTCAL_SPACE_ANGLE
@@ -1574,14 +1633,20 @@ def gaze_fit_applied(results) -> bool:
 # until the gaze has rested for READY_REST_S: longer than a reading fixation
 # (about 0.25 s), so the user is looking at the dot and not reading. Then the
 # text goes away for the rest of the run. After READY_TIMEOUT_S it starts
-# anyway. Each dot then waits up to DOT_REST_TIMEOUT_S for the gaze to rest.
+# anyway.
 READY_REST_S = 0.8
 READY_TIMEOUT_S = 15.0
-DOT_REST_TIMEOUT_S = 1.5
+# Every dot then stays up for DOT_DWELL_S from the moment the overlay holds
+# it, so the dots keep one beat. They used to leave as soon as they were
+# captured: 1.3 s apart while the gaze rested at once, and anything up to 2.4 s
+# for a dot it took longer on, which made the run lurch. Within that time the
+# gaze has DOT_REST_TIMEOUT_S to come to rest, which still leaves
+# DOT_MIN_CAPTURE_S of capture.
+DOT_DWELL_S = 0.8
+DOT_REST_TIMEOUT_S = 0.6
+DOT_MIN_CAPTURE_S = 0.2
 # The gaze needs this long to react when the text goes away.
 REACTION_S = 0.3
-# How long the result stays in the headset after the dots.
-_SMARTCAL_SUMMARY_S = 8.0
 
 
 # The dots reach at most this fraction of the headset's binocular view, so the
@@ -1639,7 +1704,8 @@ def start_when_ready(overlay, trace, events: list, keep_going) -> None:
 
 def show_dot_and_capture(overlay, trace, events: list, dot, position, keep_going) -> dict:
     """Show the dot at ``position`` (None: it is already up), wait until the
-    gaze rests on it and capture it. Returns [(processor, frames)].
+    gaze rests on it and capture it. The dot stays up for DOT_DWELL_S
+    whatever the gaze did. Returns [(processor, frames)].
 
     A gaze that does not rest in time (see gaze_capture) is captured from
     the steadiest stretch of the wait instead, after an "unrested" event, so
@@ -1649,7 +1715,9 @@ def show_dot_and_capture(overlay, trace, events: list, dot, position, keep_going
         overlay.send(CMD_DOT, *position)
         events.append((time.monotonic(), "show", dot))
         overlay.wait_for(SIG_DOT_HELD, keep_going)
-    events.append((time.monotonic(), "held", dot))
+    held = time.monotonic()
+    leave = held + DOT_DWELL_S
+    events.append((held, "held", dot))
     rested = trace.wait_until_resting(DOT_REST_TIMEOUT_S, keep_going=keep_going)
     if not keep_going():
         raise OverlayStopped
@@ -1658,16 +1726,20 @@ def show_dot_and_capture(overlay, trace, events: list, dot, position, keep_going
         stretch = trace.steadiest_stretch()
         if stretch is None:
             # A gaze that kept moving is not a fixation of this dot.
-            return [(ep, []) for ep in trace.processors]
-        events.append((stretch[0], "capture", dot))
-        events.append((stretch[1], "captured", dot))
-        return trace.frames(*stretch)
-    start = time.monotonic()
-    overlay.pause(NEXT_SMARTCAL_CAPTURE_WINDOW_S, keep_going)
-    end = time.monotonic()
-    events.append((start, "capture", dot))
-    events.append((end, "captured", dot))
-    return trace.frames(start, end)
+            captured = [(ep, []) for ep in trace.processors]
+        else:
+            events.append((stretch[0], "capture", dot))
+            events.append((stretch[1], "captured", dot))
+            captured = trace.frames(*stretch)
+    else:
+        start = time.monotonic()
+        overlay.pause(max(DOT_MIN_CAPTURE_S, min(NEXT_SMARTCAL_CAPTURE_WINDOW_S, leave - start)), keep_going)
+        end = time.monotonic()
+        events.append((start, "capture", dot))
+        events.append((end, "captured", dot))
+        captured = trace.frames(start, end)
+    overlay.pause(leave - time.monotonic(), keep_going)
+    return captured
 
 
 def _show_dots(overlay, trace, eye_processors: list, layout, events: list) -> None:
@@ -1701,17 +1773,16 @@ def unrested_dots(events) -> list:
     return sorted({dot for _, kind, dot in events if kind == "unrested"})
 
 
-def _show_summary(overlay, results) -> None:
-    """Show the result in the headset for a few seconds, or until the run is
-    stopped or the overlay closes."""
+def _announce_result(results) -> None:
+    """Say in the headset whether the gaze calibration was set: a small notice
+    over the game, with a quiet sound when it was. The overlay is gone by
+    then (the fits ran with the user back in the game)."""
     from smartcal_report import headset_report
 
-    if not results:
-        return
-    overlay.send_text(CMD_TEXT, headset_report(results))
-    deadline = time.monotonic() + _SMARTCAL_SUMMARY_S
-    while time.monotonic() < deadline and overlay_keep_going() and overlay.process.poll() is None:
-        time.sleep(0.1)
+    if results and overlay_keep_going():
+        # The success sound says the gaze was recalibrated, not that only the
+        # lid/brow anchors were saved beside a kept gaze fit.
+        announce(headset_report(results), gaze_fit_applied(results), overlay_keep_going)
 
 
 def _overlay_gaze_range(overlay):
@@ -1738,8 +1809,11 @@ def next_smartcal_overlay(
     eye_processors: list, settings, baseconfig, layout=NEXT_SMARTCAL_DOTS, *, notify: bool = False
 ) -> None:
     """Show the Smart Calib dots in the overlay's interactive mode and fit the
-    NEXT smart-cal transform to what the eyes did. ``notify`` shows the user a
-    dialog when the overlay can't run (the GUI button, not the in-VR trigger)."""
+    NEXT smart-cal transform to what the eyes did. The overlay closes after
+    the last dot: the fits take several seconds, which the user spends back
+    in the game, and a short notice then says how they went. ``notify`` shows
+    the user a dialog when the overlay can't run (the GUI button, not the
+    in-VR trigger)."""
     if not begin_overlay_run(OVERLAY_RUN_SMARTCAL):
         return
     overlay = None
@@ -1748,6 +1822,7 @@ def next_smartcal_overlay(
     gaze_range = None
     trace = None
     finished = False
+    passes = None
     started = time.monotonic()
     refinement = _active_refinement()
     try:
@@ -1766,29 +1841,28 @@ def next_smartcal_overlay(
                 _show_dots(overlay, trace, eye_processors, layout, events)
                 passes = refinement.stop_recording() if refinement is not None else []
                 gaze_range = _overlay_gaze_range(overlay)
-                if gaze_range is not None:
-                    _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results)
-                    try:
-                        fit_session_gaze_refinement(
-                            refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout
-                        )
-                    except Exception:
-                        logger.exception("NEXT gaze refinement: fit failed; continuing without it")
-                        settings.next_refine_gaze = None
-                        try:
-                            baseconfig.save()
-                        except Exception:
-                            logger.exception("NEXT gaze refinement: could not save the cleared refinement")
-                    # The chime says the gaze was recalibrated, not that only
-                    # the lid/brow anchors were saved beside a kept gaze fit.
-                    if gaze_fit_applied(results):
-                        PlaySound(resource_path("assets/audio/completed.wav"), SND_FILENAME | SND_ASYNC)
-                    finished = True
-                    _show_summary(overlay, results)
             except OverlayStopped:
                 logger.info("NEXT smart calibration stopped.")
             overlay.send(CMD_QUIT)
             overlay.finish()
+        if passes is not None and gaze_range is not None:
+            _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results)
+            try:
+                fit_session_gaze_refinement(
+                    refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout
+                )
+            except Exception:
+                logger.exception("NEXT gaze refinement: fit failed; continuing without it")
+                settings.next_refine_gaze = None
+                try:
+                    baseconfig.save()
+                except Exception:
+                    logger.exception("NEXT gaze refinement: could not save the cleared refinement")
+            finished = True
+            if refinement is not None:
+                # The new calibration tracks from here on, notice or not.
+                refinement.suspend_gaze = False
+            _announce_result(results)
     except TimeoutError:
         logger.warning("NEXT smart calibration timed out before completion.")
     except (OSError, struct.error) as e:

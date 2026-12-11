@@ -5,6 +5,7 @@ from tkinter import ttk
 import ui_dialog
 
 from localization import available_languages, tr
+from utils import relaunch
 from utils.tooltips import attach_tooltip
 
 
@@ -150,19 +151,23 @@ class GeneralSettingsModule(BaseSettingsModule):
         )
         light_cb.pack(side="left", padx=(24, 0))
         attach_tooltip(light_cb, _tip("gui_light_mode"))
+        self._light_cb = light_cb
 
     def _on_light_mode(self, light: bool):
         """Saved right away (like the language): the theme is applied at startup,
-        and the restart note blocks the event loop the debounced save runs on."""
+        so the app restarts once the note is closed."""
         if bool(light) == bool(getattr(self.config, "gui_light_mode", False)):
             return
         if self._main_config is not None:
             self._main_config.update({"gui_light_mode": bool(light)}, save=True)
         else:
             self.config.gui_light_mode = bool(light)
+        widget = getattr(self, "_light_cb", None)
+        parent = widget.winfo_toplevel() if widget is not None else None
         ui_dialog.show_info(
-            None, tr("settings_general.light_mode_restart_title"), tr("settings_general.light_mode_restart_note")
+            parent, tr("settings_general.light_mode_restart_title"), tr("settings_general.light_mode_restart_note")
         )
+        relaunch.restart_app(widget)
 
     def _check_for_updates(self):
         import update_dialog
@@ -176,8 +181,8 @@ class GeneralSettingsModule(BaseSettingsModule):
 
     def _build_language_row(self, parent, row):
         """Language selector. The tk var we register holds the locale *code*
-        (what we persist); the combobox shows the native name. Changing it prompts
-        a restart; see localization.init_localization()."""
+        (what we persist); the combobox shows the native name. Changing it restarts
+        the app; see localization.init_localization()."""
         options = available_languages()
         self._lang_display_to_code = {o["native_name"]: o["code"] for o in options}
         self._lang_code_to_display = {o["code"]: o["native_name"] for o in options}
@@ -205,6 +210,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         )
         combo.pack(side="left")
         combo.bind("<<ComboboxSelected>>", self._on_language_selected)
+        self._lang_combo = combo
 
         # Reset to defaults and changes made elsewhere (the setup wizard) set the
         # code var only; without this the box kept showing the old language.
@@ -223,18 +229,21 @@ class GeneralSettingsModule(BaseSettingsModule):
         if new_code == (self.config.gui_language or "en"):
             return
         # Persist right away. Selecting a language is a deliberate one-shot
-        # action (and prompts a restart), so we don't wait for the debounced
+        # action (and restarts the app), so we don't wait for the debounced
         # render_tick save, which can be dropped if the app is closed before it
         # fires. update() also notifies listeners and writes to disk.
         if self._main_config is not None:
             self._main_config.update({"gui_language": new_code}, save=True)
         else:
             self.config.gui_language = new_code
+        widget = getattr(self, "_lang_combo", None)
+        parent = widget.winfo_toplevel() if widget is not None else None
         ui_dialog.show_info(
-            None,
+            parent,
             tr("settings_general.language_restart_title"),
             tr("settings_general.language_restart_note"),
         )
+        relaunch.restart_app(widget)
 
     def build_advanced(self, parent):
         fields = [
@@ -279,7 +288,8 @@ class GeneralSettingsModule(BaseSettingsModule):
                 "gui_background_mode",
             ),
         ]
-        ncol = 3
+        # Two columns: the pairs line up (left/right flip, left/right dominant) and fit the narrow window.
+        ncol = 2
         for idx, (key, default, attr) in enumerate(fields):
             var = tk.BooleanVar(value=default)
             self.tk_vars[key] = var

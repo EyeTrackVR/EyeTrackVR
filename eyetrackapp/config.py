@@ -88,7 +88,9 @@ DEFAULT_LID_WIDEN_THRESHOLD = 0.9
 #   7 -> 8: the HSF, HSRAC and ASHSF trackers were removed. A config that had
 #           only those selected moves to AHRAC, the remaining pupil tracker
 #           that uses the same saved calibration.
-CURRENT_CONFIG_VERSION: int = 8
+#   8 -> 9: the L/R eyelid and eyebrow sync default rose from 50 to 55. Sliders
+#           still at the old default move with it; a changed one is kept.
+CURRENT_CONFIG_VERSION: int = 9
 
 
 def _migrate_config_dict(data: dict) -> dict:
@@ -189,6 +191,14 @@ def _migrate_config_dict(data: dict) -> dict:
                 settings["gui_AHRAC"] = True
                 logger.info("Migrated config from v7: removed tracker replaced by AHRAC")
 
+    if stored < 9:
+        settings = data.get("settings")
+        if isinstance(settings, dict):
+            for name in ("gui_NEXT_lid_sync", "gui_NEXT_brow_sync"):
+                if settings.get(name) == 50:
+                    settings[name] = DEFAULT_SYNC
+            logger.info("Migrated config from v8: L/R sync default 50 -> %s", DEFAULT_SYNC)
+
     data["version"] = CURRENT_CONFIG_VERSION
     return data
 
@@ -253,6 +263,11 @@ class EyeTrackCameraConfig(BaseModel):
     # gui_NEXT_calib_lids_brows enabled. See next_smartcal.
     next_smartcal_lid_neutral: Union[float, None] = None
     next_smartcal_brow_neutral: Union[float, None] = None
+    # The model every next_smartcal_* value above was made on: its file name
+    # (next_model.calibration_model_name). They apply on that model only and
+    # are off, but kept, while another one runs. None = saved by a build that
+    # did not record it, which no model matches.
+    next_smartcal_model: Union[str, None] = None
 
     @field_validator("calib_axes", "calib_evecs", "calib_center", mode="before")
     @classmethod
@@ -396,9 +411,9 @@ class EyeTrackSettingsConfig(BaseModel):
     # model it was fitted on. next_refine_gaze: the per-session gaze adapter
     # (an opaque payload), refitted by every Smart Calib run and cleared with
     # its reset.
-    # next_refine_expression: the per-user brow/lid/squeeze adapter, lid
-    # surface and pupil range from "Refine Expressions", kept across sessions
-    # and Smart Calib runs until cleared. gui_NEXT_refine_pupil adds the
+    # next_refine_expression: the per-user lid surface (relaxed and closed
+    # lid), relaxed brow and pupil range from "Refine Expressions", kept across
+    # sessions and Smart Calib runs until cleared. gui_NEXT_refine_pupil adds the
     # optional bright/dim pupil steps to that capture.
     next_refine_gaze: Union[str, None] = None
     next_refine_expression: Union[dict, None] = None
@@ -699,6 +714,7 @@ class EyeTrackConfig(BaseModel):
     settings: EyeTrackSettingsConfig = EyeTrackSettingsConfig()
     eye_display_id: EyeId = EyeId.RIGHT
     _listeners: list = PrivateAttr(default_factory=list)
+    _saving_disabled: bool = PrivateAttr(default=False)
 
     @staticmethod
     def _load_file(path: str) -> tuple["EyeTrackConfig", list[str]]:
@@ -814,8 +830,15 @@ class EyeTrackConfig(BaseModel):
         if save:
             self.save()
 
+    def disable_saving(self):
+        """Clear settings deleted the files: nothing may write them back while
+        the app shuts down for its restart."""
+        self._saving_disabled = True
+
     def save(self):
         # make sure this is only called if there is a change
+        if self._saving_disabled:
+            return
         with _SAVE_LOCK:
             data = json.dumps(self.model_dump(warnings=False))
             try:

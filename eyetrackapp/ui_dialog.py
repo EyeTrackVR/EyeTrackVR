@@ -11,8 +11,11 @@ Each call blocks until the dialog closes (like messagebox) and returns the answe
 from __future__ import annotations
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
+import ui_icons
+import ui_theme
 from localization import tr
 
 WRAP = 380
@@ -26,6 +29,15 @@ def ask_yes_no(parent, title: str, message: str, destructive: bool = False) -> b
     return bool(_show(parent, title, message, buttons, default=0 if destructive else 1))
 
 
+def ask_confirm(parent, title: str, heading: str, message: str, confirm: str) -> bool:
+    """A question about something that cannot be undone: a warning icon, the
+    question as a heading, what happens underneath it, and Cancel beside a button
+    named after the action (``confirm``, in the danger colour). Cancel is the
+    default, so Return, Escape and closing the window all answer False."""
+    buttons = ((tr("dialog.cancel"), False), (confirm, True))
+    return bool(_show(parent, title, message, buttons, default=0, heading=heading))
+
+
 def show_info(parent, title: str, message: str) -> None:
     _show(parent, title, message, ((tr("dialog.ok"), True),))
 
@@ -35,10 +47,11 @@ show_warning = show_info
 show_error = show_info
 
 
-def _show(parent, title: str, message: str, buttons, default: int = -1) -> object:
+def _show(parent, title: str, message: str, buttons, default: int = -1, heading: str = "") -> object:
     """``buttons``: (label, value) pairs, left to right. ``default`` (an index; the
     last by default) is highlighted and answers Return; the first is what Escape or
-    closing the window answer."""
+    closing the window answer. ``heading`` makes it a warning (ask_confirm): an
+    icon, the heading over a quieter message, and the True button in the danger colour."""
     default = default % len(buttons)
     master = _master(parent)
     window = tk.Toplevel(master)
@@ -55,21 +68,23 @@ def _show(parent, title: str, message: str, buttons, default: int = -1) -> objec
         result["value"] = value
         window.destroy()
 
-    body = ttk.Frame(window, padding=(20, 18, 20, 16))
-    body.pack(fill="both", expand=True)
-    ttk.Label(body, text=message, wraplength=WRAP, justify="left").pack(anchor="w", fill="x")
-    row = ttk.Frame(body)
-    row.pack(anchor="e", pady=(16, 0))
+    if heading:
+        body, row = _warning_body(window, heading, message)
+    else:
+        body = ttk.Frame(window, padding=(20, 18, 20, 16))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=message, wraplength=WRAP, justify="left").pack(anchor="w", fill="x")
+        row = ttk.Frame(body)
+        row.pack(anchor="e", pady=(16, 0))
     focus = None
     for index, (label, value) in enumerate(buttons):
         is_default = index == default
-        button = ttk.Button(
-            row,
-            text=label,
-            command=lambda v=value: answer(v),
+        if heading and value is True:
+            style = "Danger.TButton"
+        else:
             # Only a safe default stands out; a destructive question's No stays plain.
-            style="Accent.TButton" if is_default and value is not False else "TButton",
-        )
+            style = "Accent.TButton" if is_default and value is not False else "TButton"
+        button = ttk.Button(row, text=label, command=lambda v=value: answer(v), style=style)
         button.pack(side="left", padx=(0 if index == 0 else 8, 0))
         if is_default:
             focus = button
@@ -100,6 +115,43 @@ def _show(parent, title: str, message: str, buttons, default: int = -1) -> objec
         focus.focus_set()
     window.wait_window()
     return result["value"]
+
+
+def _warning_body(window, heading: str, message: str):
+    """The warning layout: icon, heading and message, then the button row."""
+    colour = ui_theme.color
+    scale = max(1.0, window.winfo_fpixels("1i") / 96)  # the app sets Tk's scaling from the display
+
+    def px(value):
+        return round(value * scale)
+
+    style = ttk.Style(window)
+    style.configure("Danger.TButton", foreground=colour("danger"))
+    style.map("Danger.TButton", foreground=[("disabled", colour("muted"))])
+    body = ttk.Frame(window, padding=(px(22), px(20), px(22), px(18)))
+    body.pack(fill="both", expand=True)
+    top = ttk.Frame(body)
+    top.pack(fill="x")
+    icon = ui_icons.label(top, "warning", 20, bg=colour("bg"), fg=colour("danger"))
+    if icon is None:  # no icon font on this system: the character from the text font
+        icon = ttk.Label(top, text="\u26a0", foreground=colour("danger"), font=("", 20))
+    icon.pack(side="left", anchor="n", padx=(0, px(16)), pady=(px(4), 0))
+    text = ttk.Frame(top)
+    text.pack(side="left", fill="x", expand=True)
+    try:
+        title_font = tkfont.nametofont("SunValleySubtitleFont", root=window)
+    except tk.TclError:  # the theme is not loaded
+        title_font = None
+    title = ttk.Label(text, text=heading, foreground=colour("heading"), wraplength=px(WRAP), justify="left")
+    if title_font is not None:
+        title.configure(font=title_font)
+    title.pack(anchor="w")
+    ttk.Label(text, text=message, foreground=colour("muted"), wraplength=px(WRAP - 40), justify="left").pack(
+        anchor="w", pady=(px(6), 0)
+    )
+    row = ttk.Frame(body)
+    row.pack(anchor="e", pady=(px(20), 0))
+    return body, row
 
 
 def _master(parent):

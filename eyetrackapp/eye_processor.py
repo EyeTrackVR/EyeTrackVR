@@ -173,6 +173,9 @@ class EyeProcessor(NextProcessingMixin):
         #   _next_smartcal_warp: the space that fit lives in ("angle" = true
         #     gaze angle, what Smart Calib fits now; None / "atanh" = legacy
         #     affines onto output gaze from older builds). See next_smartcal.
+        # The lid/brow anchors and the gaze fit are the calibration in effect:
+        # loaded from config here, and turned off by the first NEXT frame when
+        # they were made on another model (next_processing._next_bind_smartcal).
         self._next_smartcal_samples = {}
         self._next_smartcal_unrested = []
         self._next_smartcal_trace = None

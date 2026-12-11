@@ -32,11 +32,11 @@ import threading
 from eye import EyeId
 
 # GUI sync sliders (gui_NEXT_lid_sync / gui_NEXT_brow_sync), 0..100:
-# 0 = off, DEFAULT_SYNC = the chosen ranges (lid 0.12 / 0.30, brow
-# 0.10 / 0.25), 100 = twice as wide. Gaps are in the values sent downstream
+# 0 = off, DEFAULT_SYNC = the chosen ranges (lid 0.132 / 0.33, brow
+# 0.11 / 0.275), 100 = the widest. Gaps are in the values sent downstream
 # (eyelid 0 closed .. 0.75 normal open; eyebrow 0..1 with 0.5 neutral).
 SYNC_MAX = 100
-DEFAULT_SYNC = 50
+DEFAULT_SYNC = 55
 # sync_below at SYNC_MAX. Even there a full wink (gap ~0.75) and a full
 # one-sided brow raise (gap 0.5) still come through.
 LID_MAX_SYNC_BELOW = 0.24

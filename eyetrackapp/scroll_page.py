@@ -77,6 +77,10 @@ class ScrollPage(ttk.Frame):
         except tk.TclError:
             pass  # the window is going away
 
+    def sync_width(self) -> None:
+        """Ask for the content's current width now, as a size change would."""
+        self._sync()
+
     def scroll(self, units: int) -> None:
         if self.overflowing:
             self.canvas.yview_scroll(units, "units")

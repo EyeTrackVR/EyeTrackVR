@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import re
 import socket
 import struct
 import subprocess
@@ -21,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Self
 
-from utils.misc_utils import resource_path
+from utils.misc_utils import SND_ASYNC, SND_FILENAME, PlaySound, resource_path
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,8 @@ SIG_PASS_ENDED = 19
 SIG_DOT_HELD = 20
 SIG_READY = 255
 CMD_TEXT = 50
+# Toast mode only: the notice without the success tone (something was not applied).
+CMD_TEXT_PLAIN = 51
 CMD_HIDE_TEXT = 98
 CMD_START_PASS = 110
 CMD_DOT = 111
@@ -304,6 +307,86 @@ class OverlaySession:
                         resource.close()
                     except OSError:
                         pass
+
+
+# An overlay build runs its default calibration, grey backdrop and all, for a
+# mode name it does not know. So a mode newer than the oldest overlay in use is
+# looked up in the binary's usage text before it is launched.
+_overlay_modes: dict = {}
+_USAGE_MODES = re.compile(r"EyeTrackVR-Overlay \[([a-z0-9|]+)\]")
+
+
+def overlay_supports(mode: str) -> bool:
+    """Whether this platform's overlay binary has ``mode``. False without a
+    binary or when it could not be asked."""
+    try:
+        executable = overlay_executable()
+        key = (executable, os.path.getmtime(executable))
+    except OSError:
+        return False
+    if key not in _overlay_modes:
+        modes = frozenset()
+        try:
+            usage = subprocess.run(
+                [executable, "--help"],
+                cwd=os.path.dirname(executable),
+                capture_output=True,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout.decode("utf-8", "replace")
+            found = _USAGE_MODES.search(usage)
+            if found:
+                modes = frozenset(found.group(1).split("|"))
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.debug("Overlay usage text not read: %s", e)
+        _overlay_modes[key] = modes
+    return mode in _overlay_modes[key]
+
+
+TOAST_TIMEOUT_S = 8.0
+
+
+def show_toast(text: str, success: bool = True, keep_going=lambda: True, on_shown=None) -> bool:
+    """Show ``text`` for a few seconds as a small card over the running game
+    (the overlay's toast mode: no backdrop) and wait until it has gone.
+    ``success`` gives it the success tone. ``on_shown()`` is called as the
+    card comes up. SteamVR only: any other runtime would have to take the
+    display from the game to draw it.
+
+    False when it was not shown: no SteamVR, an overlay build without the
+    mode, or the overlay ports in use. Never raises, since the work it
+    reports is already done."""
+    if not text or not overlay_supports("toast"):
+        return False
+    try:
+        with OverlaySession("toast", "--backend=openvr", timeout=TOAST_TIMEOUT_S) as overlay:
+            overlay.wait_for(SIG_READY, keep_going)
+            overlay.send_text(CMD_TEXT if success else CMD_TEXT_PLAIN, headset_text([text]))
+            if on_shown is not None:
+                on_shown()
+            overlay.finish()
+        return True
+    except OverlayStopped:
+        return False
+    except (OSError, struct.error) as e:
+        logger.debug("Overlay notice not shown: %s", e)
+        return False
+
+
+def announce(text: str, success: bool = True, keep_going=lambda: True) -> None:
+    """Tell the user in the headset how work that finished in the background
+    ended, without taking them out of the game: a small notice (show_toast)
+    and, for a success, a short quiet sound as it comes up. The sound plays
+    even when the notice cannot be shown."""
+    played = []
+
+    def chime():
+        if success and not played:
+            played.append(True)
+            PlaySound(resource_path("assets/audio/applied.wav"), SND_FILENAME | SND_ASYNC)
+
+    show_toast(text, success, keep_going, on_shown=chime)
+    chime()
 
 
 def _stop(process: subprocess.Popen, grace: float) -> None:

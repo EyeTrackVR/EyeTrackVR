@@ -149,7 +149,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         section = ttk.LabelFrame(self.frame, text=tr("algo_widget.eye_preview"))
         section.pack(fill="x", padx=8, pady=6, anchor="n")
         row = ttk.Frame(section)
-        row.pack(padx=8, pady=(4, 6), anchor="center")
+        row.pack(padx=8, pady=(4, 6), anchor="w")
 
         self._preview_labels = []
         self._preview_photos = []
@@ -179,7 +179,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         # so tracking and calibration can be checked without VRChat.
         self._preview_btn_text = tk.StringVar(value=tr("tracking.preview_btn"))
         preview_btn = ttk.Button(section, textvariable=self._preview_btn_text, command=self._on_gaze_preview_toggle)
-        preview_btn.pack(pady=(0, 8), anchor="center")
+        preview_btn.pack(padx=16, pady=(0, 8), anchor="w")
         attach_tooltip(preview_btn, tr("tracking.preview_btn_tip"))
 
     def _on_gaze_preview_toggle(self):

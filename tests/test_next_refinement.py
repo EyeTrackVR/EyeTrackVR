@@ -14,6 +14,7 @@ import next_refinement as nr
 from config import EyeTrackSettingsConfig
 from eye import EyeId
 from next_processing import NextExpressionTransform
+import next_refine_overlay
 from next_refine_overlay import reset_next_expression_refinement
 from next_smartcal import (
     SMARTCAL_SPACE_ANGLE,
@@ -239,74 +240,125 @@ def test_runner_reads_the_feat_output_by_name():
     np.testing.assert_array_equal(runner.last_raw_feat, feat[0])
 
 
-# ── lid surface, expression adapter, pupil ───────────────────────────────────
+# ── lid surface, expression anchors, pupil ───────────────────────────────────
 
 
-def test_lid_surface_keeps_neutral_at_075_and_widen_above_it():
+def test_lid_surface_keeps_neutral_at_075_and_the_models_own_range_above_it():
     o = nr.fit_open_lid([0.6, 0.6, 0.6], [[0, 0], [0.3, 0], [-0.3, 0]])
-    surface = nr.LidSurface(o=o, closed=0.1, wide=0.9)
+    surface = nr.LidSurface(o=o, closed=0.1)
     assert surface.apply(0.6, [0.0, 0.0]) == pytest.approx(nr.LID_NEUTRAL, abs=1e-3)
     assert surface.apply(0.1, [0.0, 0.0]) == 0.0
-    assert surface.apply(0.75, [0.0, 0.0]) == pytest.approx(0.75 + 0.25 * 0.5, abs=1e-3)
-    assert surface.apply(0.9, [0.0, 0.0]) == pytest.approx(1.0)
     assert surface.apply(0.35, [0.0, 0.0]) == pytest.approx(0.375, abs=1e-3)
+    # Above neutral there is no taught widen end: 1 stays 1, halfway is halfway.
+    assert surface.apply(0.8, [0.0, 0.0]) == pytest.approx(0.75 + 0.25 * 0.5, abs=1e-3)
+    assert surface.apply(1.0, [0.0, 0.0]) == pytest.approx(1.0)
 
 
 def test_lid_surface_follows_the_users_open_lid_with_gaze():
     gaze = [[0, 0], [0, 0.5], [0, -0.5], [0.4, 0], [-0.4, 0]]
     lids = [0.7, 0.72, 0.5, 0.7, 0.7]  # looking down narrows this user's lid
-    surface = nr.LidSurface(o=nr.fit_open_lid(lids, gaze, ridge=1e-4), closed=0.05, wide=0.95)
+    surface = nr.LidSurface(o=nr.fit_open_lid(lids, gaze, ridge=1e-4), closed=0.05)
     assert surface.apply(0.5, [0, -0.5]) == pytest.approx(0.75, abs=0.02)
     assert surface.apply(0.7, [0, 0]) == pytest.approx(0.75, abs=0.02)
 
 
-def _expression_capture(rng, d=24, leak=0.15, mix=None):
-    """Passes of a user whose raised brows widen the model's lid by ``leak``
-    and lowered brows narrow it; their features carry brow and lid (through
-    ``mix``, the same for a fit and its held-out frames)."""
-    mix = np.random.default_rng(100).normal(size=(3, d)) if mix is None else mix
-    steps = {
-        nr.STEP_NEUTRAL: (0.0, 0.7, 0.0),
-        nr.STEP_CLOSED: (0.0, 0.05, 0.0),
-        nr.STEP_WIDEN: (0.0, 0.92, 0.0),
-        nr.STEP_SQUINT: (0.0, 0.45, 0.0),
-        nr.STEP_BROW_UP: (1.0, 0.7, 0.0),
-        nr.STEP_BROW_DOWN: (-1.0, 0.7, 0.0),
-    }
-    out = {}
-    for step, (brow, lid, sq) in steps.items():
-        frames = []
-        for _ in range(30):
+def test_lid_surface_holds_its_edge_beyond_the_gaze_it_was_shown():
+    gaze = [[0, 0], [0, 0.5], [0, -0.5], [0.4, 0], [-0.4, 0]]
+    lids = [0.7, 0.72, 0.5, 0.7, 0.7]
+    o = nr.fit_open_lid(lids, gaze, ridge=1e-4)
+    free = nr.LidSurface(o=o)
+    boxed = nr.LidSurface(o=o, box=(-0.4, 0.4, -0.5, 0.5))
+    # Inside the captures the two agree.
+    assert boxed.apply(0.6, [0.1, -0.2]) == pytest.approx(free.apply(0.6, [0.1, -0.2]))
+    # Twice as far down as any capture, the fitted curve carries on by itself;
+    # the surface stays where its last capture was.
+    edge = float(boxed.open_at([0.0, -0.5])[0])
+    assert float(boxed.open_at([0.0, -1.0])[0]) == pytest.approx(edge)
+    assert abs(float(free.open_at([0.0, -1.0])[0]) - edge) > 0.05
+    # A gaze that is not a number reads as the centre, not as nothing.
+    assert boxed.apply(0.7, [np.nan, np.nan]) == pytest.approx(boxed.apply(0.7, [0.0, 0.0]))
+
+
+def _expression_capture(rng, d=24, neutral=(0.62, 0.7), closed=(0.06, 0.09), brow=(0.42, 0.58), n=40):
+    """Passes of a user whose relaxed lids read ``neutral`` (left, right), a
+    little lower when they look down, whose closed lids read ``closed`` and
+    whose relaxed brows read ``brow``."""
+    out = {nr.STEP_NEUTRAL: [], nr.STEP_CLOSED: []}
+    for step, frames in out.items():
+        for _ in range(n):
             gaze = rng.uniform(-0.4, 0.4, 2) if step == nr.STEP_NEUTRAL else np.zeros(2)
-            raw_lid = lid + leak * brow + 0.01 * rng.normal()
-            raw_brow = 0.5 + 0.3 * brow + 0.01 * rng.normal()
-            f = np.array([brow, lid, sq]) @ mix + 0.02 * rng.normal(size=d)
-            eye = [raw_brow, raw_lid, sq]
-            vec = np.r_[eye, eye, gaze, gaze, gaze]
-            frames.append(nr.PassRecord(0.0, vec, np.stack((f, f)), True, True, np.array([0.5, 0.5])))
-        out[step] = frames
+            eyes = []
+            for e in range(2):
+                lid = neutral[e] + 0.1 * min(gaze[1], 0.0) if step == nr.STEP_NEUTRAL else closed[e]
+                eyes += [brow[e] + 0.01 * rng.normal(), lid + 0.01 * rng.normal(), 0.0]
+            vec = np.r_[eyes, gaze, gaze, gaze]
+            frames.append(nr.PassRecord(0.0, vec, rng.normal(size=(2, d)), True, True, np.array([0.5, 0.5])))
     return out
 
 
-def test_brow_captures_teach_the_lid_to_ignore_the_brows():
-    rng = np.random.default_rng(7)
-    state = nr.fit_expression_refinement(_expression_capture(rng), "m.onnx", 24)
-    eye = state.eyes["l"]
-    assert eye.adapter is not None
+def test_expression_refinement_anchors_the_relaxed_and_the_closed_face_and_nothing_else():
+    state = nr.fit_expression_refinement(_expression_capture(np.random.default_rng(7)), "m.onnx", 24)
     test = _expression_capture(np.random.default_rng(8))
+    for key, e in (("l", 0), ("r", 1)):
+        eye = state.eyes[key]
 
-    def mean_out(step, channel):
-        return np.mean([eye.apply(*fr.vec[0:3], fr.vec[6:8], fr.feat[0])[channel] for fr in test[step]])
+        def out(step):
+            return np.asarray([eye.apply(*fr.vec[3 * e : 3 * e + 3], fr.vec[6:8]) for fr in test[step]])
 
-    # Raised and lowered brows read as a neutral lid, and move the brow.
-    assert mean_out(nr.STEP_BROW_UP, 1) == pytest.approx(nr.LID_NEUTRAL, abs=0.06)
-    assert mean_out(nr.STEP_BROW_DOWN, 1) == pytest.approx(nr.LID_NEUTRAL, abs=0.06)
-    assert mean_out(nr.STEP_BROW_UP, 0) > 0.85 and mean_out(nr.STEP_BROW_DOWN, 0) < 0.15
-    # Real lid moves are kept, and do not move the brow.
-    assert mean_out(nr.STEP_WIDEN, 1) > 0.9
-    assert mean_out(nr.STEP_CLOSED, 1) < 0.1
-    assert mean_out(nr.STEP_NEUTRAL, 1) == pytest.approx(nr.LID_NEUTRAL, abs=0.05)
-    assert mean_out(nr.STEP_WIDEN, 0) == pytest.approx(0.5, abs=0.08)
+        relaxed, shut = out(nr.STEP_NEUTRAL), out(nr.STEP_CLOSED)
+        # Both eyes read the relaxed face as neutral, though the model reads
+        # them differently, and the closed eyes as closed, their noise included.
+        assert relaxed[:, 1].mean() == pytest.approx(nr.LID_NEUTRAL, abs=0.02)
+        assert np.abs(relaxed[:, 1] - nr.LID_NEUTRAL).max() < 0.08
+        assert relaxed[:, 0].mean() == pytest.approx(nr.BROW_NEUTRAL, abs=0.02)
+        assert shut[:, 1].max() < 0.03
+    # Nothing is taught beyond those ends. The model's own brow and widen go
+    # through in even steps: no snapping to a taught pose, no widen end just
+    # above neutral that every twitch reaches.
+    eye = state.eyes["l"]
+    brows = np.asarray([eye.apply(b, 0.62, 0.0, [0.0, 0.0])[0] for b in np.linspace(0.0, 1.0, 21)])
+    assert brows[0] == 0.0 and brows[-1] == pytest.approx(1.0)
+    assert np.diff(brows).min() > 0.03 and np.diff(brows).max() < 0.07
+    lids = np.asarray([eye.apply(0.42, lid, 0.0, [0.0, 0.0])[1] for lid in np.linspace(0.64, 1.0, 19)])
+    assert lids[-1] == pytest.approx(1.0) and np.diff(lids).min() > 0.0 and np.diff(lids).max() < 0.02
+    assert eye.apply(0.42, 0.62, 0.3, [0.0, 0.0])[2] == 0.3  # squeeze is the model's
+
+
+def test_a_blink_or_a_closed_capture_that_was_not_closed_does_not_bend_the_fit():
+    capture = _expression_capture(np.random.default_rng(11), closed=(0.06, 0.5))
+    for fr in capture[nr.STEP_NEUTRAL][::4]:  # a blink through the neutral captures
+        fr.vec[[1, 4]] = 0.05
+    state = nr.fit_expression_refinement(capture, "m.onnx", 24)
+    left, right = state.eyes["l"].surface, state.eyes["r"].surface
+    assert float(left.open_at([0.0, 0.0])[0]) == pytest.approx(0.62, abs=0.03)
+    assert left.closed == pytest.approx(0.06 + nr.CLOSED_MARGIN, abs=0.01)
+    # The right eye's "closed" capture read half open. Taking it as the closed
+    # end would shut that eye at half mast and pull the eyes apart.
+    assert right.closed == 0.0
+    assert nr.closed_end(0.3, 0.5) is None and nr.closed_end(None, 0.8) is None
+    assert nr.closed_end(0.3, 0.8) == pytest.approx(0.3 + nr.CLOSED_MARGIN)
+
+
+def test_the_expression_refinement_needs_no_features_and_an_old_one_is_ignored():
+    live = nr.NextRefinement("m.onnx", None)
+    live.expression = nr.ExpressionRefinement(
+        model="m.onnx",
+        eyes={"l": nr.EyeExpressionRefinement(surface=nr.LidSurface(np.r_[0.6, 0, 0, 0, 0, 0]), brow_neutral=0.4)},
+    )
+    raw = np.r_[0.4, 0.6, 0.0, 0.4, 0.6, 0.0, np.zeros(6)].astype(np.float32)
+    out, _ = live.process(raw, 1.0, None, {}, None)
+    assert out[:2] == pytest.approx([0.5, 0.75]) and out[3:5] == pytest.approx([0.4, 0.6])
+    assert live.expression_active(0) and not live.expression_active(1)
+
+    # Format 1 held the feature adapter and a widen end.
+    old = {
+        "format": 1,
+        "model": "m.onnx",
+        "eyes": {"l": {"surface": {"o": [0.6] + [0] * 5, "closed": 0.4, "wide": 0.65}}},
+    }
+    live.sync(SimpleNamespace(next_refine_gaze=None, next_refine_expression=old))
+    assert live.expression is None and not live.expression_active(0)
+    np.testing.assert_array_equal(live.process(raw, 1.0, None, {}, None)[0], raw)
 
 
 def test_pupil_range_maps_bright_and_dim_and_never_reads_an_absent_eye():
@@ -354,8 +406,8 @@ def test_both_refinements_survive_the_settings_file_and_apply_identically():
     refined = gaze.apply(vec, feat, True, True)
     assert not np.allclose(refined[6:8], vec[6:8], atol=1e-3)
     np.testing.assert_allclose(live.gaze.apply(vec, feat, True, True), refined, atol=1e-6)
-    frame = capture[nr.STEP_BROW_UP][0]
-    args = (*frame.vec[0:3], frame.vec[6:8], frame.feat[0])
+    frame = capture[nr.STEP_NEUTRAL][0]
+    args = (*frame.vec[0:3], frame.vec[6:8])
     original = expression.eyes["l"].apply(*args)
     assert not np.allclose(original, frame.vec[0:3], atol=1e-3)
     np.testing.assert_allclose(live.expression.eyes["l"].apply(*args), original, atol=1e-6)
@@ -446,8 +498,10 @@ def test_smart_calib_refits_the_session_gaze_against_its_own_mapping():
 
 def test_smart_calib_reset_clears_the_gaze_refinement_but_not_the_expressions():
     settings, baseconfig, eps = _calibration()
+    eps[0].config.next_smartcal_model = "NEXT_ETVR_121026.onnx"
     reset_next_smartcal(eps, baseconfig)
     assert settings.next_refine_gaze is None and settings.next_refine_expression == {"kept": True}
+    assert [ep.config.next_smartcal_model for ep in eps] == [None, None]
 
 
 def test_expression_reset_keeps_the_session_gaze_refinement():
@@ -851,7 +905,7 @@ def test_an_active_expression_refinement_replaces_the_smart_calib_anchors():
     refinement.expression = nr.ExpressionRefinement(
         model="m.onnx",
         feat_dim=4,
-        eyes={"l": nr.EyeExpressionRefinement(surface=nr.LidSurface(np.r_[0.6, 0, 0, 0, 0, 0], 0.0, 1.0))},
+        eyes={"l": nr.EyeExpressionRefinement(surface=nr.LidSurface(np.r_[0.6, 0, 0, 0, 0, 0]))},
     )
     processor._next_refinement = refinement
     assert processor._next_expression_transform() == NextExpressionTransform()
@@ -863,7 +917,9 @@ def test_an_active_expression_refinement_replaces_the_smart_calib_anchors():
 
 
 def test_capture_controller_prompts_settles_and_captures_each_step_in_order():
-    steps = nr.expression_steps(pupil=False, squeeze=True)
+    steps = nr.expression_steps(pupil=False)
+    # A relaxed face at each dot, then closed eyes: no poses.
+    assert [step.name for step in steps] == [nr.STEP_NEUTRAL] * len(nr.NEUTRAL_DOTS) + [nr.STEP_CLOSED]
     controller = nr.ExpressionCaptureController(steps)
     actions, now = [], 0.0
     while not controller.done:
@@ -885,6 +941,92 @@ def test_capture_controller_prompts_settles_and_captures_each_step_in_order():
     assert len(by_step[nr.STEP_NEUTRAL]) > len(by_step[nr.STEP_CLOSED])  # neutral is held at five dots
 
 
+def test_a_steps_settle_starts_once_its_prompt_was_shown_and_spoken():
+    step = nr.CaptureStep("closed", "refine.closed", settle_s=1.0, capture_s=1.0)
+    controller = nr.ExpressionCaptureController([step])
+    assert controller.tick(0.0) == [("text", "refine.closed"), ("dot", (0.0, 0.0))]
+    # The voice took five seconds. The time to act on it counts from the next tick.
+    assert controller.tick(5.0) == [] and controller.tick(5.9) == []
+    assert controller.tick(6.0) == [("capture", "closed")]
+    assert controller.tick(6.9) == []
+    assert controller.tick(7.0) == [("captured", "closed"), ("done", None)]
+    assert controller.windows == {"closed": [(6.0, 7.0)]}
+
+
+class _ScriptedOverlay:
+    """An overlay session whose waits take scripted time on a clock of its own."""
+
+    DOT_S = 0.65
+
+    def __init__(self):
+        self.now = 0.0
+        self.sent = []
+
+    def wait_for(self, signal, keep_going=None):
+        if signal == next_refine_overlay.SIG_DOT_HELD:
+            self.now += self.DOT_S
+
+    def send(self, code, *values):
+        self.sent.append((self.now, code, *values))
+
+    def send_text(self, code, text):
+        self.sent.append((self.now, code, text))
+
+    def pause(self, seconds, keep_going=None):
+        self.now += max(0.0, seconds)
+
+
+def test_the_capture_run_speaks_every_prompt_once_and_keeps_one_beat(monkeypatch):
+    import localization
+
+    localization.init_localization("en")
+    overlay, spoken, chimes = _ScriptedOverlay(), [], []
+    monkeypatch.setattr(next_refine_overlay, "PlaySound", lambda path, _flags: chimes.append((overlay.now, path)))
+
+    def speak(key):
+        # A voice that takes three seconds, on the overlay's clock.
+        spoken.append((overlay.now, key))
+        done = SimpleNamespace(is_set=lambda started=overlay.now: overlay.now - started >= 3.0)
+        return done, 3.0
+
+    controller = nr.ExpressionCaptureController(nr.expression_steps())
+    next_refine_overlay.run_capture(overlay, controller, lambda: True, lambda: overlay.now, speak)
+
+    # The five neutral dots share one prompt: it is said once, not five times.
+    assert [key for _, key in spoken] == ["refine.intro", "refine.neutral", "refine.closed"]
+    texts = [entry[2] for entry in overlay.sent if entry[1] == next_refine_overlay.CMD_TEXT]
+    assert texts == [localization.tr(key) for _, key in spoken]
+    dots = [entry for entry in overlay.sent if entry[1] == next_refine_overlay.CMD_DOT]
+    assert [entry[2:] for entry in dots] == [*nr.NEUTRAL_DOTS, (0.0, 0.0)]
+    # Nothing is asked of the user while a prompt is still being spoken: each
+    # capture starts its step's settle time after the voice and its pause.
+    gap = next_refine_overlay.PROMPT_GAP_S
+    (closed_window,) = controller.windows[nr.STEP_CLOSED]
+    said_closed = spoken[-1][0]
+    assert closed_window[0] == pytest.approx(said_closed + 3.0 + gap + 1.5, abs=0.15)
+    # Every neutral dot after the first takes the same time.
+    starts = [start for start, _ in controller.windows[nr.STEP_NEUTRAL]]
+    assert np.diff(starts) == pytest.approx(np.diff(starts)[0], abs=0.11)
+    assert all(
+        end - start == pytest.approx(1.5, abs=0.11) for windows in controller.windows.values() for start, end in windows
+    )
+    # The chime ends the step done with the eyes shut, and only that one.
+    assert len(chimes) == 1 and chimes[0][0] == pytest.approx(closed_window[1], abs=0.11)
+    codes = [entry[1] for entry in overlay.sent]
+    assert codes.index(next_refine_overlay.CMD_START_PASS) < codes.index(next_refine_overlay.CMD_DOT)
+    assert codes[-1] == next_refine_overlay.CMD_END_PASS
+
+
+def test_a_prompt_that_could_not_be_spoken_stays_up_for_as_long_as_it_takes_to_read():
+    overlay = _ScriptedOverlay()
+    unspoken = SimpleNamespace(is_set=lambda: True)  # the voice ended at once
+    next_refine_overlay.wait_spoken(overlay, (unspoken, 4.0), lambda: True, lambda: overlay.now)
+    assert overlay.now == pytest.approx(4.0 + next_refine_overlay.PROMPT_GAP_S, abs=0.05)
+    assert next_refine_overlay._sentences("Close your eyes gently\nOpen them at the chime.") == (
+        "Close your eyes gently. Open them at the chime."
+    )
+
+
 def test_every_prompt_key_exists_in_english():
     import os
 
@@ -893,3 +1035,5 @@ def test_every_prompt_key_exists_in_english():
     english = _load_toml(os.path.join(_lang_dir(), "en.toml"))
     for step in nr.expression_steps(pupil=True):
         assert _lookup(english, step.text_key)
+    for key in ("refine.intro", "refine.applied", "refine.not_applied", "refine.failed", "refine.no_model"):
+        assert _lookup(english, key)

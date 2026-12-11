@@ -25,6 +25,7 @@ from next_smartcal import (
     _heldout_errors_deg,
     _fit_next_smartcal,
     _SMARTCAL_MAX_GAIN,
+    bind_smartcal_to_model,
     calibration_range_args,
     current_gaze_tangents,
     gaze_fit_applied,
@@ -107,6 +108,35 @@ def _processor(raw_by_dot, eye=EyeId.LEFT):
         _next_smartcal_b=None,
         _next_smartcal_warp=None,
     )
+
+
+def test_a_new_fit_is_stamped_with_its_model_and_drops_another_models_parts():
+    tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
+    exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
+    ep = _processor(exact)
+    ep._next_model = "NEXT_XL_ETVR_121026.onnx"
+    ep.config = SimpleNamespace(
+        next_smartcal_model="NEXT_ETVR_121026.onnx",
+        next_smartcal_lid_neutral=0.6,
+        next_smartcal_brow_neutral=0.4,
+    )
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS)
+    assert ep.config.next_smartcal_model == "NEXT_XL_ETVR_121026.onnx"
+    assert ep.config.next_smartcal_w == ep._next_smartcal_w is not None
+    # The other model's lid and brow anchors do not ride along with the new fit.
+    assert ep.config.next_smartcal_lid_neutral is None and ep.config.next_smartcal_brow_neutral is None
+    assert bind_smartcal_to_model(ep, "NEXT_XL_ETVR_121026.onnx")
+    assert not bind_smartcal_to_model(ep, "NEXT_ETVR_121026.onnx") and ep._next_smartcal_w is None
+
+
+def test_a_second_fit_on_the_same_model_keeps_the_other_parts():
+    tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
+    exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
+    ep = _processor(exact)
+    ep._next_model = "NEXT_ETVR_121026.onnx"
+    ep.config = SimpleNamespace(next_smartcal_model="NEXT_ETVR_121026.onnx", next_smartcal_lid_neutral=0.6)
+    assert _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS)
+    assert ep.config.next_smartcal_lid_neutral == 0.6 and ep.config.next_smartcal_w is not None
 
 
 def _model(tan_x, tan_y, up=1.4, down=0.8, offset=(0.02, -0.03)):

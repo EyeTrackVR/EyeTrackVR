@@ -81,11 +81,6 @@ class OSCSettingsModule(BaseSettingsModule):
         if mode_var is not None and any(field in data for field in mode_fields):
             mode_var.set(self._output_mode_from(self.config))
 
-    def reset_to_defaults(self, defaults):
-        mode_var = self.tk_vars.get(self.gui_osc_output_mode)
-        if mode_var is not None:
-            mode_var.set(self._output_mode_from(defaults))
-
     def build(self, parent):
         osc_out_initial = self._output_mode_from(self.config)
 

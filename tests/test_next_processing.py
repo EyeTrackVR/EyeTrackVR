@@ -272,6 +272,92 @@ def test_a_fit_from_the_other_kind_of_model_is_ignored(model, fit_space, caplog)
     assert first == unfitted
 
 
+# ── a calibration belongs to the model it was made on ────────────────────────────
+
+MADE_ON = "NEXT_ETVR_121026.onnx"
+
+
+class _Calibrated(NextProcessingMixin):
+    """An eye whose config holds a full Smart Calib, loaded as at start-up."""
+
+    def __init__(self, made_on=MADE_ON):
+        self.eye_id = EyeId.LEFT
+        self.settings = GAZE_LIMITS
+        self._next_gaze_space = "tan"
+        self.config = SimpleNamespace(
+            next_smartcal_w=list(FIT_W),
+            next_smartcal_b=list(FIT_B),
+            next_smartcal_warp="angle",
+            next_smartcal_gaze_space="tan",
+            next_smartcal_lid_neutral=0.6,
+            next_smartcal_brow_neutral=0.4,
+            next_smartcal_model=made_on,
+        )
+        for name, value in vars(self.config).items():
+            setattr(self, "_" + name, value)
+
+    def in_effect(self):
+        return (
+            self._next_smartcal_w,
+            self._next_smartcal_b,
+            self._next_smartcal_warp,
+            self._next_smartcal_gaze_space,
+            self._next_smartcal_lid_neutral,
+            self._next_smartcal_brow_neutral,
+        )
+
+
+FULL = (FIT_W, FIT_B, "angle", "tan", 0.6, 0.4)
+OFF = (None,) * 6
+
+
+@pytest.mark.parametrize("path", [f"assets/models/{MADE_ON}", "assets/models/NEXT_ETVR_121026.fp16.onnx"])
+def test_a_calibration_stays_on_the_model_it_was_made_on(path, caplog):
+    p = _Calibrated()
+    with caplog.at_level("WARNING"):
+        p._next_bind_smartcal(path)  # Lite is the same weights at half precision
+    assert p.in_effect() == FULL and not caplog.records
+    assert p._next_gaze_out(0.5, 0.0)[0] == pytest.approx((0.676 * 0.5 + 0.004) / _tan(40.0))
+
+
+def test_a_calibration_is_off_on_another_model_and_back_on_its_own(caplog):
+    p = _Calibrated()
+    stored = dict(vars(p.config))
+    with caplog.at_level("WARNING"):
+        for _frame in range(3):
+            p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_121026.onnx")
+    assert p.in_effect() == OFF
+    assert p._next_gaze_out(0.2, 0.1) == _GazeOut(model="tan")._next_gaze_out(0.2, 0.1)  # the model's own
+    said = [r.getMessage() for r in caplog.records]
+    assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_121026.onnx" in said[0]
+    assert vars(p.config) == stored  # kept for the model it belongs to
+    p._next_bind_smartcal(f"assets/models/{MADE_ON}")
+    assert p.in_effect() == FULL
+
+
+def test_a_calibration_from_a_build_that_did_not_record_its_model_is_off(caplog):
+    p = _Calibrated(made_on=None)
+    with caplog.at_level("WARNING"):
+        p._next_bind_smartcal(f"assets/models/{MADE_ON}")
+    assert p.in_effect() == OFF
+    assert ["an earlier model" in r.getMessage() for r in caplog.records] == [True]
+
+
+def test_an_eye_without_a_calibration_says_nothing_on_a_model_change(caplog):
+    p = _Calibrated()
+    p.config = SimpleNamespace()
+    with caplog.at_level("WARNING"):
+        p._next_bind_smartcal(f"assets/models/{MADE_ON}")
+    assert p.in_effect() == OFF and not caplog.records
+
+
+def test_a_runner_without_a_model_file_leaves_the_calibration_alone():
+    p = _Calibrated()
+    p._next_bind_smartcal(None)
+    p._next_bind_smartcal(Mock())  # a stand-in runner in other tests
+    assert p.in_effect() == FULL and p._next_model is None
+
+
 # ── flips and lid/brow calibration ───────────────────────────────────────────
 
 

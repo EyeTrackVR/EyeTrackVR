@@ -27,8 +27,18 @@ def quick_run(monkeypatch):
     monkeypatch.setattr(next_smartcal, "READY_REST_S", 0.05)
     monkeypatch.setattr(next_smartcal, "REACTION_S", 0.0)
     monkeypatch.setattr(next_smartcal, "NEXT_SMARTCAL_CAPTURE_WINDOW_S", 0.04)
-    monkeypatch.setattr(next_smartcal, "_SMARTCAL_SUMMARY_S", 0.0)
+    monkeypatch.setattr(next_smartcal, "DOT_MIN_CAPTURE_S", 0.04)
+    monkeypatch.setattr(next_smartcal, "DOT_DWELL_S", 0.1)
     monkeypatch.setattr(gaze_capture, "SETTLE_S", 0.03)
+
+
+@pytest.fixture(autouse=True)
+def announced(monkeypatch):
+    """What the run told the user in the headset once it was done, as
+    (text, success). The notice itself is another overlay launch."""
+    notices = []
+    monkeypatch.setattr(next_smartcal, "announce", lambda text, success, *_a: notices.append((text, success)))
+    return notices
 
 
 @pytest.fixture
@@ -110,7 +120,7 @@ def _port_is_free(port):
         sock.bind(("127.0.0.1", port))
 
 
-def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp_path, monkeypatch):
+def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp_path, monkeypatch, announced):
     record = fake_overlay()
     eye = _Eye(monkeypatch)
 
@@ -127,10 +137,11 @@ def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp
     # The centre dot comes up with the instruction, which goes away once the
     # gaze rests on it. That centre dot is the layout's first.
     assert commands[1:4] == ["110", "111 0.0000 0.0000", "98"]
-    assert commands[4:-3] == [f"111 {x:.4f} {y:.4f}" for x, y in NEXT_SMARTCAL_DOTS[1:]]
-    assert commands[-3] == "119"
-    assert commands[-2] == "50 Calibration set"
-    assert commands[-1] == "200"
+    assert commands[4:-2] == [f"111 {x:.4f} {y:.4f}" for x, y in NEXT_SMARTCAL_DOTS[1:]]
+    # The overlay closes right after the last dot. The fit runs with the user
+    # back in the game, and a notice over it then says the calibration is set.
+    assert commands[-2:] == ["119", "200"]
+    assert announced == [("Calibration set", True)]
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
     assert not var.overlay_active
     _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
@@ -171,6 +182,49 @@ def test_a_dot_is_captured_once_the_gaze_rests_on_it(fake_overlay, monkeypatch):
         arrived = _model(*next_smartcal_dot_tangents(layout=[(x, y)])[0])
         samples = eye.processor._next_smartcal_samples[dot]
         assert samples and all(sample[:2] == pytest.approx(arrived) for sample in samples), dot
+
+
+def test_every_dot_stays_up_equally_long_however_soon_the_gaze_rests(fake_overlay, tmp_path, monkeypatch):
+    monkeypatch.setattr(next_smartcal, "DOT_DWELL_S", 0.3)
+    monkeypatch.setattr(next_smartcal, "DOT_REST_TIMEOUT_S", 0.25)
+    fake_overlay()
+    eye = _Eye(monkeypatch)
+    at_once = eye._gaze_at
+
+    def now_and_then_slowly(at):
+        # Every third dot the eye takes its time; the others it lands on at once.
+        looks = len([look for look in eye._looks if look[0] <= at])
+        eye.saccade_s = 0.12 if looks % 3 == 0 else 0.0
+        return at_once(at)
+
+    eye.processor._gaze_at = now_and_then_slowly
+
+    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock()).wait(timeout=60)
+
+    (path,) = (tmp_path / "smartcal").glob("*.json")
+    events = json.loads(path.read_text())["events"]
+    held = {dot: at for at, kind, dot in events if kind == "held"}
+    shown = {dot: at for at, kind, dot in events if kind == "show"}
+    captured = {dot: at for at, kind, dot in events if kind == "capture"}
+    waits = [captured[dot] - held[dot] for dot in sorted(captured)]
+    assert max(waits) - min(waits) > 0.08  # the gaze did rest sooner on some dots than on others
+    stays = [shown[dot + 1] - held[dot] for dot in sorted(held) if dot + 1 in shown]
+    assert len(stays) == len(NEXT_SMARTCAL_DOTS) - 1
+    assert min(stays) >= 0.3 - 0.005 and max(stays) < 0.3 + 0.08
+    assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
+
+
+def test_a_run_that_set_no_gaze_calibration_says_so_without_the_success_sound(fake_overlay, monkeypatch, announced):
+    fake_overlay()
+    eye = _Eye(monkeypatch)
+    # A model that reads every dot alike: nothing to fit.
+    eye._gaze_at = lambda at: (0.0, 0.0) if eye._looks else None
+    eye.processor._gaze_at = eye._gaze_at
+
+    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock()).wait(timeout=30)
+
+    assert eye.processor._next_smartcal_w is None
+    assert announced == [("Calibration failed", False)]
 
 
 @pytest.mark.parametrize("noise", [0.03, 0.045])
@@ -267,7 +321,7 @@ def _stop_at_dot(monkeypatch, number):
     monkeypatch.setattr(OverlaySession, "send", send_and_stop)
 
 
-def test_a_stop_from_the_app_ends_the_run_and_closes_the_overlay(fake_overlay, tmp_path, monkeypatch):
+def test_a_stop_from_the_app_ends_the_run_and_closes_the_overlay(fake_overlay, tmp_path, monkeypatch, announced):
     record = fake_overlay()
     eye = _Eye(monkeypatch)
     _stop_at_dot(monkeypatch, 5)
@@ -276,9 +330,11 @@ def test_a_stop_from_the_app_ends_the_run_and_closes_the_overlay(fake_overlay, t
     started = time.monotonic()
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, baseconfig).wait(timeout=30)
 
-    # The overlay is told to quit, as at the end of a whole run.
+    # The overlay is told to quit, as at the end of a whole run, and nothing
+    # is announced: nothing was fitted.
     commands = record.read_text().splitlines()
     assert commands[-1] == "200" and "119" not in commands
+    assert announced == []
     assert len([c for c in commands if c.startswith("111")]) == 5
     assert time.monotonic() - started < 10
     assert eye.processor._next_smartcal_w is None and not baseconfig.save.called

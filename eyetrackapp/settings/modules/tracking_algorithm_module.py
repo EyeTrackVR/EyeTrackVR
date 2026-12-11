@@ -91,7 +91,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         # NEXT (the default and the one under active development) is the only
         # tracker on the main page; LEAP and the classic trackers are under Advanced.
         self._basic_entries = [
-            (tr("algo_tracking.next_recommended"), "next", self.gui_NEXT, "gui_NEXT"),
+            ("NEXT", "next", self.gui_NEXT, "gui_NEXT"),
         ]
         self._advanced_entries = [
             ("LEAP", "leap", self.gui_LEAP, "gui_LEAP"),
@@ -106,11 +106,6 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             if getattr(settings, config_field, False):
                 return name
         return "next"
-
-    def reset_to_defaults(self, defaults):
-        selected_algo = getattr(self, "selected_algo", None)
-        if selected_algo is not None:
-            selected_algo.set(self._selected_from(defaults))
 
     def build(self, parent):
         self.selected_algo = tk.StringVar(value=self._selected_from(self.config))
@@ -134,25 +129,6 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             max_v=self._TRACKING_SPEED_MAX,
             tip=tr("algo_tracking.max_tracking_speed_tip"),
         )
-
-        # Left/right sync: one slider per channel, in the speed slider's grid.
-        for row, field, label in (
-            (4, "gui_NEXT_lid_sync", "next_lid_sync"),
-            (5, "gui_NEXT_brow_sync", "next_brow_sync"),
-        ):
-            sync_var = tk.IntVar(value=int(getattr(self.config, field, DEFAULT_SYNC)))
-            self.tk_vars[getattr(self, field)] = sync_var
-            self._add_slider_with_controls(
-                parent,
-                row=row,
-                label=tr(f"algo_tracking.{label}"),
-                var=sync_var,
-                min_v=0,
-                max_v=SYNC_MAX,
-                tip=tr(f"algo_tracking.{label}_tip"),
-                step=5,
-                zero_text=tr("algo_tracking.next_sync_off"),
-            )
 
         # Per-eye gaze for strabismus / amblyopia (fused by default).
         gaze_frame = self._build_gaze_mode(parent, row=6)
@@ -357,6 +333,24 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 tip=tr("algo_tracking.gaze_scale_tip"),
                 step=0.01,
                 decimals=2,
+            )
+        # NEXT left/right eyelid and eyebrow sync, in the gaze scale grid.
+        for scale_row, field, label in (
+            (2, "gui_NEXT_lid_sync", "next_lid_sync"),
+            (3, "gui_NEXT_brow_sync", "next_brow_sync"),
+        ):
+            sync_var = tk.IntVar(value=int(getattr(self.config, field, DEFAULT_SYNC)))
+            self.tk_vars[getattr(self, field)] = sync_var
+            self._add_slider_with_controls(
+                scale_frame,
+                row=scale_row,
+                label=tr(f"algo_tracking.{label}"),
+                var=sync_var,
+                min_v=0,
+                max_v=SYNC_MAX,
+                tip=tr(f"algo_tracking.{label}_tip"),
+                step=5,
+                zero_text=tr("algo_tracking.next_sync_off"),
             )
         row += 1
 

@@ -17,6 +17,7 @@ from next_model import (
     MODEL_VARIANTS,
     NEXT_cls,
     TimedMedian,
+    calibration_model_name,
     compose_variant,
     model_file_for_variant,
     variant_from_settings,
@@ -95,21 +96,31 @@ def test_setup_auto_variants_exclude_psvr():
 @pytest.mark.parametrize("base", ["ETVR", "BSB", "PSVR"])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base):
     for variant, name in (
-        (base, f"NEXT_{base}_112926.onnx"),
-        (base + " LITE", f"NEXT_{base}_112926.fp16.onnx"),
-        (base + " LARGE", f"NEXT_LARGE_{base}_112926.onnx"),
+        (base, f"NEXT_{base}_121026.onnx"),
+        (base + " LITE", f"NEXT_{base}_121026.fp16.onnx"),
+        (base + " LARGE", f"NEXT_LARGE_{base}_121026.onnx"),
     ):
         assert variant in MODEL_VARIANTS
         expected = f"assets/models/{name}"
         assert model_file_for_variant(variant) == expected
         assert stereo_model_file(variant) == expected
     # Tobii shares the PSVR family (trained on the Tobii dataset).
-    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_112926.onnx"
+    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_121026.onnx"
+
+
+def test_a_calibration_is_named_after_the_model_file():
+    names = {
+        size: calibration_model_name(model_file_for_variant(compose_variant("ETVR", size))) for size in MODEL_SIZES
+    }
+    assert names["NORMAL"] == "NEXT_ETVR_121026.onnx" == names["LITE"]  # same weights at half precision
+    assert len(set(names.values())) == 3
+    assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_121026.onnx") == "NEXT_XL_BSB_121026.onnx"
+    assert calibration_model_name(None) is None and calibration_model_name("") is None
 
 
 @pytest.mark.parametrize("base", ["ETVR", "BSB"])
 def test_xl_uses_the_xl_export(base):
-    assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_112926.onnx"
+    assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_121026.onnx"
 
 
 def test_every_size_resolves_to_a_shipped_file():

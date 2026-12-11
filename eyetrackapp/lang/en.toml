@@ -26,7 +26,7 @@ authors = ["EyeTrackVR"]
 [nav]
 tracking = "Tracking"
 settings = "Settings"
-algo = "Algo Settings"
+algo = "Algorithms"
 vrcft = "VRCFT Module Settings"
 
 # ---------------------------------------------------------------------------
@@ -87,10 +87,8 @@ contribute_data_btn = "Contribute Data"
 bug_report_btn = "Bug Report"
 # Overlay shown in the bottom bar when the window loses focus
 interface_paused = "- - -  Interface Paused  - - -"
-# Settings-page bottom button: delete the config file
-delete_config_btn = "Delete config"
-# Settings-page bottom button: reset settings to defaults
-reset_settings_btn = "Reset settings to default"
+# Settings-page bottom button: wipe the config files and restart
+delete_config_btn = "Clear settings"
 
 # ---------------------------------------------------------------------------
 # "Having Issues?" help popup
@@ -262,10 +260,8 @@ advanced_notice_body = "Advanced settings are old tuning options and settings fo
 advanced_notice_ack = "I understand"
 advanced_notice_back = "Go back"
 open_logs = "Open Logs"
-delete_config_title = "Delete config"
-delete_config_message = "Delete the config and close EyeTrackVR?\nAll settings, calibrations and camera sources will be lost."
-reset_confirm_title = "Reset settings"
-reset_confirm_message = "Reset these settings to their defaults?"
+delete_config_title = "Clear settings"
+delete_config_message = "Clear all settings and restart EyeTrackVR?\nAll settings, calibrations and camera sources go back to their defaults."
 # Section header titles (LabelFrame around each settings module)
 section_general = "General Settings"
 section_oneeuro = "Smoothing filter"
@@ -310,13 +306,13 @@ vr_dashboard = "SteamVR dashboard panel"
 vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Recenter, Calibrate and foveated rendering."
 # Language selector (dropdown)
 language = "Language"
-language_tip = "Choose the app language. Restart to apply."
+language_tip = "Choose the app language. EyeTrackVR restarts to apply it."
 language_restart_title = "Language changed"
-language_restart_note = "Restart EyeTrackVR to apply the new language."
+language_restart_note = "EyeTrackVR will now restart to apply the new language."
 light_mode = "Light mode"
-light_mode_tip = "Use a light theme instead of dark. Restart to apply."
+light_mode_tip = "Use a light theme instead of dark. EyeTrackVR restarts to apply it."
 light_mode_restart_title = "Theme changed"
-light_mode_restart_note = "Restart EyeTrackVR to apply the new theme."
+light_mode_restart_note = "EyeTrackVR will now restart to apply the new theme."
 background_mode = "Run in Background, Track Only in Games"
 background_mode_tip = "Start minimized when you sign in, minimize to the system tray, and only run the cameras while a VR game is running or this window is open. Open the app from its tray icon."
 
@@ -342,8 +338,6 @@ next_squint_y_hold = "Hold vertical gaze when squinting"
 next_squint_y_hold_tip = "Turn on if your gaze drifts up or down when you squint. Vertical gaze holds its last position while your eyes close."
 next_dominant_eye = "Dominant"
 next_dominant_eye_tip = "Your dominant eye, the one that looks straight at what you focus on. Used by Dominant eye mode and for calibration."
-# Tracker choice label for the NEXT model
-next_recommended = "NEXT (recommended)"
 next_dominant_eye_left = "Left"
 next_dominant_eye_right = "Right"
 max_tracking_speed = "Max Tracking Speed (Hz)"
@@ -959,6 +953,8 @@ no_range = "The check could not be scored: the overlay did not report where it s
 yes = "Yes"
 no = "No"
 ok = "OK"
+# The safe answer beside a button named after the action (ui_dialog.ask_confirm)
+cancel = "Cancel"
 
 # ---------------------------------------------------------------------------
 [refine]
@@ -977,5 +973,8 @@ brow_down = "Lower your eyebrows (frown)\nEyes relaxed and open."
 pupil_bright = "Look at a bright scene\nTurn the headset brightness up or look at a bright area."
 pupil_dim = "Look at a dark scene\nTurn the brightness down or look at a dark area."
 saved = "Expression refinement saved."
+# Short notices shown over the game once the refinement was fitted
+applied = "Refinement Applied!"
+not_applied = "Refinement not applied"
 failed = "Expression refinement not saved: not enough steady open-eye frames. Check the cameras and try again."
 no_model = "Expression refinement needs a running NEXT model with tower features."

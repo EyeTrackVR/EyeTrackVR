@@ -5,6 +5,8 @@ description = "Opensource, affordable VR eye tracker for VRChat"
 authors = ["RedHawk989"]
 license = "Babble Software Distribution License 1.0"
 repository = "https://github.com/EyeTrackVR/EyeTrackVR"
+# Not an installable package (shipped via PyInstaller); dependency management only.
+package-mode = false
 
 [tool.poetry.dependencies]
 python = "~3.14.0"

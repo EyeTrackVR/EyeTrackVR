@@ -305,6 +305,11 @@ FIT = {"calib_axes": [1.0, 2.0], "calib_evecs": [[1.0, 0.0], [0.0, 1.0]], "calib
             id="v6: automatic receive port becomes the default",
         ),
         pytest.param(
+            {"version": 8, "settings": {"gui_NEXT_lid_sync": 50, "gui_NEXT_brow_sync": 30}},
+            {"version": V, "settings": {"gui_NEXT_lid_sync": 55, "gui_NEXT_brow_sync": 30}},
+            id="v8: sync left at the old default moves to the new one; a changed one stays",
+        ),
+        pytest.param(
             {
                 "version": V,
                 "settings": {"gui_osc_oscquery": False, "gui_model_variant": "BSB LITE", "gui_NEXT_BSB": True},

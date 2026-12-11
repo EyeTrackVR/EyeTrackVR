@@ -157,41 +157,9 @@ def test_language_box_follows_a_language_set_elsewhere(tk_root, monkeypatch):  #
     module = gsm.GeneralSettingsModule(config=SimpleNamespace(gui_language="de"), widget_id=0)
     module._build_language_row(ttk.Frame(tk_root), 0)
     assert module._lang_display_var.get() == "Deutsch"
-    # What Reset to defaults and the wizard's language step (via the config listener) do.
+    # What the wizard's language step (via the config listener) do.
     module.apply_external_changes({"gui_language": "en"})
     assert module._lang_display_var.get() == "English"
-
-
-# ------------------------------------------------------------------ Reset to defaults
-
-
-def test_reset_restores_the_defaults_and_saves_them():
-    from settings.modules.osc_settings_module import OSCSettingsModule
-    from settings.modules.tracking_algorithm_module import TrackingAlgorithmModule
-
-    user = EyeTrackSettingsConfig(
-        gui_vrc_native=True, gui_pyvrcft=False, gui_LEAP=True, gui_NEXT=False, gui_osc_vrcft_v2=True
-    )
-    defaults = EyeTrackSettingsConfig()
-    main_config = _main_config(**user.model_dump())
-    widget = BaseSettingsWidget(0, main_config, [OSCSettingsModule, TrackingAlgorithmModule])
-    osc, algo = widget.initialized_modules
-    for module in (osc, algo):
-        module.tk_vars = {getattr(module, f): _Var(getattr(user, f)) for f in module.validation_model.model_fields}
-    # The radio groups the reset hooks put back (or the old choice is written back next tick).
-    osc.tk_vars[osc.gui_osc_output_mode] = _Var("native")
-    algo.selected_algo = _Var("leap")
-
-    widget.reset_config()
-
-    for module in (osc, algo):
-        values = module.get_values_map()
-        for field in module.validation_model.model_fields:
-            assert values[getattr(module, field)] == getattr(defaults, field), field
-    ((saved, save),) = main_config.saved
-    assert save is True
-    assert saved["gui_vrc_native"] == defaults.gui_vrc_native and saved["gui_LEAP"] == defaults.gui_LEAP
-    assert saved["gui_NEXT"] == defaults.gui_NEXT and saved["gui_osc_vrcft_v2"] == defaults.gui_osc_vrcft_v2
 
 
 # ------------------------------------------------------------------ validation of the real fields

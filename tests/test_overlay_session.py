@@ -221,6 +221,66 @@ def test_a_wait_for_a_silent_overlay_ends_soon_after_a_stop(fake_overlay):
     _port_is_free()
 
 
+def test_a_mode_is_only_launched_when_the_overlay_binary_lists_it(monkeypatch, tmp_path):
+    import os
+
+    binary = tmp_path / "EyeTrackVR-Overlay.exe"
+    binary.write_bytes(b"")
+    usage = {"text": "EyeTrackVR-Overlay [9point|center|interactive|preview]\n    [--coverage=0.70]\n"}
+    asked, launched = [], []
+    monkeypatch.setattr(overlay_launch, "overlay_executable", lambda: str(binary))
+    monkeypatch.setattr(overlay_launch, "_overlay_modes", {})
+    monkeypatch.setattr(
+        overlay_launch.subprocess,
+        "run",
+        lambda command, **_kw: asked.append(command) or SimpleNamespace(stdout=usage["text"].encode()),
+    )
+    monkeypatch.setattr(overlay_launch, "overlay_command", lambda *args: launched.append(args))
+
+    assert overlay_launch.overlay_supports("interactive") and not overlay_launch.overlay_supports("toast")
+    assert asked == [[str(binary), "--help"]]  # asked once per binary
+    # An overlay from before the toast mode would run its default calibration,
+    # grey backdrop and all, for the unknown name: it is never launched for it.
+    assert overlay_launch.show_toast("Refinement Applied!") is False and launched == []
+
+    # A newer binary in its place is asked again.
+    usage["text"] = "EyeTrackVR-Overlay [9point|center|interactive|preview|toast]\n"
+    later = os.path.getmtime(binary) + 10
+    os.utime(binary, (later, later))
+    assert overlay_launch.overlay_supports("toast")
+
+
+def test_a_toast_shows_its_text_and_waits_for_the_overlay_to_close(fake_overlay, monkeypatch):
+    monkeypatch.setattr(overlay_launch, "overlay_supports", lambda mode: mode == "toast")
+    fake_overlay(signals=[255], linger=0.3)
+    shown = []
+
+    assert overlay_launch.show_toast("Refinement Applied!", on_shown=lambda: shown.append(True))
+
+    assert shown == [True]
+    _port_is_free()
+
+
+def test_a_notice_that_cannot_be_shown_still_plays_its_sound_and_is_no_error(fake_overlay, monkeypatch):
+    monkeypatch.setattr(overlay_launch, "overlay_supports", lambda mode: mode == "toast")
+    played = []
+    monkeypatch.setattr(overlay_launch, "PlaySound", lambda path, _flags: played.append(path))
+    fake_overlay(signals=[], linger=0.0)  # what the overlay does without SteamVR
+
+    assert overlay_launch.show_toast("Refinement Applied!") is False
+    overlay_launch.announce("Refinement Applied!")
+    assert len(played) == 1 and played[0].replace("\\", "/").endswith("assets/audio/applied.wav")
+    # Something that was not applied gets its notice without the success sound.
+    overlay_launch.announce("Refinement not applied", success=False)
+    assert len(played) == 1
+    _port_is_free()
+
+    # With the notice up, the sound plays as it comes up, once.
+    fake_overlay(signals=[255], linger=0.2)
+    overlay_launch.announce("Refinement Applied!")
+    assert len(played) == 2
+
+
 def test_a_stop_is_only_taken_from_a_run_that_can_stop():
     from calibration_state import begin_overlay_run, end_overlay_run, overlay_keep_going, request_overlay_stop, var
 

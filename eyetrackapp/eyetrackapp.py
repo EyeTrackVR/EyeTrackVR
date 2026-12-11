@@ -186,9 +186,14 @@ def main():
     # One copy per user: a second (opened by hand, or auto-launched by SteamVR
     # while one already runs) would fight the first over cameras and OSC ports.
     # Checked before the config is touched so the second copy writes nothing.
-    from utils import single_instance
+    from utils import relaunch, single_instance
 
-    if not single_instance.acquire():
+    if relaunch.RELAUNCH_ARG in sys.argv[1:]:
+        # Started by Clear settings: the old copy is still shutting down.
+        acquired = relaunch.acquire_after_relaunch(single_instance.acquire)
+    else:
+        acquired = single_instance.acquire()
+    if not acquired:
         logger.warning("EyeTrackVR is already running; this copy is exiting")
         if login_autostart.BACKGROUND_ARG in sys.argv[1:]:
             return  # a sign-in start with the app already running: nothing to tell anyone
@@ -484,21 +489,36 @@ def main():
 
             nav = ttk.Frame(self.root)
             self._nav = nav
-            self._nav_pack = {"fill": "x", "padx": 16, "pady": (16, 4)}
+            # Left edge 24 px, the same as the tracking sidebar's and the bottom row's.
+            self._nav_pack = {"fill": "x", "padx": 24, "pady": (16, 4)}
             nav.pack(**self._nav_pack)
             self._nav_buttons = {}
-            for page_id, label in (
-                ("tracking", tr("nav.tracking")),
-                ("settings", tr("nav.settings")),
-                ("algo", tr("nav.algo")),
-                ("vrcft", tr("nav.vrcft")),
+            # Each button's icon in both button styles' text colours, so the icon
+            # follows the text when the button is highlighted; none without an icon font.
+            import ui_icons
+
+            self._nav_icons = {}
+            style = ttk.Style(self.root)
+            icon_px = round(16 * self._dpi_scale)
+            for page_id, label, icon in (
+                ("tracking", tr("nav.tracking"), "home"),
+                ("settings", tr("nav.settings"), "settings"),
+                ("algo", tr("nav.algo"), "config"),
+                ("vrcft", tr("nav.vrcft"), "face"),
             ):
+                images = {
+                    s: ui_icons.photo(self.root, icon, icon_px, style.lookup(s, "foreground"), gap=icon_px // 3)
+                    for s in ("TButton", "Accent.TButton")
+                }
                 btn = ttk.Button(nav, text=label, command=lambda p=page_id: self.show_page(p))
-                btn.pack(side="left", padx=4)
+                if images["TButton"] is not None:
+                    self._nav_icons[page_id] = images
+                    btn.configure(image=images["TButton"], compound="left")
+                btn.pack(side="left", padx=(0, 8))
                 self._nav_buttons[page_id] = btn
 
             self.content = ttk.Frame(self.root)
-            self.content.pack(fill="both", expand=True, padx=8, pady=(0, 16))
+            self.content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
             from scroll_page import ScrollPage
 
@@ -640,13 +660,14 @@ def main():
 
             tracking_outer = ttk.Frame(self.tracking_tab)
             tracking_outer.pack(fill="both", expand=True)
-            tracking_sidebar = ttk.Frame(tracking_outer, width=round(300 * self._dpi_scale))
+            tracking_sidebar = ttk.Frame(tracking_outer, width=round(270 * self._dpi_scale))
             tracking_sidebar.pack_propagate(False)
             tracking_sidebar.pack(side="left", fill="y", padx=(0, 16))
             sidebar_inner = ttk.Frame(tracking_sidebar, padding=16)
             sidebar_inner.pack(fill="both", expand=True)
             tracking_main = ttk.Frame(tracking_outer)
-            tracking_main.pack(side="left", fill="both", expand=True)
+            # Starts at the sidebar's padding, so the eyes' status lines sit level with "Camera Settings".
+            tracking_main.pack(side="left", fill="both", expand=True, pady=(16, 0))
 
             _sidebar_hdr_font = ("Segoe UI", 10, "bold")  # points: tk scaling handles DPI
             # The setup type (ETVR, Bigscreen Beyond, Steam Frame) is picked in the setup wizard.
@@ -800,7 +821,7 @@ def main():
             # within the full tracking_main width. Tight top padding keeps the
             # buttons close to the visualization above.
             self._tracking_actions = ttk.Frame(tracking_main)
-            self._tracking_actions.pack(fill="x", pady=(40, 0))
+            self._tracking_actions.pack(fill="x", pady=(24, 0))
             actions_inner = ttk.Frame(self._tracking_actions)
             actions_inner.pack(anchor="center")
             self._calibration_btn_text = tk.StringVar(value=tr("tracking.start_calibration"))
@@ -811,33 +832,28 @@ def main():
                 style="Accent.TButton",
             )
             # The same margin on every button, so the group's centre is the row's.
-            self._global_calibration_btn.pack(side="left", padx=6)
+            self._global_calibration_btn.pack(side="left", padx=4)
             attach_tooltip(self._global_calibration_btn, tr("tracking.start_calibration_tip"))
             self._recenter_btn = ttk.Button(
                 actions_inner,
                 text=tr("tracking.recenter_btn"),
                 command=self._on_global_recenter,
             )
-            self._recenter_btn.pack(side="left", padx=6)
+            self._recenter_btn.pack(side="left", padx=4)
             attach_tooltip(self._recenter_btn, tr("tracking.recenter_btn_tip"))
             # Per-user NEXT expression refinement (next_refine_overlay): its own
-            # guided run, kept across sessions; Clear forgets it. Shown with
-            # the NEXT tracker only (see _sync_next_refine_buttons).
+            # guided run, kept across sessions. One button: Refine runs it, and
+            # once there is a refinement it becomes Clear, which forgets it. Shown
+            # with the NEXT tracker only (see _sync_next_refine_buttons).
             self._next_refine_btn = ttk.Button(
                 actions_inner,
                 text=tr("refine.button"),
-                command=self._on_next_refine,
+                command=self._on_next_refine_toggle,
             )
-            attach_tooltip(self._next_refine_btn, tr("refine.button_tip"))
-            self._next_refine_clear_btn = ttk.Button(
-                actions_inner,
-                text=tr("refine.clear_button"),
-                command=self._on_next_refine_clear,
-            )
-            attach_tooltip(self._next_refine_clear_btn, tr("refine.clear_button_tip"))
-            self._next_refine_visible = (False, False)
+            self._next_refine_tip = attach_tooltip(self._next_refine_btn, tr("refine.button_tip"))
+            self._next_refine_state = (False, False)  # (shown, refined)
             bottom = ttk.Frame(self.root)
-            bottom.pack(fill="x", padx=8, pady=4)
+            bottom.pack(fill="x", padx=24, pady=(0, 16))
             # Help buttons; hidden on the Bug Report page, which is where they lead.
             self._help_actions_row = ttk.Frame(bottom)
             self._help_actions_row.pack(side="left")
@@ -847,24 +863,19 @@ def main():
             ).pack(side="left")
             ttk.Button(
                 self._help_actions_row, text=tr("tracking.bug_report_btn"), command=lambda: self.show_page("bug")
-            ).pack(side="left", padx=(10, 0))
+            ).pack(side="left", padx=(8, 0))
             self.focus_label = ttk.Label(bottom, text=tr("tracking.interface_paused"))
             self.focus_label.pack(side="left", padx=12)
             self.focus_label.pack_forget()
 
             # Settings-only actions, shown only while a settings page is active.
             self._settings_actions_row = ttk.Frame(bottom)
-            # Normal themed buttons; each asks before it does anything (base_settings).
+            # Clear settings: asks first, then wipes the config and restarts (base_settings).
             ttk.Button(
                 self._settings_actions_row,
                 text=tr("tracking.delete_config_btn"),
                 command=self._active_settings_delete_config,
             ).pack(side="right", padx=(8, 0))
-            ttk.Button(
-                self._settings_actions_row,
-                text=tr("tracking.reset_settings_btn"),
-                command=self._active_settings_reset_config,
-            ).pack(side="right")
 
             self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
             self.root.bind("<Unmap>", self._on_root_unmap, add="+")
@@ -893,7 +904,7 @@ def main():
                 if not button.winfo_manager():
                     # VRCFT is the final navigation item, so repacking it keeps
                     # the original tab order.
-                    button.pack(side="left", padx=4)
+                    button.pack(side="left", padx=(0, 8))
             else:
                 button.pack_forget()
                 if self.current_page == "vrcft":
@@ -919,11 +930,6 @@ def main():
                 "vrcft": settings[2],
             }.get(self.current_page.removesuffix("_advanced"))
 
-        def _active_settings_reset_config(self):
-            widget = self._active_settings_widget()
-            if widget is not None:
-                widget.ask_reset_config()
-
         def _active_settings_delete_config(self):
             widget = self._active_settings_widget()
             if widget is not None:
@@ -932,18 +938,21 @@ def main():
         def _sync_nav_buttons(self):
             """Highlight the current page with Sun Valley accent (blue) vs default TButton."""
             for page_id, btn in self._nav_buttons.items():
-                btn.configure(style="Accent.TButton" if page_id == self.current_page else "TButton")
+                style = "Accent.TButton" if page_id == self.current_page else "TButton"
+                btn.configure(style=style)
+                if page_id in self._nav_icons:
+                    btn.configure(image=self._nav_icons[page_id][style])
 
         def _apply_initial_window_geometry(self):
-            # Just wide enough for the widest page: the Advanced algorithm page's
-            # eyelid tuning (about 837 px at 100%; the Tracking page needs 763).
-            # The eye panels reach full width only after the window is up, so the
-            # size requested now is short of it; the floor avoids a visible jump.
-            # Cropping mode and the ET debug images need more: _grow_to_fit
-            # widens the window for them.
+            # Just big enough for the Tracking page in English (about 697 x 429 px
+            # of page at 100%, plus the navigation and the bottom row). The eye
+            # panels reach full width only after the window is up, so the size
+            # requested now is short of it; the floor avoids a visible jump.
+            # Cropping mode, the ET debug images and some pages in longer
+            # languages need more: _grow_to_fit widens the window for them.
             self.root.update_idletasks()
             s = self._dpi_scale
-            min_w, min_h = round(840 * s), round(660 * s)
+            min_w, min_h = round(720 * s), round(540 * s)
             w = max(self.root.winfo_reqwidth(), min_w)
             h = max(self.root.winfo_reqheight(), min_h)
             self.root.geometry(f"{w}x{h}")
@@ -958,9 +967,16 @@ def main():
                 self._grow_to_fit()
 
         def _grow_to_fit(self):
-            """Widen the window when the Tracking page needs more room than it has:
+            """Widen the window when the page shown needs more room than it has:
             cropping mode and the ET debug images make the eye panels wider than
-            the default width allows. Never narrows it."""
+            the default width allows, and some pages are wider in longer
+            languages. Never narrows it."""
+            # A page asks for its content's width only when its own size changes,
+            # so content that has since grown wider (eye panels filling in) asks now.
+            for page in (self.tracking_page, *self._page_frames.values()):
+                if page.winfo_ismapped():
+                    page.sync_width()
+            self.root.update_idletasks()
             need = min(self.root.winfo_reqwidth(), self.root.winfo_screenwidth())
             have = self.root.winfo_width()
             if have > 1 and need > have:
@@ -1535,6 +1551,9 @@ def main():
                 self._bug_report.window.pack(fill="both", expand=True)
                 self.root.update_idletasks()
                 self.root.after(0, lambda s=seq: self._deferred_enter_tracking(s))
+            # Some pages are wider than the default window in longer languages
+            # (French Advanced Algorithms); widen for them once they have laid out.
+            self.root.after(100, self._grow_to_fit)
 
         def _deferred_enter_tracking(self, seq: int) -> None:
             if seq != self._nav_teardown_seq:
@@ -1748,7 +1767,7 @@ def main():
                 if in_roi:
                     self._tracking_actions.pack_forget()
                 else:
-                    self._tracking_actions.pack(fill="x", pady=(40, 0))
+                    self._tracking_actions.pack(fill="x", pady=(24, 0))
             if hasattr(self, "_crop_eye_row"):
                 if in_roi:
                     self._crop_eye_row.pack(fill="x")
@@ -1801,16 +1820,31 @@ def main():
 
             reset_next_expression_refinement(config)
 
+        @staticmethod
+        def _next_refined() -> bool:
+            return getattr(config.settings, "next_refine_expression", None) is not None
+
+        def _on_next_refine_toggle(self):
+            if self._next_refined():
+                self._on_next_refine_clear()
+            else:
+                self._on_next_refine()
+            self._sync_next_refine_buttons()
+
         def _sync_next_refine_buttons(self):
-            on = _next_smartcal_selected() and any(e.started() for e in eyes)
-            show = (on, on and getattr(config.settings, "next_refine_expression", None) is not None)
-            if show == self._next_refine_visible:
+            shown = _next_smartcal_selected() and any(e.started() for e in eyes)
+            state = (shown, self._next_refined())
+            if state == self._next_refine_state:
                 return
-            self._next_refine_visible = show
-            for button, visible in zip((self._next_refine_btn, self._next_refine_clear_btn), show):
-                button.pack_forget()
-                if visible:
-                    button.pack(side="left", padx=6)
+            was_shown, _ = self._next_refine_state
+            self._next_refine_state = state
+            refined = state[1]
+            self._next_refine_btn.configure(text=tr("refine.clear_button" if refined else "refine.button"))
+            self._next_refine_tip.update_text(tr("refine.clear_button_tip" if refined else "refine.button_tip"))
+            if shown and not was_shown:
+                self._next_refine_btn.pack(side="left", padx=4)
+            elif was_shown and not shown:
+                self._next_refine_btn.pack_forget()
 
         def _sync_global_calibration_button(self):
             calibrating = self._any_eye_calibrating() or self._overlay_run_is(calibration_state.OVERLAY_RUN_SMARTCAL)

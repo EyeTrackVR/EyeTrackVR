@@ -15,9 +15,9 @@ from config import (
     BACKUP_CONFIG_FILE_NAME,
     CONFIG_FILE_NAME,
     EyeTrackConfig,
-    EyeTrackSettingsConfig,
 )
 from localization import tr
+from utils import relaunch
 from utils.logging_utils import open_logs
 
 logger = logging.getLogger(__name__)
@@ -366,25 +366,32 @@ class BaseSettingsWidget:
             self.close_advanced()
 
     def delete_config(self):
-        """Wipe the on-disk config (main + backup) and exit. Next launch will
-        start from defaults. We exit rather than re-init the in-memory config
-        because the running app holds references to the existing settings
-        objects in every module, so a hot-swap would leave stale state
+        """Clear settings: wipe the on-disk config (main + backup), then restart
+        the app so it comes back up on defaults. A restart rather than reloading
+        in place because the running app holds references to the existing
+        settings objects in every module, so a hot-swap would leave stale state
         scattered across the process."""
         parent = self.frame.winfo_toplevel() if self.frame is not None else None
-        confirmed = ui_dialog.ask_yes_no(
+        # The message's first line is the question, the rest what it does.
+        question, _, detail = tr("settings_base.delete_config_message").partition("\n")
+        confirmed = ui_dialog.ask_confirm(
             parent,
-            tr("settings_base.delete_config_title"),
-            tr("settings_base.delete_config_message"),
-            destructive=True,
+            "EyeTrackVR",
+            question,
+            detail,
+            confirm=tr("settings_base.delete_config_title"),
         )
         if not confirmed:
             return
 
         # Cancel any pending debounced save so we don't race a write against
-        # the delete we're about to do.
+        # the delete we're about to do, and keep the shutdown below (which
+        # flushes pending edits) from writing the old settings back.
         self._cancel_debounced_settings_save()
         self.is_saving = True
+        disable_saving = getattr(self.main_config, "disable_saving", None)
+        if callable(disable_saving):
+            disable_saving()
 
         removed = []
         for path in (CONFIG_FILE_NAME, BACKUP_CONFIG_FILE_NAME):
@@ -397,50 +404,5 @@ class BaseSettingsWidget:
                 logger.error("Could not delete %s: %s", path, e)
         logger.info("Deleted config file(s): %s", ", ".join(removed) if removed else "none found")
 
-        # Hand off to the main window's shutdown sequence so camera threads,
-        # OSC, etc. unwind cleanly. The root's WM_DELETE_WINDOW protocol is
-        # bound to AppUI.shutdown() which stops eye threads, the OSC server,
-        # and calls os._exit(0); sys.exit() would hang here because those
-        # threads are non-daemon.
-        if parent is not None:
-            try:
-                shutdown_cb = parent.protocol("WM_DELETE_WINDOW")
-                if shutdown_cb:
-                    parent.tk.call(shutdown_cb)
-                    return
-                parent.destroy()
-            except tk.TclError:
-                pass
-        os._exit(0)
-
-    def ask_reset_config(self):
-        """The Reset button: a quick "are you sure", then reset_config()."""
-        parent = self.frame.winfo_toplevel() if self.frame is not None else None
-        if ui_dialog.ask_yes_no(
-            parent,
-            tr("settings_base.reset_confirm_title"),
-            tr("settings_base.reset_confirm_message"),
-            destructive=True,
-        ):
-            self.reset_config()
-
-    def reset_config(self):
-        default_values = {}
-        base_settings = EyeTrackSettingsConfig()
-        logger.info("Resetting config to defaults")
-        for module in self.initialized_modules:
-            for key in module.get_key_for_panel_defaults():
-                default_val = getattr(base_settings, key)
-                widget_key = getattr(module, key)
-                default_values[key] = default_val
-                if widget_key in module.tk_vars:
-                    module.tk_vars[widget_key].set(default_val)
-            # Vars that get_values_map derives other keys from (radio groups)
-            # would otherwise write the old choice back on the next tick.
-            reset_hook = getattr(module, "reset_to_defaults", None)
-            if reset_hook is not None:
-                reset_hook(base_settings)
-        logger.info("Config reset, saving")
-        self._cancel_debounced_settings_save()
-        self.is_saving = True
-        self._update_and_save_config(default_values)
+        # The new copy waits for this one to release the single-instance lock.
+        relaunch.restart_app(self.frame)

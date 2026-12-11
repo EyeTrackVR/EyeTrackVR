@@ -23,10 +23,11 @@ from next_eye_gaze import (
     gaze_mode_from_settings,
     select_eye_gaze,
 )
-from next_model import External_Run_NEXT, variant_from_settings
+from next_model import External_Run_NEXT, calibration_model_name, variant_from_settings
 from next_smartcal import (
     NEXT_SMARTCAL_BROW_TARGET,
     NEXT_SMARTCAL_LID_TARGET,
+    bind_smartcal_to_model,
     next_smartcal_gaze,
     smartcal_tangents_to_gaze,
     next_smartcal_neutral_apply,
@@ -130,6 +131,11 @@ class NextProcessingMixin:
     _next_gaze_space: str = "norm"
     _next_smartcal_gaze_space: str | None = None
     _next_fit_mismatch_logged: bool = False
+    # The running model as a calibration knows it (calibration_model_name),
+    # None until a model has run, and the model file that name came from.
+    # The _next_smartcal_* values are the calibration in effect on it.
+    _next_model: str | None = None
+    _next_model_path = None
     # This eye's pupil dilation from the model's pupil head (0 constricted ..
     # 1 dilated), None when the running export has none. UPDATE prefers it
     # over the image-based estimate.
@@ -138,6 +144,19 @@ class NextProcessingMixin:
     # per-eye fallback. Its expression part replaces Smart Calib's anchors.
     _next_refinement = None
     _next_lid_error_log: float = -1e9  # time.monotonic() of the last logged NEXT lid failure
+
+    def _next_bind_smartcal(self, model_path) -> None:
+        """Keep the Smart Calib in effect the one made on the running model
+        (next_smartcal.bind_smartcal_to_model). Called every frame; it only
+        acts when the model file changes."""
+        if model_path == self._next_model_path:
+            return
+        self._next_model_path = model_path
+        model = calibration_model_name(model_path)
+        if model is None or model == self._next_model:
+            return
+        self._next_model = model
+        bind_smartcal_to_model(self, model)
 
     def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
         """Output gaze (not clipped) for a model gaze, and whether it is on the
@@ -263,6 +282,7 @@ class NextProcessingMixin:
             if coord.supports_single_eye or coord.peer_active(self.eye_id):
                 self._next_mode_changed(True)
                 self._next_gaze_space = getattr(getattr(coord, "runner", None), "gaze_space", "norm")
+                self._next_bind_smartcal(getattr(getattr(coord, "runner", None), "model_path", None))
                 gaze_x, gaze_y, eyebrow, eyelid, squeeze = coord.run(self.eye_id, base_cutoff, base_beta)
                 served = coord.served_pass(self.eye_id)
                 raw_gaze = getattr(served, "raw_gaze", None)
@@ -299,6 +319,7 @@ class NextProcessingMixin:
             self.next_runner = External_Run_NEXT(variant, self.settings.gui_use_gpu, self.eye_id)
         gaze_space = getattr(self.next_runner, "gaze_space", "norm")
         self._next_gaze_space = gaze_space if isinstance(gaze_space, str) else "norm"
+        self._next_bind_smartcal(getattr(self.next_runner, "model_path", None))
         gaze_x, gaze_y, eyebrow, eyelid, squeeze = self.next_runner.run(next_frame, base_cutoff, base_beta)
         return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), dict(
             raw_gaze=self.next_runner.raw_gaze,
@@ -381,7 +402,7 @@ class NextProcessingMixin:
         refinement = getattr(self, "_next_refinement", None)
         if refinement is not None and refinement.expression_active(0 if self.eye_id == EyeId.LEFT else 1):
             # The expression refinement already puts this user's neutral lid at
-            # 0.75 and brow at 0.5 (lid surface + adapter): no second anchor.
+            # 0.75 and brow at 0.5 (lid surface + brow anchor): no second anchor.
             calibrate = False
         return NextExpressionTransform(
             lid_neutral=self._next_smartcal_lid_neutral if calibrate else None,

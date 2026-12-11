@@ -139,7 +139,7 @@ def test_wink_onset_never_snaps():
     # The largest shift coupling ever applies: weight x half the gap.
     gaps = np.linspace(0.0, LID[1], 1001)
     max_shift = max(coupling_weight(g, *LID) * g / 2 for g in gaps)
-    assert max_shift < 0.075
+    assert max_shift < 0.08  # ~10% of the open range at the default slider
     previous = (0.75, 0.75)
     step = 0.75 / 8
     for lid in np.linspace(0.75, 0.0, 9):  # a ~150 ms wink
@@ -183,8 +183,8 @@ def test_equal_ends_switch_hard_at_that_gap():
 
 
 def test_default_slider_gives_the_chosen_ranges():
-    assert LID == pytest.approx((0.12, 0.30))
-    assert BROW == pytest.approx((0.10, 0.25))
+    assert LID == pytest.approx((0.132, 0.33))
+    assert BROW == pytest.approx((0.11, 0.275))
 
 
 def test_slider_zero_is_off_and_higher_syncs_more():

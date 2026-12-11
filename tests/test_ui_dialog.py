@@ -73,3 +73,23 @@ def test_return_answers_no_on_a_destructive_question(root):
     assert ui_dialog.ask_yes_no(root, "Delete config", "Delete?", destructive=True) is False
     _answer_with(root, press_return)
     assert ui_dialog.ask_yes_no(root, "Restart", "Restart now?") is True
+
+
+def test_confirm_names_the_action_and_return_cancels(root):
+    def check(dialog):
+        buttons = _buttons(dialog)
+        assert [str(b.cget("text")) for b in buttons] == [ui_dialog.tr("dialog.cancel"), "Clear settings"]
+        assert str(buttons[1].cget("style")) == "Danger.TButton"
+        dialog.answer_default()  # what Return does
+
+    def ask():
+        return ui_dialog.ask_confirm(
+            root, "EyeTrackVR", "Clear all settings?", "They go back to their defaults.", "Clear settings"
+        )
+
+    _answer_with(root, check)
+    assert ask() is False
+    _answer_with(root, lambda d: d.event_generate("<Escape>"))
+    assert ask() is False
+    _answer_with(root, lambda d: _buttons(d)[-1].invoke())
+    assert ask() is True
