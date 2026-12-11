@@ -269,9 +269,13 @@ class TrackerService : Service() {
                     link.sendPass(pass, time)
                     continue
                 }
-                post.process(pass, time, raw)
                 val run = smartCal
-                if (run != null && !run.finished) {
+                val calibrating = run != null && !run.finished
+                // A run records the passes as the model gave them and fits on those; otherwise the
+                // gaze refinement of the last run corrects the pass before anything reads it.
+                if (calibrating) run!!.passes.add(pass) else calibration.refine(pass)
+                post.process(pass, time, raw)
+                if (run != null && calibrating) {
                     // Smart Calib captures the gaze before any filter (_next_apply's trace).
                     for (side in 0..1) {
                         if (!pass.valid[side]) continue

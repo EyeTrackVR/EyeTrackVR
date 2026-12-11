@@ -81,24 +81,36 @@ class _NamedMutex:
         self._handle = None
 
 
-# Horizontal shift, as a tangent, added to the gaze sent to PimaxMagic4All. See
-# set_headset_projection.
+# Shifts, as tangents, added to the gaze sent to PimaxMagic4All: sideways, and upward for
+# a game drawn the usual way up. See set_headset_projection and set_vertical_flip.
 _pm4a_yaw_bias_tan = 0.0
+_pm4a_up_bias_tan = 0.0
+_pm4a_flipped = False
+
+# With its "invert_y_axis" on, PimaxMagic4All 1.0 (the build the app installs) negates the
+# gaze's vertical part and then takes this much off it.
+PM4A_FLIP_OFFSET_TAN = 0.5
 
 
 def set_headset_projection(left_eye_raw, right_eye_raw=None) -> float:
     """Tell the sender the headset's per-eye view (SteamVR's GetProjectionRaw for the left
-    eye: tangents of its left and right edges). Returns the shift now in use.
+    eye: tangents of its left, right, top and bottom edges). Returns the sideways shift now
+    in use.
 
-    Measured in a game through PimaxMagic4All on a headset whose eye views reach further
-    outward than inward (Quest 3: 54 degrees out, 40 in): the right eye is only shaded
-    sharply where its own region overlaps the left eye's region, which lands
-    (outward - inward) further right. The gaze then sits on the edge of a sliver. The two
-    eyes can't be sent different gaze through PimaxMagic4All, so the gaze is shifted left
-    by a quarter of that difference: the left eye's region then sits as far left of the
-    gaze as the right eye's sliver sits right of it, and both contain it. On a headset
-    with symmetric eye views the shift is zero."""
-    global _pm4a_yaw_bias_tan
+    Both shifts were measured in a game through PimaxMagic4All's debug view on a Quest 3,
+    whose eye views are lopsided both ways (54 degrees out and 40 in, 44 up and 55 down).
+
+    Sideways: the right eye is only shaded sharply where its own region overlaps a second
+    one that lands (outward - inward) / 2 further right, so the gaze sits near the edge of
+    what is left. The two eyes can't be sent different gaze through PimaxMagic4All, so the
+    gaze is shifted left by a quarter of the difference: the left eye's region then sits
+    as far left of the gaze as the right eye's sits right of it, and both contain it.
+
+    Up and down: the foveation code measures the gaze from the top of the picture with
+    the view's lower extent, so the sharp region lands (down - up) too low: 25 degrees on
+    a Quest 3. The gaze is sent that much higher. On a headset with symmetric eye views
+    both shifts are zero."""
+    global _pm4a_yaw_bias_tan, _pm4a_up_bias_tan
     try:
         outward, inward = abs(float(left_eye_raw[0])), abs(float(left_eye_raw[1]))
     except (TypeError, ValueError, IndexError):
@@ -106,25 +118,46 @@ def set_headset_projection(left_eye_raw, right_eye_raw=None) -> float:
     if not (math.isfinite(outward) and math.isfinite(inward)) or max(outward, inward) > 20:
         return _pm4a_yaw_bias_tan
     _pm4a_yaw_bias_tan = -(outward - inward) / 4.0
+    try:  # GetProjectionRaw calls the lower edge "top"
+        down, up = abs(float(left_eye_raw[2])), abs(float(left_eye_raw[3]))
+    except (TypeError, ValueError, IndexError):
+        down = up = math.nan
+    if math.isfinite(down) and math.isfinite(up) and max(down, up) <= 20:
+        _pm4a_up_bias_tan = down - up
     logger.info(
-        "Foveation gaze: shifted %.1f degrees for this headset's eye views", math.degrees(math.atan(_pm4a_yaw_bias_tan))
+        "Foveation gaze: shifted %.1f degrees sideways and %.1f up for this headset's eye views",
+        math.degrees(math.atan(_pm4a_yaw_bias_tan)),
+        math.degrees(math.atan(_pm4a_up_bias_tan)),
     )
     return _pm4a_yaw_bias_tan
 
 
-def pm4a_wire_angles(lp: float, ly: float, rp: float, ry: float, yaw_bias_tan: float | None = None) -> list[float]:
+def set_vertical_flip(flipped: bool) -> None:
+    """Say whether the running game has PimaxMagic4All's "invert_y_axis" on (the app's
+    "Flip vertical"). Such a game is drawn upside down, so the foveation code's mistake
+    about the top of the picture cancels out, and what is left to undo is the fixed
+    PM4A_FLIP_OFFSET_TAN that PimaxMagic4All then adds by itself."""
+    global _pm4a_flipped
+    _pm4a_flipped = bool(flipped)
+
+
+def pm4a_wire_angles(
+    lp: float, ly: float, rp: float, ry: float, yaw_bias_tan: float | None = None, up_bias_tan: float | None = None
+) -> list[float]:
     """The four angles to put on port 9020 so that PimaxMagic4All ends up with this gaze.
 
     PimaxMagic4All averages the two eyes into one direction and hands that direction's
     x and y to the foveation code, which reads them as tangents of the gaze angle. They
     are sines, so the sharp region falls short as the eyes leave the centre (3 degrees
-    at 30). Send angles whose sines are the tangents we mean, plus the headset shift."""
+    at 30). Send angles whose sines are the tangents we mean, plus the headset shifts."""
     bias = _pm4a_yaw_bias_tan if yaw_bias_tan is None else yaw_bias_tan
+    if up_bias_tan is None:
+        up_bias_tan = -PM4A_FLIP_OFFSET_TAN if _pm4a_flipped else _pm4a_up_bias_tan
     left, right = direction_from_pitch_yaw(lp, ly), direction_from_pitch_yaw(rp, ry)
     x, y, z = ((a + b) / 2.0 for a, b in zip(left, right))
     if z > -0.05:
         return [lp, ly, rp, ry]  # not looking forward: nothing sensible to convert
-    tan_x, tan_y = x / -z + bias, y / -z
+    tan_x, tan_y = x / -z + bias, y / -z + up_bias_tan
     up = math.asin(max(-0.97, min(0.97, tan_y)))
     yaw = math.asin(max(-0.97, min(0.97, tan_x / math.cos(up))))
     pitch = -math.degrees(up)  # the wire's pitch is positive down

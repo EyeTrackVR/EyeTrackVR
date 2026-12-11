@@ -15,13 +15,17 @@ class EyeOut {
 
 /**
  * The saved Smart Calib of each eye and what it does to a tracked eye, as the
- * desktop's _next_apply: the gaze fit, then the lid and brow anchors.
+ * desktop's _next_apply: the gaze fit, then the lid and brow anchors. Also the
+ * gaze refinement fitted on the same run, which corrects the model's gaze
+ * before the filters and the gaze fit read it.
  */
 class Calibration(private val prefs: SharedPreferences) {
     val limits = SmartCal.Limits()
     private val fits = arrayOfNulls<SmartCal.Fit>(2)
     private val lidNeutral = arrayOfNulls<Double>(2)
     private val browNeutral = arrayOfNulls<Double>(2)
+    @Volatile private var refinement: GazeRefine.State? = null
+    private val refineVec = DoubleArray(NEXT_OUTPUTS)
 
     init {
         for (side in 0..1) {
@@ -33,6 +37,10 @@ class Calibration(private val prefs: SharedPreferences) {
             lidNeutral[side] = prefs.getString("smartcal_${name}_lid", null)?.toDoubleOrNull()
             browNeutral[side] = prefs.getString("smartcal_${name}_brow", null)?.toDoubleOrNull()
         }
+        // A damaged entry, or one fitted on another model, is ignored.
+        refinement = prefs.getString(REFINE_KEY, null)
+            ?.let { text -> runCatching { GazeRefine.State.fromPayload(text) }.getOrNull() }
+            ?.takeIf { it.model == GazeRefine.modelKey(NEXT_MODEL) }
     }
 
     private fun numbers(text: String?): DoubleArray? {
@@ -64,6 +72,29 @@ class Calibration(private val prefs: SharedPreferences) {
         edit.apply()
     }
 
+    /** The gaze refinement of a run; null clears it. */
+    fun saveRefinement(state: GazeRefine.State?) {
+        refinement = state
+        val edit = prefs.edit()
+        if (state == null) edit.remove(REFINE_KEY) else edit.putString(REFINE_KEY, state.toPayload())
+        edit.apply()
+    }
+
+    /**
+     * NextRefinement.process: the gaze of a pass refined in place, in the
+     * model's own convention. Tracking thread only.
+     */
+    fun refine(pass: NextPass) {
+        val state = refinement ?: return
+        val feat = pass.feat ?: return
+        if (feat.size != 2 * state.featDim) return
+        for (i in 0 until NEXT_OUTPUTS) refineVec[i] = pass.raw[i].toDouble()
+        for (i in NEXT_GAZE_Y) refineVec[i] = -refineVec[i]
+        state.apply(refineVec, feat, pass.valid[LEFT], pass.valid[RIGHT])
+        for (i in NEXT_GAZE_Y) refineVec[i] = -refineVec[i]
+        for (i in 6 until NEXT_OUTPUTS) pass.raw[i] = refineVec[i].toFloat()
+    }
+
     /** reset_next_smartcal. */
     @Synchronized
     fun reset() {
@@ -74,6 +105,9 @@ class Calibration(private val prefs: SharedPreferences) {
             browNeutral[side] = null
             for (key in arrayOf("w", "b", "lid", "brow")) edit.remove("smartcal_${SIDE_NAMES[side]}_$key")
         }
+        // The gaze refinement was fitted against these fits.
+        refinement = null
+        edit.remove(REFINE_KEY)
         edit.apply()
     }
 
@@ -100,6 +134,8 @@ class Calibration(private val prefs: SharedPreferences) {
     }
 
     companion object {
+        private const val REFINE_KEY = "refine_gaze"
+
         /** Lid aperture scaled down by squeeze: the openness every consumer works on. */
         fun openness(raw: RawEye): Double = raw.lid.toDouble() * maxOf(0.0, 1.0 - raw.squeeze.toDouble())
     }

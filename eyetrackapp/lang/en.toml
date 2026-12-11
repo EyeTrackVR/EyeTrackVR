@@ -72,10 +72,6 @@ start_calibration = "Start Calibration"
 start_calibration_tip = "Calibrate your gaze. NEXT uses Smart Calib dots in your headset. Other trackers use a dot spiral."
 # Calibration button label while calibrating
 stop_calibration = "Stop Calibration"
-# Button: recenter gaze on both eyes
-recenter_btn = "Recenter Eyes"
-# Tooltip on the recenter button
-recenter_btn_tip = "Look straight ahead, then click to make where you're looking the center."
 preview_btn = "Preview in Headset"
 stop_preview = "Stop Preview"
 preview_btn_tip = "Shows your gaze as a ring in the headset so you can check tracking and calibration."
@@ -303,7 +299,7 @@ eye_diff_threshold_tip = "How far apart the eyes must be before Outer Eye Fallof
 use_overlay_cal = "Use SteamVR Overlay for Calibration"
 use_overlay_cal_tip = "Calibrate inside the headset. Turn off to use the on-screen calibration instead."
 vr_dashboard = "SteamVR dashboard panel"
-vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Recenter, Calibrate and foveated rendering."
+vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Calibrate, Refine Expressions and foveated rendering."
 # Language selector (dropdown)
 language = "Language"
 language_tip = "Choose the app language. EyeTrackVR restarts to apply it."
@@ -877,8 +873,8 @@ done_camera = "Camera: {camera}"
 done_left = "Left eye: {camera}"
 done_right = "Right eye: {camera}"
 done_tracker = "Tracker: {tracker}"
-# {recenter} and {calibrate} are tracking.recenter_btn and tracking.start_calibration
-done_where = "To center your gaze or calibrate, use {recenter} and {calibrate} under the camera pictures on the Tracking page."
+# {calibrate} is tracking.start_calibration
+done_where = "To calibrate again later, use {calibrate} under the camera pictures on the Tracking page."
 # {button} is wizard.open_btn
 done_reopen = "You can run this setup again any time with the {button} button."
 done_restart_language = "Restart EyeTrackVR to show the rest of the app in the new language."
@@ -911,8 +907,10 @@ close_steamvr = "Close SteamVR first: the update replaces files SteamVR is using
 # buttons are drawn in a fixed-size panel inside the headset: keep labels short.
 # ---------------------------------------------------------------------------
 [dashboard]
-recenter = "Recenter"
 calibrate = "Calibrate"
+# One button: it starts the guided expression refinement, or clears the stored one
+refine = "Refine Expressions"
+refine_clear = "Clear Refinement"
 dfr_title = "Foveated rendering"
 dfr_on = "On for this game"
 dfr_off = "Off for this game"

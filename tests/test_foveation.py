@@ -193,7 +193,7 @@ def test_wire_angles_give_pimaxmagic4all_the_true_tangents():
         return tuple(sum(axis) / 2 for axis in zip(*vectors))
 
     for pitch, yaw in ((0, 0), (0, 30), (-20, 0), (15, -25), (-10, 35)):
-        x, y = pimaxmagic4all(*WIRE(pitch, yaw, pitch, yaw, yaw_bias_tan=0.0))
+        x, y = pimaxmagic4all(*WIRE(pitch, yaw, pitch, yaw, yaw_bias_tan=0.0, up_bias_tan=0.0))
         up, right = math.radians(-pitch), math.radians(yaw)
         # tangents of the direction's horizontal and vertical angles from straight ahead
         assert x == pytest.approx(math.tan(right), abs=1e-6)
@@ -206,10 +206,53 @@ def test_headset_with_wider_outward_view_shifts_the_gaze_left(monkeypatch):
     assert foveation_module.set_headset_projection([-1.0, 1.0, -1.0, 1.0]) == 0.0  # symmetric: no shift
     bias = foveation_module.set_headset_projection([-1.376, 0.839, -1.428, 0.966])  # Quest 3, left eye
     assert bias == pytest.approx(-(1.376 - 0.839) / 4)
-    yaw = WIRE(0.0, 0.0, 0.0, 0.0)[1]
-    assert math.sin(math.radians(yaw)) == pytest.approx(bias)  # 7.6 degrees left of straight ahead
+    pitch, yaw = WIRE(0.0, 0.0, 0.0, 0.0)[:2]
+    # what PimaxMagic4All reads as the sideways tangent: 7.6 degrees left of straight ahead
+    assert math.sin(math.radians(yaw)) * math.cos(math.radians(pitch)) == pytest.approx(bias)
     assert foveation_module.set_headset_projection(None) == bias  # junk keeps the last good value
     assert foveation_module.set_headset_projection([float("nan"), 1.0]) == bias
+
+
+def _region_below_the_gaze(game_is_upside_down: bool, up: float, down: float, gaze_up_tan: float = 0.0) -> float:
+    """How far below the true gaze (as a tangent) PimaxMagic4All 1.0 puts the sharp region,
+    for a headset whose view reaches ``up`` above and ``down`` below straight ahead.
+
+    Its foveation code takes the row, counted from the top of the picture it is drawing
+    into, as (down - gaze). Measured on a Quest 3 in a game drawn the usual way up: the
+    region sat 0.46 below the gaze marker, and a further 0.5 below with invert_y_axis on."""
+    pitch, _yaw, *_ = WIRE(-math.degrees(math.atan(gaze_up_tan)), 0.0, -math.degrees(math.atan(gaze_up_tan)), 0.0)
+    received = math.sin(math.radians(-pitch))  # its OSC tracker: the direction's y, read as a tangent
+    if game_is_upside_down:  # the setting the app turns on for such a game
+        received = -received - 0.5
+    row = down - received
+    if game_is_upside_down:
+        row = (up + down) - row  # the picture is turned over on its way to the headset
+    return row - (up - gaze_up_tan)
+
+
+def test_headset_with_a_taller_lower_view_sends_the_gaze_higher(monkeypatch):
+    quest3 = [-1.376, 0.839, -1.428, 0.966]  # GetProjectionRaw: left, right, "top" (lower edge), "bottom"
+    up, down = 0.966, 1.428
+    assert _region_below_the_gaze(False, up, down) == pytest.approx(down - up)  # uncorrected: 25 degrees low
+    foveation_module.set_headset_projection(quest3)
+    for gaze in (0.0, 0.25, -0.6):
+        assert _region_below_the_gaze(False, up, down, gaze) == pytest.approx(0.0, abs=1e-6)
+    foveation_module.set_headset_projection([-1.0, 1.0, -1.0, 1.0])  # symmetric: nothing to correct
+    assert WIRE(0.0, 0.0, 0.0, 0.0) == [0.0, 0.0, 0.0, 0.0]
+    foveation_module.set_headset_projection(quest3)
+    foveation_module.set_headset_projection([-1.2, 0.9])  # no vertical edges given: keep the last good value
+    assert _region_below_the_gaze(False, up, down) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_flipped_game_gets_the_tools_own_offset_undone(monkeypatch):
+    up, down = 0.966, 1.428
+    foveation_module.set_headset_projection([-1.376, 0.839, -1.428, 0.966])
+    assert _region_below_the_gaze(True, up, down) == pytest.approx(-0.5 - (down - up))  # still set for the other kind
+    foveation_module.set_vertical_flip(True)
+    for gaze in (0.0, 0.2, -0.3):
+        assert _region_below_the_gaze(True, up, down, gaze) == pytest.approx(0.0, abs=1e-6)
+    foveation_module.set_vertical_flip(False)
+    assert _region_below_the_gaze(False, up, down) == pytest.approx(0.0, abs=1e-6)
 
 
 def test_gaze_pointing_sideways_is_passed_through_unconverted():

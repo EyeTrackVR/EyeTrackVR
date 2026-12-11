@@ -813,7 +813,7 @@ def main():
             for eye in eyes:
                 eye.on_capture_source_rebound = self._on_capture_source_rebound
 
-            # Global calibration / recenter row. Replaces the per-eye buttons
+            # Global calibration row. Replaces the per-eye buttons
             # that used to live in each camera widget; left/right always need
             # to calibrate together, and two pairs of buttons made it ambiguous
             # which eye's state was being toggled.
@@ -834,13 +834,8 @@ def main():
             # The same margin on every button, so the group's centre is the row's.
             self._global_calibration_btn.pack(side="left", padx=4)
             attach_tooltip(self._global_calibration_btn, tr("tracking.start_calibration_tip"))
-            self._recenter_btn = ttk.Button(
-                actions_inner,
-                text=tr("tracking.recenter_btn"),
-                command=self._on_global_recenter,
-            )
-            self._recenter_btn.pack(side="left", padx=4)
-            attach_tooltip(self._recenter_btn, tr("tracking.recenter_btn_tip"))
+            # No recenter button: a calibration centres the gaze, and the OSC
+            # recenter address (camera_widget.osc_recenter_eyes) still works.
             # Per-user NEXT expression refinement (next_refine_overlay): its own
             # guided run, kept across sessions. One button: Refine runs it, and
             # once there is a refinement it becomes Clear, which forgets it. Shown
@@ -1776,11 +1771,6 @@ def main():
             self._global_roi_btn.configure(style="Accent.TButton" if in_roi else "TButton")
             self._global_tracking_btn.configure(style="TButton" if in_roi else "Accent.TButton")
 
-        def _on_global_recenter(self):
-            for eye in eyes:
-                if eye.started():
-                    eye.recenter_eyes()
-
         @staticmethod
         def _overlay_run_is(run) -> bool:
             """Whether ``run`` (calibration_state.OVERLAY_RUN_*) has the
@@ -2042,6 +2032,7 @@ def main():
     import update_dialog
 
     update_dialog.install(app.root, config, APP_VERSION, app.shutdown, apply_theme_to_titlebar)
+
     # Once the window is up, and not on top of the first-run setup wizard.
     def _startup_update_check():
         if not config.settings.gui_setup_wizard_done:
@@ -2070,8 +2061,14 @@ def main():
 
     calibration_state.set_user_notifier(_notify_user)
     dfr_controller.actions.update(
-        recenter=app._on_global_recenter,
         recalibrate=app._on_global_calibration_toggle,
+        refine=app._on_next_refine_toggle,
+    )
+    # The panel's refine button follows the window's: there with a running NEXT
+    # tracker, and worded Clear once a refinement is stored.
+    dfr_controller.refine_state = lambda: (
+        _next_smartcal_selected() and any(eye.started() for eye in eyes),
+        app._next_refined(),
     )
     # Populate the UVC dropdowns at launch so the user sees the current
     # cameras without having to click "Scan". after(0) defers it until the

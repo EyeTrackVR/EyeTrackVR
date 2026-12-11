@@ -974,11 +974,7 @@ class SetupWizard:
         self.done_summary.pack(anchor="w", pady=(0, 12))
         self._label(
             page,
-            tr(
-                "wizard.done_where",
-                recenter=tr("tracking.recenter_btn"),
-                calibrate=tr("tracking.start_calibration"),
-            ),
+            tr("wizard.done_where", calibrate=tr("tracking.start_calibration")),
         ).pack(anchor="w", pady=(0, 8))
         self._label(page, tr("wizard.done_reopen", button=tr("wizard.open_btn")), muted=True, small=True).pack(
             anchor="w"

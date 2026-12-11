@@ -16,11 +16,12 @@ from tests.test_dfr import FakeRegistry
 GAME = "steam.app.823500"  # a Direct3D 11 OpenVR game with no foveation of its own
 
 
-def state(available=True, enabled=False, mode="balanced"):
+def state(available=True, enabled=False, mode="balanced", refine=None):
     return {
         "type": "state",
         "labels": {},
         "game": "Current game: Half-Life: Alyx",
+        "refine": refine,
         "dfr": {"available": available, "enabled": enabled, "mode": mode, "key": GAME},
     }
 
@@ -39,7 +40,7 @@ def by_name(buttons, name, value=None):
 
 def test_buttons_follow_the_dfr_state():
     off = vr_dashboard.layout(state())
-    assert by_name(off, "recenter").enabled and by_name(off, "recalibrate").enabled
+    assert by_name(off, "recalibrate").enabled
     switch = by_name(off, "dfr_enabled")
     assert switch.enabled and not switch.active and switch.value is True  # a click turns it on
     assert not any(b.enabled for b in off if b.name == "dfr_mode")  # quality only while on
@@ -53,13 +54,13 @@ def test_buttons_follow_the_dfr_state():
 
     no_game = vr_dashboard.layout(state(available=False, enabled=True))
     assert not any(b.enabled for b in no_game if b.name.startswith("dfr_"))
-    assert by_name(no_game, "recenter").enabled  # recenter never depends on a game
+    assert by_name(no_game, "recalibrate").enabled  # calibrating never depends on a game
 
 
 def test_panel_has_no_foveated_rendering_part_where_injection_is_not_supported():
     pytest.importorskip("PIL")
     linux = dict(state(), dfr_supported=False)
-    assert [b.name for b in vr_dashboard.layout(linux)] == ["recenter", "recalibrate", "gaze_marker"]
+    assert [b.name for b in vr_dashboard.layout(linux)] == ["recalibrate", "gaze_marker"]
     assert vr_dashboard.render(linux).tobytes() != vr_dashboard.render(state()).tobytes()
 
 
@@ -76,8 +77,8 @@ def test_a_click_becomes_the_matching_action():
     current = state(enabled=True)
     buttons = vr_dashboard.layout(current)
     assert vr_dashboard.hit(buttons, 5, 5) is None
-    recenter = vr_dashboard.hit(buttons, *center(by_name(buttons, "recenter")))
-    assert vr_dashboard.action_for(recenter, current) == {"type": "action", "name": "recenter"}
+    calibrate = vr_dashboard.hit(buttons, *center(by_name(buttons, "recalibrate")))
+    assert vr_dashboard.action_for(calibrate, current) == {"type": "action", "name": "recalibrate"}
     maximum = vr_dashboard.hit(buttons, *center(by_name(buttons, "dfr_mode", "maximum")))
     assert vr_dashboard.action_for(maximum, current) == {
         "type": "action",
@@ -94,7 +95,7 @@ def test_panel_renders_in_every_state_and_language():
     plain = vr_dashboard.render({})
     assert plain.size == (vr_dashboard.WIDTH, vr_dashboard.HEIGHT) and plain.mode == "RGBA"
     wide = state(enabled=True)
-    wide["labels"] = {"recenter": "再センタリング", "calibrate": "キャリブレーション", "dfr_title": "注视点渲染"}
+    wide["labels"] = {"calibrate": "キャリブレーション", "dfr_title": "注视点渲染"}
     assert vr_dashboard.render(wide).tobytes() != plain.tobytes()
 
 
@@ -178,7 +179,7 @@ def fake_openvr(clicks=()):
 def test_overlay_redraws_only_on_change_and_flips_the_mouse_y():
     pytest.importorskip("PIL")
     current = state(enabled=True)
-    x, y = center(by_name(vr_dashboard.layout(current), "recenter"))
+    x, y = center(by_name(vr_dashboard.layout(current), "recalibrate"))
     # OpenVR's mouse origin is the bottom left; the panel is laid out from the top left.
     vr, calls = fake_openvr(clicks=[(x, vr_dashboard.HEIGHT - y)])
     sent = []
@@ -188,7 +189,7 @@ def test_overlay_redraws_only_on_change_and_flips_the_mouse_y():
     assert calls.icon_raw == (256 * 256 * 4, 256, 256, 4)
     panel.set_state(current)
     panel.poll()
-    assert sent == [{"type": "action", "name": "recenter"}]
+    assert sent == [{"type": "action", "name": "recalibrate"}]
     assert calls.raw == [(11, vr_dashboard.WIDTH * vr_dashboard.HEIGHT * 4, vr_dashboard.WIDTH, vr_dashboard.HEIGHT, 4)]
     panel.poll()
     assert len(calls.raw) == 1  # nothing changed: no new texture
@@ -422,7 +423,7 @@ def test_other_platforms_get_the_panel_without_foveated_rendering(tmp_path, monk
     # Linux shows OpenXR games (ovr/xr_apps.py), but has no injection switch for the dashboard.
     assert c.tick().state == dfr.NO_GAME and c.monitors[-1] is True
     assert c._monitor_socket.lines[-1]["dfr_supported"] is False
-    # A Steam Frame: no foveated rendering at all, but recenter and calibrate still work.
+    # A Steam Frame: no foveated rendering at all, but calibrate still works.
     c._supported = lambda: False
     assert c.tick().state == dfr.UNSUPPORTED and c.monitors[-1] is True
     assert c._monitor_socket.lines[-1]["dfr_supported"] is False
@@ -437,7 +438,7 @@ def test_no_state_is_sent_with_the_dashboard_off(tmp_path):
 def test_dashboard_keeps_the_companion_running_before_dfr_is_set_up(tmp_path):
     c = controller(tmp_path, complete=False)
     assert c.tick().state == dfr.TOOL_MISSING and c.monitors[-1] is True
-    assert c._monitor_socket.lines[-1]["dfr"]["available"] is False  # recenter and calibrate still work
+    assert c._monitor_socket.lines[-1]["dfr"]["available"] is False  # calibrate still works
     off = controller(tmp_path, dashboard=False, complete=False)
     assert off.tick().state == dfr.TOOL_MISSING and off.monitors[-1] is False
 
@@ -445,12 +446,62 @@ def test_dashboard_keeps_the_companion_running_before_dfr_is_set_up(tmp_path):
 def test_dashboard_actions_run_through_the_apps_handlers(tmp_path):
     c = controller(tmp_path)
     done, ui = [], []
-    c.actions.update(recenter=lambda: done.append("recenter"), recalibrate=lambda: done.append("recalibrate"))
+    c.actions.update(
+        recalibrate=lambda: done.append("recalibrate"),
+        refine=lambda: done.append("refine"),
+        recenter=lambda: done.append("recenter"),
+    )
     c.run_on_ui = lambda action: (ui.append(1), action())
-    c.on_monitor_message({"type": "action", "name": "recenter"})
     c.on_monitor_message({"type": "action", "name": "recalibrate"})
+    c.on_monitor_message({"type": "action", "name": "refine"})
+    c.on_monitor_message({"type": "action", "name": "recenter"})  # the panel has no recenter
     c.on_monitor_message({"type": "action", "name": "format_disk"})  # unknown: ignored
-    assert done == ["recenter", "recalibrate"] and len(ui) == 2
+    assert done == ["recalibrate", "refine"] and len(ui) == 2
+
+
+def test_the_refine_button_is_the_app_windows():
+    # Shown only where the app window shows it (a running NEXT tracker).
+    assert "refine" not in [b.name for b in vr_dashboard.layout(state())]
+    hidden = vr_dashboard.layout(state(refine={"available": False, "refined": True}))
+    assert [b.name for b in hidden][:2] == ["recalibrate", "gaze_marker"]
+    current = state(refine={"available": True, "refined": False})
+    buttons = vr_dashboard.layout(current)
+    assert [b.name for b in buttons][:3] == ["recalibrate", "refine", "gaze_marker"]
+    refine = by_name(buttons, "refine")
+    assert refine.enabled and refine.label == vr_dashboard.DEFAULT_LABELS["refine"]
+    assert vr_dashboard.action_for(vr_dashboard.hit(buttons, *center(refine)), current) == {
+        "type": "action",
+        "name": "refine",
+    }
+    # With a refinement stored the same button clears it, as in the window.
+    stored = by_name(vr_dashboard.layout(state(refine={"available": True, "refined": True})), "refine")
+    assert stored.label == vr_dashboard.DEFAULT_LABELS["refine_clear"]
+    # The three buttons share the row, inside the panel and apart from each other.
+    row = sorted(b.rect for b in buttons if b.rect[1] == refine.rect[1])
+    assert len(row) == 3 and all(a[2] < b[0] for a, b in zip(row, row[1:]))
+    assert "recenter" not in vr_dashboard.DEFAULT_LABELS
+
+
+def test_the_panel_is_told_whether_expressions_can_be_refined(tmp_path):
+    c = controller(tmp_path)
+    assert c.dashboard_state(c.status())["refine"] == {"available": False, "refined": False}  # no window yet
+    now = [True, False]
+    c.refine_state = lambda: tuple(now)
+    scene(c)
+    assert c._monitor_socket.lines[-1]["refine"] == {"available": True, "refined": False}
+    assert {"refine", "refine_clear"} <= set(c._monitor_socket.lines[-1]["labels"])
+    assert "recenter" not in c._monitor_socket.lines[-1]["labels"]
+    sent = len(c._monitor_socket.lines)
+    now[1] = True  # the refinement was fitted: the next tick rewords the button
+    c.tick()
+    assert len(c._monitor_socket.lines) == sent + 1
+    assert c._monitor_socket.lines[-1]["refine"] == {"available": True, "refined": True}
+
+    def broken():
+        raise RuntimeError("boom")
+
+    c.refine_state = broken
+    assert c.dashboard_state(c.status())["refine"] == {"available": False, "refined": False}
 
 
 def test_dashboard_switch_turns_dfr_and_the_gaze_output_on_for_the_game_in_front(tmp_path):
@@ -469,8 +520,8 @@ def test_dashboard_switch_turns_dfr_and_the_gaze_output_on_for_the_game_in_front
 def test_panel_has_no_flip_vertical_button():
     # Flip vertical is set in the app's foveated rendering settings only.
     names = [b.name for b in vr_dashboard.layout(state(enabled=True))]
-    assert names[:4] == ["recenter", "recalibrate", "gaze_marker", "dfr_enabled"]
-    assert set(names[4:]) == {"dfr_mode"}
+    assert names[:3] == ["recalibrate", "gaze_marker", "dfr_enabled"]
+    assert set(names[3:]) == {"dfr_mode"}
     assert "flip_vertical" not in vr_dashboard.DEFAULT_LABELS
 
 
@@ -481,7 +532,7 @@ def test_a_failing_handler_does_not_stop_the_reader(tmp_path):
         raise RuntimeError("boom")
 
     done = []
-    c.actions.update(recenter=broken, recalibrate=lambda: done.append("recalibrate"))
-    c.on_monitor_message({"type": "action", "name": "recenter"})  # logged, not raised
+    c.actions.update(refine=broken, recalibrate=lambda: done.append("recalibrate"))
+    c.on_monitor_message({"type": "action", "name": "refine"})  # logged, not raised
     c.on_monitor_message({"type": "action", "name": "recalibrate"})
     assert done == ["recalibrate"]

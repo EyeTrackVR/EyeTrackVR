@@ -13,7 +13,7 @@ QUEST = "192.168.1.50"
 RAW = [0.5, 0.7, 0.1, 0.4, 0.6, 0.0, 0.2, -0.3, 0.25, -0.35, 0.15, -0.25]
 
 
-def pass_datagram(seq=1, valid=3, age_ms=10, raw=RAW, pupil=(0.4, 0.5), model="NEXT_ETVR_112926.onnx"):
+def pass_datagram(seq=1, valid=3, age_ms=10, raw=RAW, pupil=(0.4, 0.5), model="NEXT_ETVR_121026.onnx"):
     builder = OscMessageBuilder(quest_link.PASS_ADDRESS)
     for value in (seq, valid, age_ms):
         builder.add_arg(value, "i")
@@ -38,7 +38,7 @@ def test_a_pass_arrives_as_the_models_own_output():
     link.handle(pass_datagram(seq=7, valid=1), QUEST, link.wanted_sides())
 
     got = link.wait_pass(None, 0)
-    assert got.seq == 7 and got.model == "NEXT_ETVR_112926.onnx"
+    assert got.seq == 7 and got.model == "NEXT_ETVR_121026.onnx"
     assert np.allclose(got.raw, RAW) and np.allclose(got.pupil, (0.4, 0.5))
     assert got.valid == {EyeId.LEFT: True, EyeId.RIGHT: False}
     assert link.tracking()

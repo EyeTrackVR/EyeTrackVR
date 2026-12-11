@@ -1,7 +1,8 @@
 """Writes app/src/test/resources/golden.json: what the desktop app's Python
 gives for fixed inputs, which the Quest app's unit tests (app/src/test) must
 reproduce. Run from the repo root after changing next_smartcal.py,
-gaze_capture.py, next_smooth.py, quest_link.py or quest_stream.py:
+gaze_capture.py, next_refinement.py, next_smooth.py, quest_link.py or
+quest_stream.py:
 
     python native/quest_app/tools/make_golden.py
 """
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "eyetrackapp")]
 
 import gaze_capture  # noqa: E402
+import next_refinement as nr  # noqa: E402
 import tests.test_next_smartcal as real  # noqa: E402  (its recorded captures)
 import next_smartcal as sc  # noqa: E402
 import quest_link  # noqa: E402
@@ -29,6 +31,7 @@ from next_smooth import Smoother  # noqa: E402
 from pythonosc.osc_message_builder import OscMessageBuilder  # noqa: E402
 
 OUT = ROOT / "native/quest_app/app/src/test/resources/golden.json"
+MODEL = "NEXT_ETVR_121026.onnx"
 SETTINGS = SimpleNamespace(
     gui_NEXT_gaze_mode="fused",
     gui_NEXT_calib_lids_brows=True,
@@ -188,7 +191,7 @@ def smartcal_cases():
     add("big offset", samples_for(linear(offset=(0.45, -0.4)), rng))
     # A calibration in use: a noisier run does not replace it, a different face does.
     add("noisier than current", samples_for(linear(), rng, noise=0.05), current=clean)
-    add("replaced", samples_for(linear((0.9, 1.0, 1.1), (-0.05, 0.08)), rng), current=clean)
+    replaced = add("replaced", samples_for(linear((0.9, 1.0, 1.1), (-0.05, 0.08)), rng), current=clean)
     add(
         "current reads nothing",
         samples_for(linear(), rng),
@@ -224,7 +227,7 @@ def smartcal_cases():
             current=clean if i % 5 == 0 else None,
             unrested=[int(d) for d in rng.choice(18, int(rng.integers(0, 4)), replace=False)],
         )
-    return cases, clean
+    return cases, clean, replaced
 
 
 def smartcal_functions(clean):
@@ -274,6 +277,170 @@ def smartcal_functions(clean):
             for tx, ty in [(0.0, 0.0), (0.3, 0.2), (-0.5, -0.6), (1.0, -1.0)]
         ],
     }
+
+
+# ── Gaze refinement ────────────────────────────────────────────────────────────
+
+
+def refine_passes(rng, fits, d, per_dot=(5, 8), already_right=False, blind=False, right_eye=True, dots=None):
+    """A Smart Calib run's passes of a model whose gaze is pulled about by
+    something its features carry: ({dot: [PassRecord]}, events, probe passes)."""
+    tangents = sc.next_smartcal_dot_tangents(None)
+    mix = [rng.normal(size=(5, d)) for _ in (0, 1)]  # true gaze, the pull and a constant, as features
+    bend = rng.normal(0, 0.35, (2, 2))
+
+    def one(t, z_true, hidden, blink=False, absent=None):
+        pull = hidden + rng.normal(0, 0.1, 2)
+        off = np.zeros(2) if already_right else pull @ bend + 0.25 * z_true
+        vec = np.zeros(12)
+        vec[[0, 3]] = 0.5
+        vec[[1, 4]] = 0.05 if blink else 0.8 + rng.normal(0, 0.01, 2)
+        vec[[2, 5]] = 0.05
+        vec[6:8] = np.tanh(z_true + off + rng.normal(0, 0.01, 2))
+        vec[8:10] = np.tanh(z_true + off + (0.05, -0.04) + rng.normal(0, 0.015, 2))
+        vec[10:12] = np.tanh(z_true + 1.2 * off + (-0.04, 0.05) + rng.normal(0, 0.015, 2))
+        feat = np.stack([np.r_[z_true, pull, 1.0] @ mix[eye] + rng.normal(0, 0.05, d) for eye in (0, 1)])
+        if blind:  # features that say nothing about the gaze
+            feat = rng.normal(0, 1, (2, d))
+        valid = [absent != 0, absent != 1 and right_eye]
+        for eye in (0, 1):
+            if not valid[eye]:  # what a black picture reads
+                vec[3 * eye : 3 * eye + 3] = 0.0
+                feat[eye] = rng.normal(0, 0.02, d)
+        feat = np.round(feat, 4).astype(np.float32).astype(np.float64)
+        return nr.PassRecord(t, np.round(vec, 5), feat, valid[0], valid[1])
+
+    frames, events, t = {}, [], 100.0
+    for dot, tangent in enumerate(tangents):
+        if dots is not None and dot not in dots:
+            continue
+        wanted = [
+            nr.invert_mapping(
+                lambda x, y, f=fit: sc.next_smartcal_apply(f[0], f[1], sc.SMARTCAL_SPACE_ANGLE, x, y), tangent, (0, 0)
+            )
+            for fit in fits
+            if fit
+        ]
+        z_true = nr.pre_tanh(np.mean(wanted, axis=0))
+        hidden = rng.normal(0, 1, 2)
+        events.append((round(t - 0.001, 4), "capture", dot))
+        rows = []
+        for _ in range(int(rng.integers(*per_dot))):
+            t = round(t + 0.011, 4)
+            r = rng.random()
+            rows.append(
+                one(t, z_true, hidden, blink=r < 0.06, absent=int(rng.integers(0, 2)) if 0.06 <= r < 0.12 else None)
+            )
+        events.append((round(t + 0.001, 4), "captured", dot))
+        frames[dot] = rows
+        t = round(t + 0.4, 4)
+    probes = []
+    for i in range(16):
+        # Some well past the dots, where the correction is held to what the run covered.
+        z_true = rng.uniform(-0.5, 0.5, 2) * (4.0 if i % 4 == 3 else 1.0)
+        probe = one(
+            0.0, z_true, rng.normal(0, 3.0 if i % 5 == 4 else 1.0, 2), absent=(None, 0, 1)[i % 3] if i % 2 else None
+        )
+        if i == 7:
+            probe.vec[6:8] = (0.99995, -1.0)  # a saturated model gaze
+        probes.append(probe)
+    return frames, events, probes
+
+
+def pass_json(fr):
+    # The features were rounded before they became float32, so 4 places name them exactly.
+    return [
+        fr.t,
+        bool(fr.valid_l),
+        bool(fr.valid_r),
+        [float(v) for v in fr.vec],
+        [round(float(v), 4) for v in fr.feat.ravel()],
+    ]
+
+
+def refine_case(name, rng, fits, d, **kw):
+    frames, events, probes = refine_passes(rng, fits, d, **kw)
+    eyes = [
+        SimpleNamespace(
+            eye_id=eye_id,
+            _next_smartcal_w=list(fit[0]),
+            _next_smartcal_b=list(fit[1]),
+            _next_smartcal_warp=sc.SMARTCAL_SPACE_ANGLE,
+        )
+        for eye_id, fit in zip((EyeId.LEFT, EyeId.RIGHT), fits)
+        if fit
+    ]
+    settings = SimpleNamespace(**vars(SETTINGS), next_refine_gaze="an older one")
+    seen = {"targets": {}, "reports": {}}
+    real_fit = sc.fit_gaze_refinement
+
+    def spy(dot_frames, targets, *rest):
+        seen["targets"] = targets
+        state, seen["reports"] = real_fit(dot_frames, targets, *rest)
+        return state, seen["reports"]
+
+    sc.fit_gaze_refinement = spy
+    try:
+        state = sc.fit_session_gaze_refinement(
+            SimpleNamespace(model=MODEL, feat_dim=d, tap_shape=None),
+            eyes,
+            settings,
+            Mock(),
+            [fr for rows in frames.values() for fr in rows],
+            events,
+            None,
+            sc.NEXT_SMARTCAL_DOTS,
+        )
+    finally:
+        sc.fit_gaze_refinement = real_fit
+    assert settings.next_refine_gaze == (None if state is None else state.to_payload())
+    reports = []
+    for slot in nr.GAZE_SLOTS:
+        r = seen["reports"].get(slot)
+        l1 = None if state is None else state.slots.get(slot)
+        reports.append(
+            r
+            and {
+                "kind": r.kind,
+                "heldout_none": num(r.loto_none),
+                "heldout": num(r.loto_l1),
+                "alpha": num(r.alpha),
+                "frames": r.frames,
+                "dots": r.targets,
+                "a": l1 and [float(v) for v in l1.A.ravel()],
+                "b": l1 and [float(v) for v in l1.b],
+                "x_range": l1 and [float(v) for v in l1.x_range.ravel()],
+                "f_range": l1 and [float(v) for v in l1.f_range.ravel()],
+            }
+        )
+    return {
+        "name": name,
+        "feat_dim": d,
+        "fits": [fit and {"w": list(fit[0]), "b": list(fit[1])} for fit in fits],
+        "frames": {str(dot): [pass_json(fr) for fr in rows] for dot, rows in frames.items()},
+        "expect": {
+            "targets": {str(dot): [float(v) for v in target] for dot, target in seen["targets"].items()},
+            "reports": reports,
+            "payload": settings.next_refine_gaze,
+            "probes": [
+                pass_json(fr) + [[float(v) for v in state.apply(fr.vec, fr.feat, fr.valid_l, fr.valid_r)]]
+                for fr in (probes if state is not None else [])
+            ],
+        },
+    }
+
+
+def refine_cases(clean, other):
+    rng = np.random.default_rng(20261210)
+    return [
+        # 128 features for the pair, more than there are passes; 64 for one eye, fewer.
+        refine_case("both eyes", rng, (clean, other), 64),
+        refine_case("one calibrated eye", rng, (clean, None), 20, per_dot=(9, 14)),
+        refine_case("already right", rng, (clean, other), 20, already_right=True),
+        refine_case("nothing to learn", rng, (clean, other), 20, already_right=True, blind=True),
+        refine_case("one camera", rng, (clean, None), 20, right_eye=False),
+        refine_case("few dots", rng, (clean, other), 20, dots=(0, 3, 9, 11)),
+    ]
 
 
 # ── Gaze capture ─────────────────────────────────────────────────────────────
@@ -526,7 +693,7 @@ def resize_cases():
 def pass_case():
     raw = [round(0.05 * i - 0.2, 4) for i in range(12)]
     builder = OscMessageBuilder(quest_link.PASS_ADDRESS)
-    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_112926.onnx", "s")]:
+    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_121026.onnx", "s")]:
         builder.add_arg(value, kind)
     for value in raw + [0.31, 0.42]:
         builder.add_arg(value, "f")
@@ -566,11 +733,13 @@ def stream_case():
 
 
 def main():
-    cases, clean = smartcal_cases()
+    cases, clean, replaced = smartcal_cases()
+    assert replaced is not None
     golden = {
         "smartcal": cases,
         "functions": smartcal_functions(clean),
         "capture": capture_cases(),
+        "refine": refine_cases(clean, replaced),
         "smooth": smooth_case(),
         "post": post_case(),
         "resize": resize_cases(),
@@ -586,6 +755,9 @@ def main():
     print(f"{OUT} ({OUT.stat().st_size // 1024} KB)")
     for key, count in sorted(outcomes.items()):
         print(f"  {count:2d} x {key}")
+    for case in golden["refine"]:
+        kinds = [r["kind"] if r else "-" for r in case["expect"]["reports"]]
+        print(f"  refine {case['name']}: {', '.join(kinds)} ({len(case['expect']['targets'])} dots targeted)")
 
 
 if __name__ == "__main__":

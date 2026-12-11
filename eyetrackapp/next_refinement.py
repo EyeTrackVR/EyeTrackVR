@@ -11,6 +11,9 @@ the model's pre-tanh gaze from the export's ``feat`` (L1, closed form) and
 ``tap`` (L3, a small spatial adapter trained on the CPU in about a second)
 outputs. Each part is kept only when it beats the simpler one on calibration
 dots it did not see, and the total correction is clipped (``MAX_GAZE_DZ``).
+Past the gaze the calibration dots covered, each part holds the correction it
+had at that edge (``held_range``), so the model's own gaze carries on from
+there at its own rate.
 Its targets are the raw gaze the Smart Calib mapping in effect reads as each
 dot, so refined gaze then goes through Smart Calib as raw gaze did. It is
 stored as one opaque versioned payload, keyed to the model it was fitted on.
@@ -55,6 +58,13 @@ Z_CLIP = 0.999
 # Largest gaze correction in pre-tanh units (about 0.4 of the model's range
 # near the centre): a calibration can refine the gaze, never fling it.
 MAX_GAZE_DZ = 0.6
+# A correction is fitted on the calibration dots only. Its terms are held at
+# the range they took there, widened by this fraction of that range on each
+# side. Without it a fit that shrinks the model's gaze towards the middle (and
+# reads the rest off the features) keeps shrinking it past the outer dots,
+# where the features no longer follow: the gaze then stops at a ring just
+# outside the dots however far the eye turns.
+HOLD_MARGIN = 0.1
 LOGIT_EPS = 1e-3
 # lambda = alpha * mean squared norm of a standardized feature row.
 RIDGE_ALPHAS = tuple(10.0**k for k in np.arange(-3.0, 2.01, 0.5))
@@ -145,6 +155,19 @@ def ridge_solve(X0, F, R, lam: float, w=None):
     return B, U
 
 
+def held_range(values) -> np.ndarray:
+    """[[low per column], [high per column]] of the rows of ``values``, widened
+    by HOLD_MARGIN of the span on each side."""
+    values = np.asarray(values, dtype=np.float64)
+    low, high = values.min(0), values.max(0)
+    pad = HOLD_MARGIN * (high - low)
+    return np.stack((low - pad, high + pad))
+
+
+def _valid_range(r) -> bool:
+    return r is None or (r.shape == (2, 2) and bool(np.all(np.isfinite(r))) and bool(np.all(r[0] <= r[1])))
+
+
 def _standardize(F):
     mu = F.mean(0)
     sd = F.std(0)
@@ -168,7 +191,9 @@ class ResidualAdapter:
     """``delta = (x A + b) + ((f - mu) / sd) U``, clipped to +-max_delta.
 
     ``x`` is the adapted value itself (pre-tanh gaze, with its unpenalized
-    affine ``A``) or nothing (expression adapters: ``A`` None)."""
+    affine ``A``) or nothing (expression adapters: ``A`` None). ``x_range``
+    and ``f_range`` ([[low], [high]] per output) are what ``x`` and the feature
+    term spanned where it was fitted: both are held inside them."""
 
     b: np.ndarray
     U: np.ndarray
@@ -177,6 +202,8 @@ class ResidualAdapter:
     A: np.ndarray | None = None
     max_delta: float = MAX_GAZE_DZ
     alpha: float | None = None
+    x_range: np.ndarray | None = None
+    f_range: np.ndarray | None = None
 
     @property
     def feat_dim(self) -> int:
@@ -190,9 +217,15 @@ class ResidualAdapter:
         f = np.asarray(f, dtype=np.float64)
         if f.shape[-1] != self.U.shape[0]:
             return None
-        out = np.array(self.b, dtype=np.float64) + ((f - self.mu) / self.sd) @ self.U
+        term = ((f - self.mu) / self.sd) @ self.U
+        if self.f_range is not None:
+            term = np.clip(term, self.f_range[0], self.f_range[1])
+        out = np.array(self.b, dtype=np.float64) + term
         if self.A is not None:
-            out = out + np.asarray(x, dtype=np.float64) @ self.A
+            x = np.asarray(x, dtype=np.float64)
+            if self.x_range is not None:
+                x = np.clip(x, self.x_range[0], self.x_range[1])
+            out = out + x @ self.A
         out = np.where(np.isfinite(out), out, 0.0)
         return np.clip(out, -self.max_delta, self.max_delta)
 
@@ -208,6 +241,9 @@ class ResidualAdapter:
         }
         if self.A is not None:
             d["A"] = [[float(v) for v in row] for row in self.A]
+        for name in ("x_range", "f_range"):
+            if getattr(self, name) is not None:
+                d[name] = [[float(v) for v in row] for row in getattr(self, name)]
         return d
 
     @classmethod
@@ -221,10 +257,14 @@ class ResidualAdapter:
             A=np.asarray(d["A"], dtype=np.float64) if d.get("A") is not None else None,
             max_delta=float(d.get("max_delta", MAX_GAZE_DZ)),
             alpha=d.get("alpha"),
+            x_range=np.asarray(d["x_range"], dtype=np.float64) if d.get("x_range") is not None else None,
+            f_range=np.asarray(d["f_range"], dtype=np.float64) if d.get("f_range") is not None else None,
         )
         parts = (adapter.b, adapter.U, adapter.mu, adapter.sd) + (() if adapter.A is None else (adapter.A,))
         if not all(np.all(np.isfinite(v)) for v in parts):
             raise ValueError("non-finite adapter")
+        if not (_valid_range(adapter.x_range) and _valid_range(adapter.f_range)):
+            raise ValueError("bad adapter range")
         return adapter
 
 
@@ -250,13 +290,32 @@ def _loto_errors(groups, fit_predict, R):
     return float(np.mean(errs))
 
 
-def _fit_l1(z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ) -> ResidualAdapter:
-    """Ridge residual ``R ~ z A + b + std(f) U`` on ``rows``, A and b free."""
+def _fit_l1(z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None) -> ResidualAdapter:
+    """Ridge residual ``R ~ z A + b + std(f) U`` on ``rows``, A and b free.
+    ``groups`` names each frame's dot: the model's gaze is then held to the
+    span of its middle reading per dot, not of single frames (a noisy model
+    gaze strays well past the outer dots and would move the edge out with it)."""
     mu, sd = _standardize(f[rows])
     Ft = (f[rows] - mu) / sd
     lam = alpha * float((Ft**2).sum(1).mean() or 1.0)
     B, U = ridge_solve(np.c_[z[rows], np.ones(int(np.sum(rows)))], Ft, R[rows], lam)
-    return ResidualAdapter(b=B[2], A=B[:2], U=U, mu=mu, sd=sd, max_delta=max_delta, alpha=alpha)
+    return ResidualAdapter(
+        b=B[2],
+        A=B[:2],
+        U=U,
+        mu=mu,
+        sd=sd,
+        max_delta=max_delta,
+        alpha=alpha,
+        x_range=held_range(_per_group_median(z[rows], None if groups is None else np.asarray(groups)[rows])),
+        f_range=held_range(Ft @ U),
+    )
+
+
+def _per_group_median(values, groups):
+    if groups is None:
+        return values
+    return np.stack([np.median(values[groups == g], axis=0) for g in np.unique(groups)])
 
 
 class _L1Kernel:
@@ -338,7 +397,7 @@ def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
     if not best[0] <= KEEP_IF_BELOW * report.loto_none:
         return None, report
     report.kind = "l1"
-    return _fit_l1(z, R, f, every, best[1], max_delta), report
+    return _fit_l1(z, R, f, every, best[1], max_delta, groups), report
 
 
 # ── spatial gaze adapter (L3) ────────────────────────────────────────────────
@@ -473,7 +532,9 @@ def l3_train(theta0, X, P, z_in, target, w, steps=None, lr=None):
 @dataclass
 class SpatialAdapter:
     """``delta = MLP([pool(hardswish(conv1x1(std(tap)))), z_in])``, the tap of
-    the slot's eye(s) ``(E, C, H, W)``; clipped by the caller with L1."""
+    the slot's eye(s) ``(E, C, H, W)``; clipped by the caller with L1.
+    ``d_range`` ([[low], [high]]) is what it gave on the frames it was fitted
+    on: its correction is held inside that."""
 
     mu: np.ndarray  # (C,)
     sd: np.ndarray  # (C,)
@@ -484,6 +545,7 @@ class SpatialAdapter:
     W3: np.ndarray
     b3: np.ndarray
     grid: int = L3_GRID
+    d_range: np.ndarray | None = None
 
     def arrays(self) -> list:
         return [self.mu, self.sd, self.W1, self.c, self.W2, self.b2, self.W3, self.b3]
@@ -502,7 +564,10 @@ class SpatialAdapter:
         if u.shape[0] != self.W2.shape[0]:
             return None
         out = hardswish(u @ self.W2 + self.b2) @ self.W3 + self.b3
-        return np.where(np.isfinite(out), out, 0.0).astype(np.float64)
+        out = np.where(np.isfinite(out), out, 0.0).astype(np.float64)
+        if self.d_range is not None:
+            out = np.clip(out, self.d_range[0], self.d_range[1])
+        return out
 
 
 def _reduce_taps(taps):
@@ -585,6 +650,7 @@ def fit_spatial(z, z_target, groups, f, taps, l1_alpha):
         W3=final["W3"],
         b3=final["b3"],
         grid=L3_GRID,
+        d_range=held_range(delta[K]),
     )
     return adapter, cv_base, cv_l3
 
@@ -593,7 +659,9 @@ def fit_spatial(z, z_target, groups, f, taps, l1_alpha):
 
 
 _MAGIC = b"NXR"
-_PAYLOAD_VERSION = 2
+# 3 added the held ranges of each adapter. A version 2 payload (none) still loads.
+_PAYLOAD_VERSION = 3
+_PAYLOAD_VERSIONS = (2, 3)
 _HEADER = struct.Struct("<3sB8sHHHHB")
 _SLOT = struct.Struct("<BBB")
 
@@ -625,6 +693,19 @@ def _take(buf: bytes, at: int):
     if not np.all(np.isfinite(a)):
         raise ValueError("damaged gaze refinement")
     return a, at + size
+
+
+def _range_out(r) -> np.ndarray:
+    """A held range for the payload: empty when the adapter has none."""
+    return np.zeros((0, 2)) if r is None else np.asarray(r, dtype=np.float64)
+
+
+def _range_in(a):
+    if a.size == 0:
+        return None
+    if not _valid_range(a):
+        raise ValueError("damaged gaze refinement")
+    return a
 
 
 @dataclass
@@ -703,10 +784,19 @@ class GazeRefinement:
                 )
             )
             if l1 is not None:
-                for a in (l1.A, l1.b, l1.U, l1.mu, l1.sd, [l1.max_delta]):
+                for a in (
+                    l1.A,
+                    l1.b,
+                    l1.U,
+                    l1.mu,
+                    l1.sd,
+                    [l1.max_delta],
+                    _range_out(l1.x_range),
+                    _range_out(l1.f_range),
+                ):
                     _put(parts, a)
             if l3 is not None:
-                for a in l3.arrays():
+                for a in (*l3.arrays(), _range_out(l3.d_range)):
                     _put(parts, a)
         body = b"".join(parts)
         return base64.b64encode(body + struct.pack("<I", zlib.crc32(body))).decode("ascii")
@@ -718,8 +808,9 @@ class GazeRefinement:
             raise ValueError("damaged gaze refinement")
         buf = buf[:-4]
         magic, version, key, feat_dim, c, h, w, count = _HEADER.unpack_from(buf, 0)
-        if magic != _MAGIC or version != _PAYLOAD_VERSION:
+        if magic != _MAGIC or version not in _PAYLOAD_VERSIONS:
             raise ValueError("unknown gaze refinement format")
+        ranges = version >= 3
         state = cls(model=key.hex(), feat_dim=feat_dim or None, tap_shape=(c, h, w) if c else None)
         at = _HEADER.size
         for _ in range(count):
@@ -728,17 +819,21 @@ class GazeRefinement:
             name = GAZE_SLOTS[index]
             if flags & 1:
                 arrays = []
-                for _ in range(6):
+                for _ in range(8 if ranges else 6):
                     a, at = _take(buf, at)
                     arrays.append(a.astype(np.float64))
-                A, b, U, mu, sd, max_delta = arrays
-                state.slots[name] = ResidualAdapter(b=b, U=U, mu=mu, sd=sd, A=A, max_delta=float(max_delta[0]))
+                A, b, U, mu, sd, max_delta = arrays[:6]
+                x_range, f_range = (_range_in(a) for a in arrays[6:]) if ranges else (None, None)
+                state.slots[name] = ResidualAdapter(
+                    b=b, U=U, mu=mu, sd=sd, A=A, max_delta=float(max_delta[0]), x_range=x_range, f_range=f_range
+                )
             if flags & 2:
                 arrays = []
-                for _ in range(8):
+                for _ in range(9 if ranges else 8):
                     a, at = _take(buf, at)
                     arrays.append(a)
-                state.spatial[name] = SpatialAdapter(*arrays, grid=grid)
+                d_range = _range_in(arrays[8].astype(np.float64)) if ranges else None
+                state.spatial[name] = SpatialAdapter(*arrays[:8], grid=grid, d_range=d_range)
         if at != len(buf):
             raise ValueError("damaged gaze refinement")
         return state

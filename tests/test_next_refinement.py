@@ -3,6 +3,9 @@ surface, the pupil range, their storage, and how the shared runner, Smart
 Calib and the expression transform use them."""
 
 import base64
+import dataclasses
+import struct
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -101,6 +104,62 @@ def test_gaze_adapter_is_not_kept_when_the_features_explain_nothing():
 def test_gaze_corrections_are_bounded():
     adapter = nr.ResidualAdapter(b=np.array([5.0, -5.0]), U=np.zeros((3, 2)), mu=np.zeros(3), sd=np.ones(3))
     np.testing.assert_allclose(adapter.delta(np.zeros(2), np.zeros(3)), [nr.MAX_GAZE_DZ, -nr.MAX_GAZE_DZ])
+
+
+def _noisy_model_frames(targets, per_target, rng, mix=None, d=40, noise=0.25):
+    """A model whose own gaze jumps about from frame to frame while its features carry
+    the true gaze, but only about as far as the calibration dots reach: past them the
+    features level off."""
+    mix = rng.normal(size=(2, d)) if mix is None else mix
+    z, zt, f, g = [], [], [], []
+    for i, t in enumerate(targets):
+        t = np.asarray(t, dtype=np.float64)
+        z.append(t + noise * rng.normal(size=(per_target, 2)))
+        zt.append(np.repeat(t[None], per_target, 0))
+        carried = np.repeat((0.5 * np.tanh(t / 0.5))[None], per_target, 0)
+        f.append(carried @ mix + 0.02 * rng.normal(size=(per_target, d)))
+        g.append(np.full(per_target, i))
+    return np.concatenate(z), np.concatenate(zt), np.concatenate(f), np.concatenate(g), mix
+
+
+def test_gaze_keeps_moving_past_the_calibration_dots():
+    z, zt, f, g, mix = _noisy_model_frames(_grid(), 30, np.random.default_rng(11))
+    adapter, report = nr.fit_gaze_adapter(z, zt, g, f)
+    assert adapter is not None and report.kind == "l1"
+    # The fit reads the gaze off the features and cancels the model's own.
+    assert adapter.A[0, 0] < -0.5 and adapter.A[1, 1] < -0.5
+    # Held to the model's middle reading of the outer dots (+-0.4) and a tenth of the span beyond.
+    np.testing.assert_allclose(adapter.x_range, [[-0.48, -0.48], [0.48, 0.48]], atol=0.12)
+    unheld = dataclasses.replace(adapter, x_range=None, f_range=None)
+
+    def read(a, true_x):
+        z2, _, f2, _, _ = _noisy_model_frames([(true_x, 0.0)], 300, np.random.default_rng(99), mix=mix)
+        return float((z2 + a.delta(z2, f2))[:, 0].mean())
+
+    # The eye turns from the outer dot to well past it (0.4 -> 1.0). Unheld, the
+    # correction keeps cancelling the model while the features have stopped
+    # following: the gaze stalls in a ring just outside the dots.
+    assert read(unheld, 1.0) - read(unheld, 0.4) < 0.3
+    # Held at the edge of what the calibration covered, it follows the eye.
+    assert read(adapter, 1.0) - read(adapter, 0.4) == pytest.approx(0.6, abs=0.08)
+    assert read(adapter, 2.0) == pytest.approx(2.0, abs=0.1)
+    # Inside the dots a steady reading is corrected exactly as before.
+    z3, _, f3, _, _ = _noisy_model_frames(
+        [(0.2, -0.2), (-0.3, 0.1)], 40, np.random.default_rng(13), mix=mix, noise=0.02
+    )
+    np.testing.assert_array_equal(adapter.delta(z3, f3), unheld.delta(z3, f3))
+
+
+def test_held_ranges_survive_the_json_form_and_a_bad_one_is_refused():
+    z, zt, f, g, _ = _noisy_model_frames(_grid(), 10, np.random.default_rng(5))
+    adapter, _ = nr.fit_gaze_adapter(z, zt, g, f)
+    loaded = nr.ResidualAdapter.from_dict(adapter.to_dict())
+    np.testing.assert_allclose(loaded.x_range, adapter.x_range)
+    np.testing.assert_allclose(loaded.f_range, adapter.f_range)
+    stored = adapter.to_dict()
+    stored["x_range"] = [[1.0, 0.0], [0.0, float("nan")]]
+    with pytest.raises(ValueError):
+        nr.ResidualAdapter.from_dict(stored)
 
 
 # ── applying the gaze state ──────────────────────────────────────────────────
@@ -776,6 +835,12 @@ def test_the_gaze_payload_is_compact_opaque_and_round_trips_exactly():
     assert b"alpha" not in raw and b"m.onnx" not in raw and raw[:3] == b"NXR"
     loaded = nr.GazeRefinement.from_payload(payload)
     assert loaded.model == nr.model_key("m.onnx") and loaded.tap_shape == (24, 4, 4) and loaded.feat_dim == 40
+    # The edges each part is held at are part of the state.
+    np.testing.assert_allclose(loaded.spatial["fused"].d_range, state.spatial["fused"].d_range)
+    assert loaded.spatial["fused"].d_range.shape == (2, 2)
+    for name, adapter in state.slots.items():
+        np.testing.assert_allclose(loaded.slots[name].x_range, adapter.x_range)
+        np.testing.assert_allclose(loaded.slots[name].f_range, adapter.f_range)
     frame = dot_frames[3][0]
     # The fit hands back the stored state, so what runs is what was saved.
     np.testing.assert_array_equal(
@@ -792,6 +857,31 @@ def test_the_gaze_payload_is_compact_opaque_and_round_trips_exactly():
     assert live.gaze is None
     with pytest.raises(ValueError):
         nr.GazeRefinement.from_payload(broken)
+
+
+def test_a_gaze_payload_saved_before_the_held_ranges_still_loads():
+    l1 = nr.ResidualAdapter(
+        b=np.array([0.1, -0.2]),
+        U=np.full((4, 2), 0.01),
+        mu=np.zeros(4),
+        sd=np.ones(4),
+        A=np.array([[-0.5, 0.0], [0.0, -0.5]]),
+    )
+    parts = [
+        nr._HEADER.pack(nr._MAGIC, 2, bytes.fromhex(nr.model_key("m.onnx")), 4, 0, 0, 0, 1),
+        nr._SLOT.pack(0, 1, 0),
+    ]
+    for a in (l1.A, l1.b, l1.U, l1.mu, l1.sd, [l1.max_delta]):
+        nr._put(parts, a)
+    body = b"".join(parts)
+    old = base64.b64encode(body + struct.pack("<I", zlib.crc32(body))).decode("ascii")
+    loaded = nr.GazeRefinement.from_payload(old)
+    adapter = loaded.slots["fused"]
+    assert adapter.x_range is None and adapter.f_range is None  # applied as it always was
+    np.testing.assert_allclose(adapter.delta(np.array([1.0, 0.0]), np.zeros(4)), [-0.4, -0.2], atol=1e-6)
+    # Saved again it is in today's form, still with nothing held.
+    again = nr.GazeRefinement.from_payload(loaded.to_payload())
+    assert again.slots["fused"].x_range is None and again.slots["fused"].f_range is None
 
 
 # ── a real sanitized export ──────────────────────────────────────────────────

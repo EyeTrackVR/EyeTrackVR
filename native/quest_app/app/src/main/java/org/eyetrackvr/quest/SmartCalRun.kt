@@ -101,8 +101,8 @@ class OverlayClient : AutoCloseable {
 /**
  * One Smart Calib run on the headset: next_smartcal.py's next_smartcal_overlay.
  * Shows the dots in the calibration scene, captures each once the gaze rests
- * on it, fits, saves what is better than before, shows the result and records
- * the run.
+ * on it, fits, saves what is better than before, shows the result, refits the
+ * gaze refinement on the same passes and records the run.
  */
 class SmartCalRun(
     private val context: Context,
@@ -110,6 +110,8 @@ class SmartCalRun(
     private val text: (Int) -> String,
 ) {
     val trace = GazeTrace()
+    /** The model's passes while the dots show, for the gaze refinement. */
+    val passes = PassRecorder { trace.now() }
     @Volatile var finished = false
         private set
     @Volatile var report: String = ""
@@ -118,6 +120,8 @@ class SmartCalRun(
 
     private val events = ArrayList<Triple<Double, String, Any?>>()
     private val samples = Array(2) { HashMap<Int, List<DoubleArray>>() }
+    private val dotPasses = HashMap<Int, List<GazeRefine.Record>>()
+    private var refinement: List<GazeRefine.Report> = emptyList()
     private val keepGoing = { !stopped }
 
     /** Listens for the scene before it is launched, so its "ready" is never missed. Throws when it cannot. */
@@ -147,7 +151,10 @@ class SmartCalRun(
                         done = true
                         report = headsetReport(results)
                         overlay.sendText(OverlayClient.CMD_TEXT, report)
-                        overlay.pause(SUMMARY_S, keepGoing)
+                        // Fitted while the result shows, so nobody waits on it.
+                        val began = System.nanoTime()
+                        fitRefinement(range!!)
+                        overlay.pause(maxOf(MIN_SUMMARY_S, SUMMARY_S - (System.nanoTime() - began) / 1e9), keepGoing)
                     }
                 } catch (e: OverlayStopped) {
                     Log.i(TAG, "Smart Calib stopped.")
@@ -159,6 +166,7 @@ class SmartCalRun(
             Log.w(TAG, "Smart Calib could not run", e)
         } finally {
             val traces = trace.close()
+            passes.close()
             if (!done) report = text(R.string.smartcal_stopped)
             runCatching { saveRecording(traces, range, results, started) }
                 .onFailure { Log.w(TAG, "Could not record the run", it) }
@@ -186,6 +194,7 @@ class SmartCalRun(
         overlay.send(OverlayClient.CMD_HIDE_TEXT)
         event(trace.now(), "ready", rested)
         overlay.pause(REACTION_S, keepGoing)
+        passes.take(null) // the wait for the scene and the first rest
 
         for ((dot, position) in SmartCal.DOTS.withIndex()) {
             // The ready dot is the centre: a layout that starts there captures it.
@@ -216,10 +225,12 @@ class SmartCalRun(
                 samples[side][dot] =
                     if (window == null) emptyList() else trace.frames(side, window[0], window[1]).map { it.copyOfRange(1, 5) }
             }
+            dotPasses[dot] = GazeRefine.thin(passes.take(window))
         }
         overlay.send(OverlayClient.CMD_END_PASS)
         overlay.waitFor(OverlayClient.SIG_PASS_ENDED, keepGoing)
         event(trace.now(), "end", null)
+        passes.close()
     }
 
     private fun unrestedDots(): List<Int> =
@@ -241,6 +252,41 @@ class SmartCalRun(
                     "dots ${result.dotsUsed}/${result.dotsTotal} held-out ${result.heldoutMean} " +
                     "w=${fit?.w?.toList()} b=${fit?.b?.toList()} lid=$lid brow=$brow",
             )
+        }
+    }
+
+    /**
+     * fit_session_gaze_refinement: the gaze refinement refitted on this run's
+     * passes. Each dot's target is the raw gaze that the Smart Calib mapping
+     * now in use reads as that dot. A run that leaves none worth keeping
+     * clears the old one, which was fitted against the mapping before.
+     */
+    private fun fitRefinement(range: DoubleArray) {
+        val began = System.nanoTime()
+        try {
+            val sources = (0..1).mapNotNull { calibration.fit(it) }
+            val targets = GazeRefine.targets(dotPasses, SmartCal.dotTangents(range), sources, calibration.limits)
+            val featDim = dotPasses.values.firstNotNullOfOrNull { it.firstOrNull() }?.let { it.feat.size / 2 } ?: 0
+            val (state, reports) =
+                if (featDim > 0 && targets.isNotEmpty()) GazeRefine.fit(dotPasses, targets, NEXT_MODEL, featDim)
+                else Pair(null, emptyList())
+            calibration.saveRefinement(state)
+            refinement = reports
+            for ((slot, r) in reports.withIndex()) {
+                Log.i(
+                    TAG,
+                    "Gaze refinement ${GazeRefine.SLOT_NAMES[slot]}: ${r.kind} (held-out dot error ${r.lotoNone} -> " +
+                        "${r.lotoL1}, ${r.frames} frames on ${r.targets} dots)",
+                )
+            }
+            Log.i(
+                TAG,
+                "Gaze refinement: ${if (state == null) "none kept" else "saved"}, ${targets.size} of ${SmartCal.DOTS.size} dots " +
+                    "targeted, ${(System.nanoTime() - began) / 1_000_000} ms",
+            )
+        } catch (e: Exception) {
+            calibration.saveRefinement(null)
+            Log.w(TAG, "The gaze refinement could not be fitted; tracking goes on without one", e)
         }
     }
 
@@ -283,6 +329,7 @@ class SmartCalRun(
             .put("events", JSONArray(events.map { JSONArray().put(round(it.first - started, 4)).put(it.second).put(it.third ?: JSONObject.NULL) }))
             .put("eyes", eyes)
             .put("results", JSONArray((0..1).mapNotNull { side -> results[side]?.let { resultJson(side, it) } }))
+            .put("refinement", JSONArray(refinement.mapIndexed { slot, r -> refinementJson(slot, r) }))
         val folder = File(context.getExternalFilesDir(null) ?: context.filesDir, "smartcal")
         folder.mkdirs()
         File(folder, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json").writeText(recording.toString())
@@ -303,6 +350,15 @@ class SmartCalRun(
         .put("current_mean", r.currentMean ?: JSONObject.NULL)
         .put("full_fit", r.fullFit ?: JSONObject.NULL)
 
+    private fun refinementJson(slot: Int, r: GazeRefine.Report) = JSONObject()
+        .put("slot", GazeRefine.SLOT_NAMES[slot])
+        .put("kind", r.kind)
+        .put("heldout_none", if (r.lotoNone.isFinite()) r.lotoNone else JSONObject.NULL)
+        .put("heldout", r.lotoL1?.takeIf { it.isFinite() } ?: JSONObject.NULL)
+        .put("alpha", r.alpha ?: JSONObject.NULL)
+        .put("frames", r.frames)
+        .put("dots", r.targets)
+
     private fun round(value: Double, places: Int): Double {
         val scale = Math.pow(10.0, places.toDouble())
         return Math.rint(value * scale) / scale
@@ -314,6 +370,7 @@ class SmartCalRun(
         const val DOT_REST_TIMEOUT_S = 1.5
         const val REACTION_S = 0.3
         const val SUMMARY_S = 8.0
+        const val MIN_SUMMARY_S = 4.0
         private const val HEADSET_TEXT_BYTES = 400
         private const val RECORDINGS_KEPT = 20
 

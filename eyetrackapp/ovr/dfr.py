@@ -718,10 +718,12 @@ class DfrController:
         self._next_monitor_start = 0.0
         self._cache: dict[str, tuple[float, object]] = {}
         # Dashboard panel (ovr/vr_dashboard.py). ``actions`` are the app's handlers for
-        # its buttons ("recenter", "recalibrate"); ``run_on_ui`` runs a callable on the
-        # app's UI thread. Both are set by the app once its window exists.
+        # its buttons ("recalibrate", "refine"); ``run_on_ui`` runs a callable on the
+        # app's UI thread; ``refine_state`` returns (the expression refinement can run,
+        # one is stored). All are set by the app once its window exists.
         self.actions: dict = {}
         self.run_on_ui = None
+        self.refine_state = None
         self._sent_state: dict | None = None
         # Background mode (background_mode.py) needs the SteamVR scene app even with the
         # dashboard off and DFR not set up: the companion process then runs for it too.
@@ -1002,6 +1004,17 @@ class DfrController:
     def _dashboard_wanted(self) -> bool:
         return self.config is not None and bool(getattr(self.settings, "gui_vr_dashboard", False))
 
+    def _refine_state(self) -> dict:
+        """The panel's expression refinement button: shown when it can run, and
+        worded as the app window's (refine, or clear the stored one)."""
+        available, refined = False, False
+        if self.refine_state is not None:
+            try:
+                available, refined = self.refine_state()
+            except Exception:
+                logger.exception("Could not read the expression refinement state")
+        return {"available": bool(available), "refined": bool(refined)}
+
     def dashboard_state(self, status: Status) -> dict:
         """What the dashboard panel shows, labels in the user's language."""
         from localization import tr
@@ -1011,8 +1024,9 @@ class DfrController:
         else:
             game = tr("dfr.no_game") if status.steamvr else tr("dfr.steamvr_off")
         labels = {
-            "recenter": tr("dashboard.recenter"),
             "calibrate": tr("dashboard.calibrate"),
+            "refine": tr("dashboard.refine"),
+            "refine_clear": tr("dashboard.refine_clear"),
             "dfr_title": tr("dashboard.dfr_title"),
             "dfr_on": tr("dashboard.dfr_on"),
             "dfr_off": tr("dashboard.dfr_off"),
@@ -1027,6 +1041,7 @@ class DfrController:
             # (Linux shows OpenXR games in the app's own panel only).
             "dfr_supported": status.state != UNSUPPORTED and status.injection and self.registry is not None,
             "qualities": list(user_modes()),
+            "refine": self._refine_state(),
             "note": {
                 NATIVE: tr("dfr.note_native"),
                 OPENXR: tr("dfr.note_openxr"),
@@ -1079,7 +1094,7 @@ class DfrController:
 
     def _on_dashboard_action(self, message: dict) -> None:
         name, value = message.get("name"), message.get("value")
-        if name in ("recenter", "recalibrate"):
+        if name in ("recalibrate", "refine"):
             handler = self.actions.get(name)
             if handler is not None:
                 self._ui(handler)
@@ -1193,6 +1208,12 @@ class DfrController:
         self._ensure("ignore_eye_tracking", 0)  # DFR-UI's "force fixed" would silently win
         self._ensure("invert_y_axis", int(game["invert_y"]))
         self._ensure("mode", MODES[game["mode"]])
+        try:  # the gaze sent to the tool is corrected differently for a flipped game
+            from osc.foveation_gaze_sender import set_vertical_flip
+
+            set_vertical_flip(game["invert_y"])
+        except Exception:
+            logger.exception("Could not tell the foveation gaze about the vertical flip")
 
     def _apply_off(self, process: _Process | None) -> None:
         """Mode 0, but never touch the key for someone who never turned DFR on here."""

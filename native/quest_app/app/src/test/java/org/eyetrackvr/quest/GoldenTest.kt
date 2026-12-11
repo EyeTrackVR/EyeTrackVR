@@ -175,6 +175,133 @@ class GoldenTest {
         done()
     }
 
+    // ── Gaze refinement ────────────────────────────────────────────────────────
+
+    private fun record(row: JSONArray) = GazeRefine.Record(
+        row.getDouble(0),
+        row.getJSONArray(3).doubles(),
+        row.getJSONArray(4).doubles().let { f -> FloatArray(f.size) { f[it].toFloat() } },
+        row.getBoolean(1),
+        row.getBoolean(2),
+    )
+
+    @Test
+    fun gazeRefinementMatchesTheDesktop() {
+        val cases = golden.getJSONArray("refine")
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            val featDim = case.getInt("feat_dim")
+            val fits = case.getJSONArray("fits")
+            val sources = (0 until fits.length()).mapNotNull { fits.optJSONObject(it) }
+                .map { SmartCal.Fit(it.getJSONArray("w").doubles(), it.getJSONArray("b").doubles()) }
+            val frames = HashMap<Int, List<GazeRefine.Record>>()
+            val held = case.getJSONObject("frames")
+            for (dot in held.keys()) frames[dot.toInt()] = held.getJSONArray(dot).let { rows -> List(rows.length()) { record(rows.getJSONArray(it)) } }
+            val want = case.getJSONObject("expect")
+
+            // Where each dot should read, then the fit, as SmartCalRun does them.
+            val targets = GazeRefine.targets(frames, SmartCal.dotTangents(null), sources, limits)
+            val wantTargets = want.getJSONObject("targets")
+            check("$name: dots targeted", targets.keys.map { it.toString() }.toSet() == wantTargets.keys().asSequence().toSet()) { "${targets.keys}" }
+            for ((dot, target) in targets) {
+                if (wantTargets.has("$dot")) check("$name: target $dot", close(target, wantTargets.getJSONArray("$dot").doubles(), 1e-7)) { "${target.toList()}" }
+            }
+            val (state, reports) = if (targets.isEmpty()) Pair(null, emptyList()) else GazeRefine.fit(frames, targets, NEXT_MODEL, featDim)
+            val wantReports = want.getJSONArray("reports")
+            for (slot in GazeRefine.SLOT_NAMES.indices) {
+                val slotName = "$name ${GazeRefine.SLOT_NAMES[slot]}"
+                val wanted = wantReports.optJSONObject(slot)
+                val got = reports.getOrNull(slot)
+                check("$slotName: fitted at all", (got == null) == (wanted == null))
+                if (got == null || wanted == null) continue
+                check("$slotName: kind", got.kind == wanted.getString("kind")) { got.kind }
+                check("$slotName: frames", got.frames == wanted.getInt("frames")) { "${got.frames}" }
+                check("$slotName: dots", got.targets == wanted.getInt("dots")) { "${got.targets}" }
+                check("$slotName: held-out without", close(got.lotoNone.takeIf { it.isFinite() }, wanted.number("heldout_none"), 1e-9)) { "${got.lotoNone}" }
+                check("$slotName: held-out", close(got.lotoL1, wanted.number("heldout"), 1e-6)) { "${got.lotoL1} wanted ${wanted.number("heldout")}" }
+                check("$slotName: alpha", close(got.alpha, wanted.number("alpha"), 1e-9)) { "${got.alpha} wanted ${wanted.number("alpha")}" }
+                val adapter = state?.slots?.get(slot)
+                check("$slotName: kept", (adapter != null) == !wanted.isNull("a"))
+                if (adapter == null || wanted.isNull("a")) continue
+                check("$slotName: A", close(adapter.a, wanted.array("a"), 1e-5)) { "${adapter.a.toList()} wanted ${wanted.array("a")?.toList()}" }
+                check("$slotName: b", close(adapter.b, wanted.array("b"), 1e-5)) { "${adapter.b.toList()} wanted ${wanted.array("b")?.toList()}" }
+                check("$slotName: model range", close(adapter.xRange, wanted.array("x_range"), 1e-6)) { "${adapter.xRange?.toList()}" }
+                check("$slotName: feature range", close(adapter.fRange, wanted.array("f_range"), 1e-5)) { "${adapter.fRange?.toList()} wanted ${wanted.array("f_range")?.toList()}" }
+            }
+            check("$name: kept", (state == null) == want.isNull("payload"))
+            if (want.isNull("payload")) continue
+
+            // The desktop's stored form reads, applies and writes back the same.
+            val payload = want.getString("payload")
+            val stored = GazeRefine.State.fromPayload(payload)
+            check("$name: model", stored.model == GazeRefine.modelKey(NEXT_MODEL) && stored.featDim == featDim) { stored.model }
+            check("$name: payload written back", stored.toPayload() == payload)
+            val probes = want.getJSONArray("probes")
+            var worst = 0.0
+            for (k in 0 until probes.length()) {
+                val probe = probes.getJSONArray(k)
+                val pass = record(probe)
+                val out = probe.getJSONArray(5).doubles()
+                val read = pass.vec.copyOf()
+                stored.apply(read, pass.feat, pass.validL, pass.validR)
+                check("$name: probe $k from the desktop's payload", close(read, out, 1e-9)) { "${read.toList()} wanted ${out.toList()}" }
+                // The Quest's own fit of the same run.
+                val own = pass.vec.copyOf()
+                state?.apply(own, pass.feat, pass.validL, pass.validR)
+                worst = maxOf(worst, own.indices.maxOf { abs(own[it] - out[it]) })
+                check("$name: probe $k from the Quest's fit", close(own, out, 2e-5)) { "${own.toList()} wanted ${out.toList()}" }
+            }
+            println("refine $name: worst difference of the Quest's fit $worst")
+        }
+        done()
+    }
+
+    @Test
+    fun aDamagedOrForeignRefinementIsRefused() {
+        val payload = golden.getJSONArray("refine").getJSONObject(0).getJSONObject("expect").getString("payload")
+        val bytes = Base64.getDecoder().decode(payload)
+        bytes[40] = (bytes[40] + 1).toByte()
+        for (bad in listOf(Base64.getEncoder().encodeToString(bytes), payload.dropLast(8), "", "AAAA")) {
+            check("refused ${bad.take(12)}", runCatching { GazeRefine.State.fromPayload(bad) }.isFailure)
+        }
+        check("model key", GazeRefine.modelKey("NEXT_ETVR_121026.onnx").length == 16)
+        // numpy's float16, at the edges of its rounding.
+        for ((value, bits) in listOf(1.0f to 0x3C00, -2.0f to 0xC000, 65504f to 0x7BFF, 1e-8f to 0x0000, 5.9604645e-8f to 0x0001,
+            2.9802322e-8f to 0x0000, 1.0004883f to 0x3C00, 1.0014648f to 0x3C02, 0.33333334f to 0x3555)) {
+            val got = GazeRefine.State.toHalf(value).toInt() and 0xFFFF
+            check("half of $value", got == bits) { Integer.toHexString(got) }
+        }
+        for (bits in listOf(0x0000, 0x0001, 0x03FF, 0x0400, 0x3C00, 0x3555, 0x7BFF, 0xC000)) {
+            val back = GazeRefine.State.toHalf(GazeRefine.State.fromHalf(bits)).toInt() and 0xFFFF
+            check("half $bits there and back", back == bits) { "$back" }
+        }
+        done()
+    }
+
+    @Test
+    fun eigenvectorsRebuildTheMatrix() {
+        val n = 40
+        var seed = 12345L
+        fun next(): Double {
+            seed = (seed * 6364136223846793005L + 1442695040888963407L)
+            return ((seed ushr 11).toDouble() / (1L shl 53)) - 0.5
+        }
+        // Rank 12, as the kernel of fewer features than passes is.
+        val factors = Array(n) { DoubleArray(12) { next() } }
+        val a = Array(n) { i -> DoubleArray(n) { j -> (0 until 12).sumOf { factors[i][it] * factors[j][it] } } }
+        val q = Array(n) { a[it].copyOf() }
+        val values = Eigen.symmetric(q)
+        var worst = 0.0
+        for (i in 0 until n) for (j in 0 until n) {
+            val rebuilt = (0 until n).sumOf { q[i][it] * values[it] * q[j][it] }
+            val unit = (0 until n).sumOf { q[it][i] * q[it][j] }
+            worst = maxOf(worst, abs(rebuilt - a[i][j]), abs(unit - if (i == j) 1.0 else 0.0))
+        }
+        assertTrue("worst difference $worst", worst < 1e-10)
+        assertEquals(12, values.count { it > 1e-9 })
+    }
+
     // ── Gaze smoothing ───────────────────────────────────────────────────────
 
     @Test
@@ -285,7 +412,7 @@ class GoldenTest {
         pass.pupil[1] = case.getJSONArray("pupil").getDouble(1).toFloat()
         val now = 5_000_000_000L
         pass.frameNs = now - case.getLong("age_ms") * 1_000_000L
-        assertEquals("NEXT_ETVR_112926.onnx", NEXT_MODEL)
+        assertEquals("NEXT_ETVR_121026.onnx", NEXT_MODEL)
         assertArrayEquals(Base64.getDecoder().decode(case.getString("bytes")), passMessage(pass, now))
     }
 }

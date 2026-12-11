@@ -10,8 +10,11 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.abs
 
-const val NEXT_MODEL = "NEXT_ETVR_112926.onnx"
+const val NEXT_MODEL = "NEXT_ETVR_121026.onnx"
 const val NEXT_OUTPUTS = 12
+
+/** The outputs the exports give the other way up (SHARED_GAZE_Y_SIGN): the gaze Y of the pair and of each eye. */
+val NEXT_GAZE_Y = intArrayOf(7, 9, 11)
 
 /** One pass of the NEXT model, exactly as it came out. */
 class NextPass {
@@ -20,6 +23,8 @@ class NextPass {
     val raw = FloatArray(NEXT_OUTPUTS)
     /** The pupil head (left, right); NaN for a model without one. */
     val pupil = floatArrayOf(Float.NaN, Float.NaN)
+    /** Each eye's tower features, left then right; null for a model without them. */
+    var feat: FloatArray? = null
     /** Which eyes had a fresh camera picture; the other was fed black. */
     val valid = BooleanArray(2)
     /** When the newest picture in it was taken. */
@@ -37,6 +42,7 @@ class NextModel(context: Context) : AutoCloseable {
     private val inputName: String
     private val size: Int
     private val hasPupil: Boolean
+    private val featDim: Int
     private val input: FloatBuffer
     private val planes: Array<FloatArray>
     private val previous: Array<FloatArray>
@@ -54,6 +60,9 @@ class NextModel(context: Context) : AutoCloseable {
         session = OrtEnvironment.getEnvironment().createSession(bytes, options)
         inputName = session.inputNames.first()
         hasPupil = session.outputNames.contains("pupil")
+        // 'feat' is [1, 2, d]: what the gaze refinement reads.
+        val featShape = (session.outputInfo["feat"]?.info as? TensorInfo)?.shape
+        featDim = if (featShape != null && featShape.size == 3 && featShape[1] == 2L && featShape[2] > 0) featShape[2].toInt() else 0
         val shape = (session.inputInfo.getValue(inputName).info as TensorInfo).shape
         require(shape.size == 4 && shape[1] == 6L) { "NEXT model must take [1, 6, S, S], got ${shape.toList()}" }
         size = shape[3].toInt()
@@ -111,6 +120,10 @@ class NextModel(context: Context) : AutoCloseable {
                     val pupil = (result.get("pupil").get().value as Array<FloatArray>)[0]
                     pass.pupil[0] = pupil[0]
                     pass.pupil[1] = pupil[1]
+                }
+                if (featDim > 0) {
+                    val feat = pass.feat?.takeIf { it.size == 2 * featDim } ?: FloatArray(2 * featDim).also { pass.feat = it }
+                    (result.get("feat").get() as OnnxTensor).floatBuffer.get(feat)
                 }
             }
         }

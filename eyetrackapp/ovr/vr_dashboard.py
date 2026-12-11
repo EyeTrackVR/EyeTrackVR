@@ -1,6 +1,6 @@
 """
-EyeTrackVR's panel in the SteamVR dashboard: recenter, calibrate, a gaze marker and the
-per-game foveated rendering switch, without taking the headset off.
+EyeTrackVR's panel in the SteamVR dashboard: calibrate, refine expressions, a gaze marker
+and the per-game foveated rendering switch, without taking the headset off.
 
 Runs inside the SteamVR companion process (ovr/dfr_monitor.py), which already holds an
 OpenVR session. The app sends what to show as one JSON "state" message (labels already
@@ -10,8 +10,9 @@ needs the app's settings, models or cameras.
 
   app -> here  {"type": "state", "labels": {...}, "game": "...", "note": "...", "dfr_supported": true,
                 "qualities": ["maximum", "balanced", "minimum"],
+                "refine": {"available": true, "refined": false},
                 "dfr": {"available": true, "enabled": false, "mode": "balanced", "key": "steam.app.1"}}
-  here -> app  {"type": "action", "name": "recenter" | "recalibrate"}
+  here -> app  {"type": "action", "name": "recalibrate" | "refine"}
                {"type": "action", "name": "dfr_enabled", "key": "steam.app.1", "value": true}
                {"type": "action", "name": "dfr_mode", "key": "steam.app.1", "value": "maximum"}
 
@@ -56,8 +57,9 @@ TEXT_DISABLED = (82, 80, 86, 255)  # #525056
 SUPERSAMPLE = 2
 
 DEFAULT_LABELS = {
-    "recenter": "Recenter",
     "calibrate": "Calibrate",
+    "refine": "Refine Expressions",
+    "refine_clear": "Clear Refinement",
     "gaze_marker": "Gaze marker",
     "dfr_title": "Foveated rendering",
     "dfr_on": "On for this game",
@@ -92,12 +94,15 @@ def layout(state: dict) -> list[Button]:
     available = bool(dfr.get("available"))
     enabled = bool(dfr.get("enabled"))
     marker = bool(state.get("marker"))
-    top = _row(3, 100, 190)
-    buttons = [
-        Button("recenter", top[0], labels["recenter"]),
-        Button("recalibrate", top[1], labels["calibrate"]),
-        Button("gaze_marker", top[2], labels["gaze_marker"], active=marker, value=not marker),
-    ]
+    # The expression refinement is the app window's one button: it runs the guided
+    # refinement, or clears the stored one. Present with the NEXT tracker only.
+    refine = state.get("refine") or {}
+    names = ["recalibrate", "refine", "gaze_marker"] if refine.get("available") else ["recalibrate", "gaze_marker"]
+    top = dict(zip(names, _row(len(names), 100, 190)))
+    buttons = [Button("recalibrate", top["recalibrate"], labels["calibrate"])]
+    if "refine" in top:
+        buttons.append(Button("refine", top["refine"], labels["refine_clear" if refine.get("refined") else "refine"]))
+    buttons.append(Button("gaze_marker", top["gaze_marker"], labels["gaze_marker"], active=marker, value=not marker))
     if not state.get("dfr_supported", True):
         return buttons  # per-game foveated rendering is Windows-only
     buttons += [

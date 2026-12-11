@@ -102,6 +102,8 @@ def no_real_vr_config(monkeypatch, scratch_dirs):
     from ovr import openxr_layer_registration, steamvr_driver_registration
 
     monkeypatch.setattr(foveation_gaze_sender, "_pm4a_yaw_bias_tan", 0.0)  # no headset in tests
+    monkeypatch.setattr(foveation_gaze_sender, "_pm4a_up_bias_tan", 0.0)
+    monkeypatch.setattr(foveation_gaze_sender, "_pm4a_flipped", False)
 
     monkeypatch.setattr(steamvr_driver_registration, "openvrpaths_file", lambda: None)
     monkeypatch.setattr(openxr_layer_registration, "WindowsRegistry", _FakeRegistry)

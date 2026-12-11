@@ -196,8 +196,12 @@ def test_settings_are_in_the_registry_before_the_game_is_attached(tool):
     scene(c, 100)
     c.set_game(GAME, enabled=True, mode="minimum")
     assert seen == [{"ignore_eye_tracking": 0, "invert_y_axis": 0, "mode": dfr.MODES["minimum"]}]
+    from osc import foveation_gaze_sender
+
+    assert not foveation_gaze_sender._pm4a_flipped
     c.set_game(GAME, invert_y=True)  # per game, live
     assert c.registry.values["invert_y_axis"] == 1 and c.status().invert_y
+    assert foveation_gaze_sender._pm4a_flipped  # the gaze sender corrects for the flipped game
 
 
 def test_mode_changed_behind_our_back_is_put_back(tool):
