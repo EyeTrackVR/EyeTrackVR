@@ -274,7 +274,7 @@ def test_a_fit_from_the_other_kind_of_model_is_ignored(model, fit_space, caplog)
 
 # ── a calibration belongs to the model it was made on ────────────────────────────
 
-MADE_ON = "NEXT_ETVR_121026.onnx"
+MADE_ON = "NEXT_ETVR_121126.onnx"
 
 
 class _Calibrated(NextProcessingMixin):
@@ -311,7 +311,7 @@ FULL = (FIT_W, FIT_B, "angle", "tan", 0.6, 0.4)
 OFF = (None,) * 6
 
 
-@pytest.mark.parametrize("path", [f"assets/models/{MADE_ON}", "assets/models/NEXT_ETVR_121026.fp16.onnx"])
+@pytest.mark.parametrize("path", [f"assets/models/{MADE_ON}", "assets/models/NEXT_ETVR_121126.fp16.onnx"])
 def test_a_calibration_stays_on_the_model_it_was_made_on(path, caplog):
     p = _Calibrated()
     with caplog.at_level("WARNING"):
@@ -325,11 +325,11 @@ def test_a_calibration_is_off_on_another_model_and_back_on_its_own(caplog):
     stored = dict(vars(p.config))
     with caplog.at_level("WARNING"):
         for _frame in range(3):
-            p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_121026.onnx")
+            p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_121126.onnx")
     assert p.in_effect() == OFF
     assert p._next_gaze_out(0.2, 0.1) == _GazeOut(model="tan")._next_gaze_out(0.2, 0.1)  # the model's own
     said = [r.getMessage() for r in caplog.records]
-    assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_121026.onnx" in said[0]
+    assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_121126.onnx" in said[0]
     assert vars(p.config) == stored  # kept for the model it belongs to
     p._next_bind_smartcal(f"assets/models/{MADE_ON}")
     assert p.in_effect() == FULL

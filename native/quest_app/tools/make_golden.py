@@ -31,7 +31,7 @@ from next_smooth import Smoother  # noqa: E402
 from pythonosc.osc_message_builder import OscMessageBuilder  # noqa: E402
 
 OUT = ROOT / "native/quest_app/app/src/test/resources/golden.json"
-MODEL = "NEXT_ETVR_121026.onnx"
+MODEL = "NEXT_ETVR_121126.onnx"
 SETTINGS = SimpleNamespace(
     gui_NEXT_gaze_mode="fused",
     gui_NEXT_calib_lids_brows=True,
@@ -693,7 +693,7 @@ def resize_cases():
 def pass_case():
     raw = [round(0.05 * i - 0.2, 4) for i in range(12)]
     builder = OscMessageBuilder(quest_link.PASS_ADDRESS)
-    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_121026.onnx", "s")]:
+    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_121126.onnx", "s")]:
         builder.add_arg(value, kind)
     for value in raw + [0.31, 0.42]:
         builder.add_arg(value, "f")

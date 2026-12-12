@@ -29,7 +29,7 @@ def base():
 
 
 def quest_pass(seq, raw=RAW, valid=BOTH):
-    return QuestPass(seq, raw, np.array([0.4, 0.5], dtype=np.float32), valid, 1.0, "NEXT_ETVR_121026.onnx")
+    return QuestPass(seq, raw, np.array([0.4, 0.5], dtype=np.float32), valid, 1.0, "NEXT_ETVR_121126.onnx")
 
 
 def test_the_pc_filters_the_quests_pass_and_never_runs_its_own_model(base, monkeypatch):

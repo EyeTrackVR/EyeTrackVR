@@ -265,7 +265,7 @@ class GoldenTest {
         for (bad in listOf(Base64.getEncoder().encodeToString(bytes), payload.dropLast(8), "", "AAAA")) {
             check("refused ${bad.take(12)}", runCatching { GazeRefine.State.fromPayload(bad) }.isFailure)
         }
-        check("model key", GazeRefine.modelKey("NEXT_ETVR_121026.onnx").length == 16)
+        check("model key", GazeRefine.modelKey("NEXT_ETVR_121126.onnx").length == 16)
         // numpy's float16, at the edges of its rounding.
         for ((value, bits) in listOf(1.0f to 0x3C00, -2.0f to 0xC000, 65504f to 0x7BFF, 1e-8f to 0x0000, 5.9604645e-8f to 0x0001,
             2.9802322e-8f to 0x0000, 1.0004883f to 0x3C00, 1.0014648f to 0x3C02, 0.33333334f to 0x3555)) {
@@ -412,7 +412,7 @@ class GoldenTest {
         pass.pupil[1] = case.getJSONArray("pupil").getDouble(1).toFloat()
         val now = 5_000_000_000L
         pass.frameNs = now - case.getLong("age_ms") * 1_000_000L
-        assertEquals("NEXT_ETVR_121026.onnx", NEXT_MODEL)
+        assertEquals("NEXT_ETVR_121126.onnx", NEXT_MODEL)
         assertArrayEquals(Base64.getDecoder().decode(case.getString("bytes")), passMessage(pass, now))
     }
 }

@@ -218,17 +218,17 @@ DEFAULT_MODEL_VARIANT = "ETVR"
 #   NORMAL NEXT_<HMD>_<DATE>.onnx         MobileNetV3-Small, 1.46M (default)
 #   LARGE  NEXT_LARGE_<HMD>_<DATE>.onnx   MobileNetV3-Large, 3.85M
 #   XL     NEXT_XL_<HMD>_<DATE>.onnx      EfficientNet-B0, 5.17M (ETVR, BSB)
-# <DATE> is MODEL_DATE, the training run the shipped exports come from.
-MODEL_DATE = "121026"
+# <DATE> is the headset's entry in MODEL_DATES, the training run its shipped exports come from.
+MODEL_DATES = {"ETVR": "121126", "BSB": "121026", "PSVR": "121026"}
 MODEL_SIZES = ("LITE", "NORMAL", "LARGE", "XL")
 DEFAULT_MODEL_SIZE = "NORMAL"
 # Files tried per size, in order; the first one on disk wins. PSVR has no XL,
 # so XL falls back to its Large model.
 _SIZE_FILES = {
-    "LITE": (f"NEXT_{{hmd}}_{MODEL_DATE}.fp16.onnx",),
+    "LITE": ("NEXT_{hmd}_{date}.fp16.onnx",),
     "NORMAL": (),
-    "LARGE": (f"NEXT_LARGE_{{hmd}}_{MODEL_DATE}.onnx",),
-    "XL": (f"NEXT_XL_{{hmd}}_{MODEL_DATE}.onnx", f"NEXT_LARGE_{{hmd}}_{MODEL_DATE}.onnx"),
+    "LARGE": ("NEXT_LARGE_{hmd}_{date}.onnx",),
+    "XL": ("NEXT_XL_{hmd}_{date}.onnx", "NEXT_LARGE_{hmd}_{date}.onnx"),
 }
 # Every selectable "<HMD>[ <SIZE>]" variant string (NORMAL carries no suffix).
 MODEL_VARIANTS = tuple(HMD_TYPES) + tuple(
@@ -269,11 +269,12 @@ def model_file_for_variant(variant: str) -> str:
     If a requested size isn't present on disk, fall back to the headset's
     NORMAL model so the selection still tracks."""
     hmd, size = split_variant(variant)
+    date = MODEL_DATES[hmd]
     for name in _SIZE_FILES[size]:
-        candidate = f"assets/models/{name.format(hmd=hmd)}"
+        candidate = f"assets/models/{name.format(hmd=hmd, date=date)}"
         if os.path.exists(resource_path(candidate)):
             return candidate
-    return f"assets/models/NEXT_{hmd}_{MODEL_DATE}.onnx"
+    return f"assets/models/NEXT_{hmd}_{date}.onnx"
 
 
 def calibration_model_name(model_path):

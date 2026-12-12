@@ -557,7 +557,7 @@ def test_smart_calib_refits_the_session_gaze_against_its_own_mapping():
 
 def test_smart_calib_reset_clears_the_gaze_refinement_but_not_the_expressions():
     settings, baseconfig, eps = _calibration()
-    eps[0].config.next_smartcal_model = "NEXT_ETVR_121026.onnx"
+    eps[0].config.next_smartcal_model = "NEXT_ETVR_121126.onnx"
     reset_next_smartcal(eps, baseconfig)
     assert settings.next_refine_gaze is None and settings.next_refine_expression == {"kept": True}
     assert [ep.config.next_smartcal_model for ep in eps] == [None, None]
