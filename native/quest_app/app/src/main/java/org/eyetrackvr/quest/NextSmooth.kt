@@ -137,7 +137,7 @@ class BlinkGate {
  * model's 12 outputs in its own order, gaze Y already in the app's sign.
  */
 class GazeSmoother {
-    private val both = Snap(0.12, 0.02, 0.06, lead = 0.8) // GAZE_BAND, GAZE_LEAD
+    private val both = Snap(0.08, 0.02, 0.05, lead = 0.8) // GAZE_BAND, GAZE_LEAD
     private val gates = arrayOf(BlinkGate(), BlinkGate())
     private var t = Double.NaN
     private var out = DoubleArray(2)

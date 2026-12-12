@@ -134,7 +134,7 @@ class BlinkGate:
         return 0.0
 
 
-GAZE_BAND = (0.12, 0.02, 0.06)  # slow time constant (s), noise band, follow band
+GAZE_BAND = (0.08, 0.02, 0.05)  # slow time constant (s), noise band, follow band
 GAZE_LEAD = 0.8
 
 
