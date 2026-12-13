@@ -1,36 +1,19 @@
 """The output visualizer places its static geometry once and moves only the
 gaze dot, ring and bars per frame."""
 
-import gc
-import tkinter as tk
-
 import pytest
 
 from eye import EyeInfo
 from eye_processor import EyeInfoOrigin
 from output_viz import OutputVisualizer
+from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
 MOVING = {"ring", "dot", "blink_bar", "brow_bar"}
 
 
 @pytest.fixture
-def _collect_tk_on_main_thread():
-    """Torn down after root's cached value is dropped: the destroyed Tk sits in a
-    reference cycle, and a Tk finalised by a later test's thread aborts the process
-    (Tcl_AsyncDelete)."""
-    yield
-    gc.collect()
-
-
-@pytest.fixture
-def root(_collect_tk_on_main_thread):
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("No desktop display available")
-    root.withdraw()
-    yield root
-    root.destroy()
+def root(tk_root):  # noqa: F811
+    return tk_root
 
 
 def _info(x=0.1, y=-0.2, blink=0.6, origin=EyeInfoOrigin.HSRAC):

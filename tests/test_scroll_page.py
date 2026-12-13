@@ -9,12 +9,20 @@ from scroll_page import ScrollPage
 from tests import tk_support
 
 
-@pytest.fixture
-def root():
-    # Shown, not withdrawn: the tests measure the mapped page.
+@pytest.fixture(scope="module")
+def _shown_root():
+    # Shown, not withdrawn: the tests measure the mapped page. One per module:
+    # Windows' Python can lose Tcl's library files after many interpreters.
     root = tk_support.new_root(withdraw=False)
     yield root
     tk_support.destroy(root)
+
+
+@pytest.fixture
+def root(_shown_root):
+    yield _shown_root
+    tk_support.clear(_shown_root)
+    _shown_root.geometry("")  # back to the natural size for the next test
 
 
 def _page(root, content_height):
