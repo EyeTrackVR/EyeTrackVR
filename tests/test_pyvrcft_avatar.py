@@ -108,6 +108,21 @@ def test_bad_oscquery_answer_is_no_avatar(body):
         assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, port) is None
 
 
+def test_oscquery_fetch_ignores_a_configured_proxy(monkeypatch):
+    """VRChat's OSCQuery server is on loopback; a system or environment proxy must not get the request."""
+    dead_proxy = f"http://{LOCALHOST}:{free_udp_port()}"
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, dead_proxy)
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    with vrchat_oscquery(avatar_tree("avtr_x", {"FT/v2/JawOpen": "f"})) as server:
+        port = server.server_address[1]
+        info = pyavatar.fetch_avatar_oscquery(LOCALHOST, port)
+        assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, port) == "avtr_x"
+    assert info is not None and [p.name for p in info.parameters] == ["JawOpen"]
+    assert server.requests == ["/avatar", "/avatar"]
+
+
 def test_vrchat_not_listening_is_no_avatar():
     port = free_udp_port()  # nothing listens on this TCP port either, in practice
     # Short timeouts: Windows takes 2 s to refuse a loopback connection.

@@ -17,7 +17,35 @@ LOG_NAME_PREFIX = "eyetrackapp"
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 
+# Libraries that log through loggers of their own and are far too chatty below
+# this level for a size-capped log: comtypes writes dozens of DEBUG lines per
+# DirectShow enumeration (one per COM interface Release), numba thousands per
+# compiled function, PIL one per image chunk, matplotlib its font search, and
+# urllib3 one per request, with the URL.
+_LIBRARY_LOG_LEVELS = {
+    "comtypes": logging.WARNING,
+    "numba": logging.WARNING,
+    "PIL": logging.WARNING,
+    "matplotlib": logging.WARNING,
+    "urllib3": logging.INFO,
+}
+
 _current_log_path: Path | None = None
+
+
+class RootLoggerNoiseFilter(logging.Filter):
+    """Keeps DEBUG / INFO records logged straight on the root logger out of a handler.
+
+    Every EyeTrackVR module logs through a named logger (``logging.getLogger(__name__)``);
+    only libraries call ``logging.debug(...)`` on the root, and those can't be capped by
+    logger name. python-osc's dispatcher did it once per received OSC message ("No handler
+    matched but default handler present, added it."): about 1 MB of log every few minutes
+    with VRChat running, which rotated everything useful out of the file. The root logger
+    itself has to stay at DEBUG, because every named logger inherits its level.
+    Warnings and errors on the root still pass (the unhandled-exception hooks log there)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name != "root" or record.levelno >= logging.WARNING
 
 
 class ColorFormatter(logging.Formatter):
@@ -114,6 +142,7 @@ def setup_logging(app_name: str = "EyeTrackApp") -> Path:
         console_handler = logging.StreamHandler()
         console_handler.setLevel(logging.INFO)
         console_handler.setFormatter(ColorFormatter("[%(levelname)s] %(message)s"))
+        console_handler.addFilter(RootLoggerNoiseFilter())
         root_logger.addHandler(console_handler)
 
     file_handler = logging.handlers.RotatingFileHandler(
@@ -124,6 +153,7 @@ def setup_logging(app_name: str = "EyeTrackApp") -> Path:
     )
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s [%(threadName)s] %(name)s: %(message)s"))
+    file_handler.addFilter(RootLoggerNoiseFilter())
 
     root_logger.addHandler(file_handler)
 
@@ -131,9 +161,8 @@ def setup_logging(app_name: str = "EyeTrackApp") -> Path:
     _install_exception_hooks(root_logger)
     _prune_old_logs(log_dir)
 
-    # comtypes floods the log with dozens of DEBUG lines per DirectShow enumeration
-    # (one line per COM interface Release). Cap it at WARNING so the log stays readable.
-    logging.getLogger("comtypes").setLevel(logging.WARNING)
+    for library, level in _LIBRARY_LOG_LEVELS.items():
+        logging.getLogger(library).setLevel(level)
 
     _current_log_path = log_path
     logging.getLogger(__name__).info("%s logging to %s", app_name, log_path)

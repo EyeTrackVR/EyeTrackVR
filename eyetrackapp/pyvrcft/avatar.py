@@ -125,11 +125,24 @@ def load_avatar_name(avatar_id: str) -> str:
     return info.name if info else ""
 
 
+# VRChat's OSCQuery server listens on this machine's loopback. urllib.request.urlopen
+# would hand the request to a proxy from the environment or the system settings
+# (HTTP_PROXY, Windows' proxy server: its "local addresses" exception does not
+# cover 127.0.0.1), and a proxy on another machine cannot reach it: the avatar
+# then never resolves and only native eye tracking is sent. Always connect directly.
+_direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _get_avatar_tree(host: str, port: int, timeout: float):
+    """The parsed JSON of GET /avatar. Raises OSError / ValueError."""
+    with _direct_opener.open(f"http://{host}:{port}/avatar", timeout=timeout) as resp:
+        return json.load(resp)
+
+
 def fetch_avatar_oscquery(host: str, port: int, timeout: float = 3.0) -> AvatarInfo | None:
     """GET /avatar from VRChat's OSCQuery server and flatten the tree."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/avatar", timeout=timeout) as resp:
-            tree = json.load(resp)
+        tree = _get_avatar_tree(host, port, timeout)
     except (OSError, ValueError):
         return None
 
@@ -158,8 +171,7 @@ def fetch_avatar_id_oscquery(host: str, port: int, timeout: float = 1.0) -> str 
     Returns the id, "" when VRChat reports none, or None when the server did
     not answer."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/avatar", timeout=timeout) as resp:
-            tree = json.load(resp)
+        tree = _get_avatar_tree(host, port, timeout)
     except (OSError, ValueError):
         return None
     values = _child(_child(tree, "CONTENTS"), "change").get("VALUE")

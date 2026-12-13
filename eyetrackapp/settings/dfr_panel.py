@@ -111,8 +111,8 @@ class DfrPanel:
         self.retry_btn = ttk.Button(self.action_row, text=tr("dfr.retry"), command=self._retry)
         self.gaze_btn = ttk.Button(self.action_row, text=tr("dfr.turn_on_gaze"), command=self._turn_on_gaze)
 
-        self.status_label.pack(fill="x", padx=8, pady=(6, 4))
-        self.action_row.pack(fill="x", padx=8, pady=(0, 6))
+        self.status_label.pack(fill="x", padx=8, pady=(4, 2))
+        self.action_row.pack(fill="x", padx=8)
 
         self.frame.bind("<Map>", self._on_map, add="+")
         self.frame.after(0, self._poll, True)
@@ -254,7 +254,10 @@ class DfrPanel:
         for row, _ in rows:
             row.pack_forget()
         for i, row in enumerate(wanted):
-            row.pack(before=self.status_label, fill="x", padx=8, pady=(6 if i == 0 else 2, 2))
+            if row is self.auto_cb:
+                row.pack(before=self.status_label, anchor="w", padx=8, pady=2)
+            else:
+                row.pack(before=self.status_label, fill="x", padx=8, pady=(6 if i == 0 else 2, 2))
 
     def _configure(self, widget, **options) -> None:
         changed = {}
@@ -271,15 +274,15 @@ class DfrPanel:
         has_game = bool(status.game_key) and status.state not in dfr.SETUP_STATES
         usable = has_game and status.state not in dfr.NO_SWITCH_STATES
         self._configure(self.game_label, text=status.game_name if has_game else "")
+        # Keep the global switch above the per-game controls as games change.
+        auto_shown = sys.platform == "win32" and status.injection and status.state not in dfr.SETUP_STATES
         self._show_rows(
+            (self.auto_cb, auto_shown),
             (self.game_label, has_game),
             (self.switch_row, usable),
             (self.quality_row, usable),
             (self.method_row, has_game and status.state != dfr.BLOCKED and not status.xr_only),
         )
-        # Only PimaxMagic4All has a switch to turn on by itself.
-        auto_shown = sys.platform == "win32" and status.injection and status.state not in dfr.SETUP_STATES
-        _show(self.auto_cb, auto_shown, after=self.action_row, anchor="w", padx=8, pady=(0, 6))
         if self.auto_var.get() != self._auto_enabled():
             self.auto_var.set(self._auto_enabled())
         # Mirror the saved per-game choice. Clicks call set_game on this same Tk thread

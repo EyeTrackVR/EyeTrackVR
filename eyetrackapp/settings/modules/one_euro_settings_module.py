@@ -139,9 +139,10 @@ class OneEuroSettingsModule(BaseSettingsModule):
     def build_advanced(self, parent):
         manual_var = self.tk_vars[self.gui_one_euro_manual]
         manual_cb = ttk.Checkbutton(parent, text=tr("oneeuro.manual_override"), variable=manual_var)
-        manual_cb.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=2)
+        manual_cb.grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=2)
         attach_tooltip(manual_cb, tr("oneeuro.manual_override_tip"))
 
+        parent.columnconfigure((0, 1), weight=1, uniform="filter")
         entries = []
         for column, (label, key) in enumerate(
             (
@@ -149,9 +150,11 @@ class OneEuroSettingsModule(BaseSettingsModule):
                 ("oneeuro.speed_coefficient", self.gui_speed_coefficient),
             )
         ):
-            ttk.Label(parent, text=tr(label)).grid(row=1, column=column * 2, sticky="w", padx=(8, 4), pady=2)
-            entry = ttk.Entry(parent, textvariable=self.tk_vars[key], width=12)
-            entry.grid(row=1, column=column * 2 + 1, sticky="w", padx=(0, 16), pady=2)
+            field = ttk.Frame(parent)
+            field.grid(row=1, column=column, sticky="w", padx=8, pady=2)
+            ttk.Label(field, text=tr(label)).pack(side="left", padx=(0, 10))
+            entry = ttk.Entry(field, textvariable=self.tk_vars[key], width=12)
+            entry.pack(side="left")
             entries.append(entry)
 
         def sync_state(*_args):

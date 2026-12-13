@@ -353,7 +353,7 @@ class BaseSettingsWidget:
         title_key = _SECTION_TITLE_KEYS.get(module.__class__.__name__)
         title = tr(title_key) if title_key else module.__class__.__name__.replace("Module", "")
         box = ttk.LabelFrame(page, text=title)
-        box.pack(fill="x", padx=8, pady=6, anchor="n")
+        box.pack(fill="x", padx=8, pady=3, anchor="n")
         return box
 
     def _open_advanced(self):

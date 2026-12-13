@@ -33,7 +33,7 @@ class FoveationSettingsModule(BaseSettingsModule):
         var = tk.BooleanVar(value=bool(self.config.gui_foveation_gaze))
         self.tk_vars[self.gui_foveation_gaze] = var
         switch = ttk.Checkbutton(parent, text=tr("dfr.support"), variable=var)
-        switch.pack(anchor="w", padx=8, pady=(6, 2))
+        switch.pack(anchor="w", padx=8, pady=2)
         attach_tooltip(switch, tr("dfr.support_tip"))
         from ovr import foveation_support
 
@@ -51,8 +51,7 @@ class FoveationSettingsModule(BaseSettingsModule):
         def sync(*_):
             if var.get():
                 if body.winfo_manager() != "pack":
-                    # Inset: sv_ttk draws the section border inside the box.
-                    body.pack(fill="x", padx=2, pady=(0, 2))
+                    body.pack(fill="x")
             else:
                 body.pack_forget()
 

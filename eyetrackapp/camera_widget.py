@@ -215,10 +215,13 @@ class CameraWidget:
         # both eyes calibrate together. _calibration_toggle_btn stays unset and
         # _sync_calibration_toggle_button() no-ops via its getattr guard.
 
+        eye_title = tr("tracking.left_eye_btn" if self.eye_id == EyeId.LEFT else "tracking.right_eye_btn")
+        ttk.Label(self.tracking_frame, text=eye_title, style="Section.TLabel").pack()
         # Centred above the camera feed, like the feed and the visualizer below it.
         status_row = ttk.Frame(self.tracking_frame)
         status_row.pack(padx=4, pady=2, anchor="center")
-        self.mode_var = tk.StringVar(value=tr("camera.status_calibrating"))
+        no_source = self.config.capture_source in (None, "")
+        self.mode_var = tk.StringVar(value=tr("camera.status_no_camera" if no_source else "camera.status_connecting"))
         self.fps_var = tk.StringVar(value="")
         self.latency_var = tk.StringVar(value="")
         # Layout: [mode  tracking_fps  latency_ms                     ]
@@ -230,7 +233,11 @@ class CameraWidget:
         # Long states ("Waiting for SteamVR eye tracking to start") wrap to the
         # feed's width instead of widening this eye's panel.
         self._mode_label = ttk.Label(
-            status_row, textvariable=self.mode_var, anchor="w", wraplength=round(200 * dpi_scale), justify="left"
+            status_row,
+            textvariable=self.mode_var,
+            foreground=color("muted"),
+            wraplength=round(200 * dpi_scale),
+            justify="center",
         )
         self._mode_label.pack(side="left")
         self._mode_shown = True

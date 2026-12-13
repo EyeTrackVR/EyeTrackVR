@@ -144,6 +144,49 @@ def test_setting_changed_elsewhere_shows_in_the_widget_instead_of_being_written_
     assert port_module.tk_vars["-PORT-"].get() == 9100
 
 
+def test_tracker_selection_lives_in_advanced_and_defaults_to_next(tk_root):  # noqa: F811
+    from tkinter import ttk
+
+    from settings.modules.tracking_algorithm_module import TrackingAlgorithmModule
+
+    def radio_buttons(parent):
+        for child in parent.winfo_children():
+            if isinstance(child, ttk.Radiobutton):
+                yield child
+            yield from radio_buttons(child)
+
+    module = TrackingAlgorithmModule(config=EyeTrackSettingsConfig(), widget_id=0)
+    main = ttk.Frame(tk_root)
+    advanced = ttk.Frame(tk_root)
+    module.build(main)
+    module.build_advanced(advanced)
+    assert not list(radio_buttons(main))
+    choices = {str(button.cget("value")): button for button in radio_buttons(advanced)}
+    assert choices["next"].instate(["selected"])
+    choices["leap"].invoke()
+    assert module.get_values_map()[module.gui_LEAP]
+    assert not module.get_values_map()[module.gui_NEXT]
+    assert not module._next_options.winfo_manager()
+    choices["next"].invoke()
+    assert module.get_values_map()[module.gui_NEXT]
+    assert module._next_options.winfo_manager()
+
+
+def test_general_settings_controls_do_not_overlap(tk_root):  # noqa: F811
+    from tkinter import ttk
+
+    page = ttk.Frame(tk_root)
+    module = GeneralSettingsModule(config=EyeTrackSettingsConfig(), widget_id=0)
+    module.build(page)
+    # The beta row previously covered the startup update checkbox.
+    for widget in page.grid_slaves():
+        cell = widget.grid_info()
+        assert page.grid_slaves(row=cell["row"], column=cell["column"]) == [widget]
+    variables = {str(w.cget("variable")) for w in page.grid_slaves() if isinstance(w, ttk.Checkbutton)}
+    assert str(module.tk_vars[module.gui_update_check]) in variables
+    assert str(module.tk_vars[module.gui_update_beta]) in variables
+
+
 def test_language_box_follows_a_language_set_elsewhere(tk_root, monkeypatch):  # noqa: F811
     from tkinter import ttk
 

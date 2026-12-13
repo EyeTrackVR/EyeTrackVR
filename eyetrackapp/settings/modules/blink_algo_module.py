@@ -41,7 +41,8 @@ class BlinkAlgoSettingsValidationModel(BaseValidationModel):
 
 # Canvas geometry for the threshold visualizer.
 _VIZ_W = 280
-_VIZ_H = 36
+_BAR_BOTTOM = 24
+_TICK_FONT = ("Segoe UI", 8)
 _VIZ_PAD = 4
 # Draggable range: extends beyond the 0–1 output clip so thresholds can be
 # pushed into the overshoot region when needed (e.g. forcing always-open).
@@ -129,7 +130,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         canvas = tk.Canvas(
             wrap,
             width=_VIZ_W,
-            height=_VIZ_H,
+            height=_BAR_BOTTOM + 6 + int(wrap.tk.call("font", "metrics", _TICK_FONT, "-linespace")),
             highlightthickness=0,
             bd=0,
             bg=color("surface"),
@@ -162,13 +163,12 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         return wrap
 
     def _create_viz_items(self, canvas) -> dict:
-        h = _VIZ_H
         inner_left = _VIZ_PAD
         inner_right = _VIZ_W - _VIZ_PAD
         x_zero = self._viz_value_to_x(0.0)
         x_one = self._viz_value_to_x(1.0)
         bar_top = 4
-        bar_bot = h - 12  # leave 12 px at bottom for "0" / "1" labels
+        bar_bot = _BAR_BOTTOM
 
         ids = {
             "zone_close": canvas.create_rectangle(0, 0, 0, 0, fill=color("blink_zone"), outline=""),
@@ -188,7 +188,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
                 bar_bot + 4,
                 text=lbl,
                 fill=color("muted"),
-                font=("Segoe UI", 7),
+                font=_TICK_FONT,
                 anchor="n",
             )
 
@@ -217,7 +217,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         close_x = self._viz_value_to_x(close_t)
         widen_x = self._viz_value_to_x(widen_t)
         bar_top = 4
-        bar_bot = _VIZ_H - 12
+        bar_bot = _BAR_BOTTOM
 
         canvas.coords(ids["zone_close"], inner_left, bar_top, close_x, bar_bot)
         canvas.coords(ids["zone_neutral"], close_x, bar_top, widen_x, bar_bot)
@@ -407,30 +407,37 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         self.next_lid_checkbox.grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=2)
         attach_tooltip(self.next_lid_checkbox, tr("algo_blink.next_lid_tip"))
 
-        ttk.Label(parent, text=tr("algo_blink.advanced_heading")).grid(
+        parent.columnconfigure(0, weight=1)
+        ttk.Label(parent, text=tr("algo_blink.advanced_heading"), style="Section.TLabel").grid(
             row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 4)
         )
         cal_row = ttk.Frame(parent)
-        cal_row.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=2)
-        cal_dur_lbl = ttk.Label(cal_row, text=tr("algo_blink.calibration_duration"))
+        cal_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=2)
+        cal_row.columnconfigure((0, 1), weight=1, uniform="calibration")
+        field = ttk.Frame(cal_row)
+        field.grid(row=0, column=0, sticky="w", padx=8)
+        cal_dur_lbl = ttk.Label(field, text=tr("algo_blink.calibration_duration"))
         cal_dur_lbl.pack(side="left")
         attach_tooltip(cal_dur_lbl, tr("algo_blink.calibration_duration_tip"))
-        ttk.Entry(cal_row, textvariable=self._eyelid_duration_var, width=6).pack(side="left", padx=(6, 16))
-        min_span_lbl = ttk.Label(cal_row, text=tr("algo_blink.min_blink_size"))
+        ttk.Entry(field, textvariable=self._eyelid_duration_var, width=6).pack(side="left", padx=(8, 0))
+        field = ttk.Frame(cal_row)
+        field.grid(row=0, column=1, sticky="w", padx=12)
+        min_span_lbl = ttk.Label(field, text=tr("algo_blink.min_blink_size"))
         min_span_lbl.pack(side="left")
         attach_tooltip(min_span_lbl, tr("algo_blink.min_blink_size_tip"))
-        ttk.Entry(cal_row, textvariable=self._leap_min_span_var, width=6).pack(side="left", padx=(6, 0))
+        ttk.Entry(field, textvariable=self._leap_min_span_var, width=6).pack(side="left", padx=(8, 0))
 
         self._build_manual_tuning(parent, row=4)
 
     def _build_manual_tuning(self, parent, row):
         """Manual eyelid thresholds, per eye, on the Advanced page."""
         left_close, left_widen, right_close, right_widen = self._manual_threshold_vars
-        ttk.Label(parent, text=tr("algo_blink.manual_tuning")).grid(
+        ttk.Label(parent, text=tr("algo_blink.manual_tuning"), style="Section.TLabel").grid(
             row=row, column=0, columnspan=3, sticky="w", padx=8, pady=(10, 2)
         )
         manual = ttk.Frame(parent)
-        manual.grid(row=row + 1, column=0, columnspan=3, sticky="w")
+        manual.grid(row=row + 1, column=0, columnspan=3, sticky="ew")
+        manual.columnconfigure((0, 2), weight=1, uniform="eye")
 
         # Hint text applies to both eye columns below.
         ttk.Label(

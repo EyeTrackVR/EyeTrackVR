@@ -236,6 +236,24 @@ def test_edited_address_is_readvertised_over_oscquery(main_config, monkeypatch):
         manager.stop_receiver(timeout=5)
 
 
+def test_receiving_does_not_log_a_line_per_message(receiver_config, running_receiver, caplog):
+    """python-osc's default handler logs "No handler matched but default handler present,
+    added it." at DEBUG on the root logger for every message. VRChat sends every avatar
+    parameter change, so that line was ~1 MB of app log every few minutes."""
+    receiver_config.settings.gui_osc_oscquery = False
+    received = []
+    listeners = {"/avatar/parameters/etvr_recenter": [received.append]}
+    receiver = running_receiver(receiver_config, listeners)
+    client = SimpleUDPClient(LOCALHOST, receiver.server.server_address[1])
+    with caplog.at_level(logging.DEBUG):
+        for i in range(20):
+            client.send_message(f"/avatar/parameters/FT/v2/JawOpen{i}", 0.5)  # nobody listens: dropped
+        client.send_message("/avatar/parameters/etvr_recenter", True)
+        assert wait_for(lambda: received)
+    assert [m.data for m in received] == [True]
+    assert [r.getMessage() for r in caplog.records if r.name == "root"] == []
+
+
 @pytest.mark.parametrize("args, data", [((), None), ((True,), True), ((1, 2), (1, 2))], ids=["none", "one", "two"])
 def test_messages_with_any_argument_count_reach_listeners(args, data):
     received = []

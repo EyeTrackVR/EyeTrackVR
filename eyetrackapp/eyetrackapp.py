@@ -490,8 +490,10 @@ def main():
             nav = ttk.Frame(self.root)
             self._nav = nav
             # Left edge 24 px, the same as the tracking sidebar's and the bottom row's.
-            self._nav_pack = {"fill": "x", "padx": 24, "pady": (16, 4)}
+            self._nav_pack = {"fill": "x", "padx": 24, "pady": (12, 3)}
             nav.pack(**self._nav_pack)
+            # Reserve the full width before packing the buttons from the left.
+            tk.Frame(nav, height=1, bg=ui_theme.color("border")).pack(side="bottom", fill="x", pady=(10, 0))
             self._nav_buttons = {}
             # Each button's icon in both button styles' text colours, so the icon
             # follows the text when the button is highlighted; none without an icon font.
@@ -499,6 +501,9 @@ def main():
 
             self._nav_icons = {}
             style = ttk.Style(self.root)
+            style.configure("Section.TLabel", font=("Segoe UI", 10, "bold"))
+            style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold"), foreground=ui_theme.color("accent"))
+            style.configure("TLabelframe", padding=(6, 4, 6, 6))
             icon_px = round(16 * self._dpi_scale)
             for page_id, label, icon in (
                 ("tracking", tr("nav.tracking"), "home"),
@@ -660,21 +665,28 @@ def main():
 
             tracking_outer = ttk.Frame(self.tracking_tab)
             tracking_outer.pack(fill="both", expand=True)
-            tracking_sidebar = ttk.Frame(tracking_outer, width=round(270 * self._dpi_scale))
+            sidebar_width = round(270 * self._dpi_scale)
+            tracking_sidebar = ttk.Frame(tracking_outer, width=sidebar_width)
             tracking_sidebar.pack_propagate(False)
             tracking_sidebar.pack(side="left", fill="y", padx=(0, 16))
             sidebar_inner = ttk.Frame(tracking_sidebar, padding=16)
             sidebar_inner.pack(fill="both", expand=True)
             tracking_main = ttk.Frame(tracking_outer)
-            # Starts at the sidebar's padding, so the eyes' status lines sit level with "Camera Settings".
+            # Starts at the sidebar's padding, so the eye headings sit level with "Camera Settings".
             tracking_main.pack(side="left", fill="both", expand=True, pady=(16, 0))
 
-            _sidebar_hdr_font = ("Segoe UI", 10, "bold")  # points: tk scaling handles DPI
             # The setup type (ETVR, Bigscreen Beyond, Steam Frame) is picked in the setup wizard.
             _tracking_controls_outer = ttk.Frame(sidebar_inner)
             _tracking_controls_outer.pack(fill="x", pady=(0, 24))
-            ttk.Label(_tracking_controls_outer, text=tr("tracking.camera_settings"), font=_sidebar_hdr_font).pack(
+            ttk.Label(_tracking_controls_outer, text=tr("tracking.camera_settings"), style="Section.TLabel").pack(
                 anchor="w", pady=(0, 4)
+            )
+            self._source_hint = ttk.Label(
+                _tracking_controls_outer,
+                text=tr("tracking.source_hint"),
+                foreground=ui_theme.color("muted"),
+                wraplength=sidebar_width - 32,
+                justify="left",
             )
             tracking_controls = ttk.Frame(_tracking_controls_outer)
             tracking_controls.pack(fill="x")
@@ -686,7 +698,7 @@ def main():
             self.right_camera_var = tk.StringVar(
                 value="" if right_initial is None or right_initial == "" else str(right_initial)
             )
-            self.left_camera_label = ttk.Label(tracking_controls, text=tr("tracking.left_source"))
+            self.left_camera_label = ttk.Label(tracking_controls, text=tr("tracking.left_eye_btn"))
             self.left_camera_label.pack(anchor="w", pady=(0, 2))
             # Combobox (not Entry) so Scan can populate a dropdown of detected
             # UVC cameras while still letting the user type a COM port / URL /
@@ -701,7 +713,7 @@ def main():
                 self.left_camera_entry,
                 tr("tracking.left_source_tip"),
             )
-            self.right_camera_label = ttk.Label(tracking_controls, text=tr("tracking.right_source"))
+            self.right_camera_label = ttk.Label(tracking_controls, text=tr("tracking.right_eye_btn"))
             self.right_camera_entry = ttk.Combobox(
                 tracking_controls, textvariable=self.right_camera_var, values=(), foreground=ui_theme.color("fg")
             )
@@ -721,7 +733,7 @@ def main():
             camera_button_row = ttk.Frame(tracking_controls)
             camera_button_row.pack(fill="x")
             scan_btn = ttk.Button(camera_button_row, text=tr("tracking.scan_btn"), width=8, command=self.scan_sources)
-            scan_btn.pack(side="left", padx=(0, 4))
+            scan_btn.pack(side="left", padx=(0, 8))
             attach_tooltip(
                 scan_btn,
                 tr("tracking.scan_btn_tip"),
@@ -939,8 +951,7 @@ def main():
                     btn.configure(image=self._nav_icons[page_id][style])
 
         def _apply_initial_window_geometry(self):
-            # Just big enough for the Tracking page in English (about 697 x 429 px
-            # of page at 100%, plus the navigation and the bottom row). The eye
+            # Allow for fixed-pixel padding and controls at lower DPI. The eye
             # panels reach full width only after the window is up, so the size
             # requested now is short of it; the floor avoids a visible jump.
             # Cropping mode, the ET debug images and some pages in longer
@@ -949,7 +960,11 @@ def main():
             s = self._dpi_scale
             min_w, min_h = round(720 * s), round(540 * s)
             w = max(self.root.winfo_reqwidth(), min_w)
-            h = max(self.root.winfo_reqheight(), min_h)
+            # ScrollPage asks for only a small height. Include the actual eye panels
+            # so the calibration button is visible at intermediate DPI scales too.
+            chrome = self.root.winfo_reqheight() - self.tracking_page.winfo_reqheight()
+            content_height = chrome + self.tracking_tab.winfo_reqheight() + 12
+            h = max(min_h, min(content_height, self.root.winfo_screenheight() - 80))
             self.root.geometry(f"{w}x{h}")
 
         def _maybe_grow_to_fit(self):
@@ -1066,6 +1081,10 @@ def main():
                 if current != wanted:
                     var.set(wanted)
                     sources_changed = True
+            if is_frame or is_bigscreen:
+                self._source_hint.pack_forget()
+            else:
+                self._source_hint.pack(anchor="w", before=self.left_camera_label.master, pady=(0, 10))
             if is_frame:
                 self.left_camera_entry.state(["disabled"])
                 self.right_camera_entry.state(["disabled"])
@@ -1079,8 +1098,8 @@ def main():
             else:
                 self.left_camera_entry.state(["!disabled"])
                 self.right_camera_entry.state(["!disabled"])
-                self.left_camera_label.configure(text=tr("tracking.left_source"))
-                self.right_camera_label.configure(text=tr("tracking.right_source"))
+                self.left_camera_label.configure(text=tr("tracking.left_eye_btn"))
+                self.right_camera_label.configure(text=tr("tracking.right_eye_btn"))
             # Persist so the next launch reopens in the same mode rather than
             # falling back to ETVR (which then reuses the BSB-era right_eye
             # source, the same camera as the left).

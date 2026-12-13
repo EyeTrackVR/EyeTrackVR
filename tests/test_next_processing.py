@@ -463,6 +463,29 @@ def test_recenter_holds_for_both_eyes_then_clears_and_keeps_its_offset(monkeypat
     assert (processor.out_x, processor.out_y) == pytest.approx((0.2, 0.0))
 
 
+def test_recenter_does_not_shorten_the_range_on_one_side():
+    """The offset comes off the gaze before it is clipped to the avatar's range. Clipped
+    first, a recenter 8 degrees right and 3 up capped looking right at 0.83 and up at 0.80
+    however far the eye turned, while left and down still reached -1."""
+    processor = next_processor(gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
+    processor._next_gaze_space = "tan"  # output scale: +-1 = 40 degrees sideways / down, 15 up
+    processor._next_apply(_tan(8.0), _tan(3.0), 0.5, 0.8, 0.0)  # "straight ahead" for this user
+    assert (processor.out_x, processor.out_y) == pytest.approx((0.0, 0.0))
+    processor.settings.gui_recenter_eyes = False
+    offset_x = _tan(8.0) / _tan(40.0)
+
+    processor._next_apply(_tan(50.0), _tan(25.0), 0.5, 0.8, 0.0)  # past the limits, right and up
+    assert (processor.out_x, processor.out_y) == (1.0, 1.0)
+    processor._next_apply(_tan(-50.0), _tan(-50.0), 0.5, 0.8, 0.0)
+    assert (processor.out_x, processor.out_y) == (-1.0, -1.0)
+    # Inside the range the offset is the same shift as before.
+    processor._next_apply(_tan(20.0), _tan(3.0), 0.5, 0.8, 0.0)
+    assert (processor.out_x, processor.out_y) == pytest.approx((_tan(20.0) / _tan(40.0) - offset_x, 0.0))
+    # A wild model value is still bounded before the offset, so it cannot carry it anywhere.
+    processor._next_apply(1e9, 0.0, 0.5, 0.8, 0.0)
+    assert processor.out_x == 1.0 and processor.rawx == 1.0
+
+
 # ── squint Y hold ────────────────────────────────────────────────────────────
 
 

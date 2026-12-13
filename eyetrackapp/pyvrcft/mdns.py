@@ -19,6 +19,12 @@ MDNS_PORT = 5353
 SERVICE = "_oscjson._tcp.local"
 _TYPE_PTR = 12
 _TYPE_SRV = 33
+# The largest mDNS message (RFC 6762 section 17). Windows fails the receive of
+# a datagram that does not fit the buffer instead of truncating it.
+_MAX_PACKET = 9000
+# Failed receives one lookup puts up with before it gives up (a dead socket
+# fails every time).
+_MAX_RECV_ERRORS = 5
 
 
 def _encode_name(name: str) -> bytes:
@@ -177,6 +183,7 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
         start = time.monotonic()
         deadline = start + timeout
         resend_at = [start, start + 1.1, start + 2.2]
+        recv_errors = 0
         while True:
             now = time.monotonic()
             remaining = deadline - now
@@ -191,11 +198,18 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
                     return None
             sock.settimeout(min(remaining, (resend_at[0] - now) if resend_at else remaining))
             try:
-                data, _addr = sock.recvfrom(4096)
+                data, _addr = sock.recvfrom(_MAX_PACKET)
             except socket.timeout:
                 continue
             except OSError:
-                return None
+                # One receive failing says nothing about the next: on Windows it
+                # is another device's oversized packet (WSAEMSGSIZE) or the ICMP
+                # rejection of an earlier send (WSAECONNRESET). Ending the lookup
+                # here would drop VRChat's answer queued right behind it.
+                recv_errors += 1
+                if recv_errors >= _MAX_RECV_ERRORS:
+                    return None
+                continue
             for name, port, _target in _parse_srv_records(data):
                 if name.startswith(instance_prefix) and SERVICE in name:
                     return "127.0.0.1", port

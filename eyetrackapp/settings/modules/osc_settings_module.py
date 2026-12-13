@@ -106,6 +106,7 @@ class OSCSettingsModule(BaseSettingsModule):
     def build_advanced(self, parent):
         """The other output mode: one choice with pyVRCFT (same variable)."""
         mode_var = self.tk_vars[self.gui_osc_output_mode]
+        parent.columnconfigure((0, 1), weight=1, uniform="outputs")
         row = ttk.Frame(parent)
         row.grid(row=0, column=0, sticky="w", padx=8, pady=2)
         ttk.Label(row, text=tr("osc.other_outputs")).pack(side="left", padx=(0, 8))
@@ -116,6 +117,6 @@ class OSCSettingsModule(BaseSettingsModule):
         # On by default; off to receive on the fixed Receiver Port (Advanced OSC).
         oscquery_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_osc_oscquery", True)))
         self.tk_vars[self.gui_osc_oscquery] = oscquery_var
-        oscquery_cb = ttk.Checkbutton(row, text=tr("osc.oscquery"), variable=oscquery_var)
-        oscquery_cb.pack(side="left", padx=(24, 4))
+        oscquery_cb = ttk.Checkbutton(parent, text=tr("osc.oscquery"), variable=oscquery_var)
+        oscquery_cb.grid(row=0, column=1, sticky="w", padx=8, pady=2)
         attach_tooltip(oscquery_cb, tr("osc.oscquery_tip"))

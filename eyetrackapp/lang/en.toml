@@ -36,12 +36,10 @@ vrcft = "VRCFT Module Settings"
 # Steam Frame setup type name (the setup wizard offers it only on the headset)
 setup_frame = "Steam Frame"
 # Sidebar header above the camera source fields
-camera_settings = "Camera Settings"
-# Label for the left-eye capture source field (ETVR mode)
-left_source = "Left (UVC / COM port / URL):"
+camera_settings = "Camera settings"
+# Shared camera input hint (ETVR mode)
+source_hint = "Scan for cameras or enter a UVC index, COM port or URL."
 left_source_tip = "Where the left eye camera comes from. Pick from the list or type a USB camera number, a COM port or a web address."
-# Label for the right-eye capture source field (ETVR mode)
-right_source = "Right (UVC / COM port / URL):"
 right_source_tip = "Where the right eye camera comes from. Same options as the left."
 # Label for the single shared source field (Bigscreen mode)
 source_uvc_index = "Source (UVC Index):"
@@ -135,7 +133,7 @@ roi_prompt = "Please set an Eye Cropping."
 no_track = "No track"
 # Per-eye status readouts (mode line under the camera image)
 status_calibrating = "Calibrating"
-status_no_camera = "No camera set"
+status_no_camera = "No camera selected"
 status_connecting = "Connecting..."
 status_reconnecting = "Reconnecting..."
 # Steam Frame eye camera connected but no frames (headset not worn)
@@ -151,7 +149,7 @@ quest_switch_stream = "{name} now sends its camera pictures instead of tracking.
 # Steam Frame eye cameras: SteamVR's eye tracker is off / not started yet
 status_frame_eye_tracking_off = "Eye tracking is off in SteamVR settings: turn it on to use the Frame's eye cameras"
 status_frame_not_ready = "Waiting for SteamVR eye tracking to start"
-status_awaiting_crop = "Awaiting Crop"
+status_awaiting_crop = "Select a crop area"
 status_calibration = "Calibration"
 
 # ---------------------------------------------------------------------------
@@ -250,7 +248,7 @@ center_dot_panel = "Look at the center dot"
 # ---------------------------------------------------------------------------
 [settings_base]
 show_advanced = "Advanced settings  ›"
-advanced_page_title = "Advanced Settings"
+advanced_page_title = "Advanced settings"
 advanced_notice_title = "Before you continue"
 advanced_notice_body = "Advanced settings are old tuning options and settings for advanced users. You should not need to touch most of them. Over time many of these will be removed entirely. The app's default settings are ideal for nearly all users."
 advanced_notice_ack = "I understand"
@@ -259,44 +257,44 @@ open_logs = "Open Logs"
 delete_config_title = "Clear settings"
 delete_config_message = "Clear all settings and restart EyeTrackVR?\nAll settings, calibrations and camera sources go back to their defaults."
 # Section header titles (LabelFrame around each settings module)
-section_general = "General Settings"
+section_general = "General settings"
 section_oneeuro = "Smoothing filter"
-section_osc = "OSC Settings"
+section_osc = "OSC settings"
 section_osc_advanced = "Advanced OSC"
-section_tracking_algo = "Tracking Algorithm"
-section_blink = "Blink Algorithm"
-section_algo_advanced = "Advanced Tracking Algorithm"
+section_tracking_algo = "Tracking algorithm"
+section_blink = "Blink algorithm"
+section_algo_advanced = "Advanced tracking algorithm"
 section_vrcft = "VRCFT Settings"
 
 # ---------------------------------------------------------------------------
 # General settings module (Settings tab) - includes the Language selector
 # ---------------------------------------------------------------------------
 [settings_general]
-flip_x_left = "Flip Left Eye X Axis"
+flip_x_left = "Flip left eye horizontally"
 flip_x_left_tip = "Mirror the left eye horizontally. Turn on if that eye moves the wrong way left to right."
-flip_x_right = "Flip Right Eye X Axis"
+flip_x_right = "Flip right eye horizontally"
 flip_x_right_tip = "Mirror the right eye horizontally. Turn on if that eye moves the wrong way left to right."
-flip_y = "Flip Y Axis"
+flip_y = "Flip both eyes vertically"
 flip_y_tip = "Mirror both eyes vertically. Turn on if looking up moves your eyes down."
-outer_falloff = "Outer Eye Falloff"
+outer_falloff = "Outer eye falloff"
 outer_falloff_tip = "If one eye drifts far from the other, copy the steadier eye. Hides glitches from mismatched cameras."
-force_left_dominant = "Force Left Eye Dominant"
+force_left_dominant = "Force left eye dominant"
 force_left_dominant_tip = "Make the left eye lead when the eyes disagree. Use if your right camera is less reliable."
-force_right_dominant = "Force Right Eye Dominant"
+force_right_dominant = "Force right eye dominant"
 force_right_dominant_tip = "Make the right eye lead when the eyes disagree. Use if your left camera is less reliable."
-start_stop_steamvr = "Start and Stop With SteamVR"
+start_stop_steamvr = "Start and stop with SteamVR"
 start_stop_steamvr_tip = "Start tracking when SteamVR starts and stop when it closes."
-use_gpu = "Use GPU Acceleration"
+use_gpu = "Use GPU acceleration"
 use_gpu_tip = "Run the tracking models on your GPU if available. Turn off if you get crashes or driver problems."
-check_updates = "Check For Updates"
+check_updates = "Check for updates at startup"
 check_updates_tip = "Check for a new version when the app starts."
 update_beta = "Include beta versions"
 update_beta_tip = "Include beta versions when checking for updates."
 check_now = "Check now"
 check_now_tip = "Check for a new version now."
-eye_diff_threshold = "Eye Difference Threshold"
+eye_diff_threshold = "Eye difference threshold"
 eye_diff_threshold_tip = "How far apart the eyes must be before Outer Eye Falloff starts. Lower starts sooner."
-use_overlay_cal = "Use SteamVR Overlay for Calibration"
+use_overlay_cal = "Use SteamVR overlay for calibration"
 use_overlay_cal_tip = "Calibrate inside the headset. Turn off to use the on-screen calibration instead."
 vr_dashboard = "SteamVR dashboard panel"
 vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Calibrate, Refine Expressions and foveated rendering."
@@ -309,20 +307,20 @@ light_mode = "Light mode"
 light_mode_tip = "Use a light theme instead of dark. EyeTrackVR restarts to apply it."
 light_mode_restart_title = "Theme changed"
 light_mode_restart_note = "EyeTrackVR will now restart to apply the new theme."
-background_mode = "Run in Background, Track Only in Games"
+background_mode = "Run in background, track only in games"
 background_mode_tip = "Start minimized when you sign in, minimize to the system tray, and only run the cameras while a VR game is running or this window is open. Open the app from its tray icon."
 
 # ---------------------------------------------------------------------------
 # Tracking algorithm module (Algo Settings tab)
 # ---------------------------------------------------------------------------
 [algo_tracking]
-next_calib_lids_brows = "NEXT calib Lids and Brows"
+next_calib_lids_brows = "Calibrate eyelids and brows with NEXT"
 next_calib_lids_brows_tip = "During Smart Calib, also set your resting eyelid and eyebrow levels. Keep your face relaxed during the dots. Turn off to use the model's raw values."
 next_smartcal_recording = "Record Smart Calib runs"
 next_smartcal_recording_tip = "Save each Smart Calib run to the logs folder to help with bug reports. Numbers only, no camera images. The newest 20 are kept."
-next_lid_sync = "Eyelid L/R Sync"
+next_lid_sync = "Eyelid L/R sync"
 next_lid_sync_tip = "Keeps both eyelids matching when your face is relaxed. Winks and one-sided squints still show. Higher matches over bigger differences. 0 is off."
-next_brow_sync = "Eyebrow L/R Sync"
+next_brow_sync = "Eyebrow L/R sync"
 next_brow_sync_tip = "Keeps both eyebrows matching when your face is relaxed. Raising one brow still shows. Higher matches over bigger differences. 0 is off."
 next_sync_off = "Off"
 next_gaze_mode = "NEXT gaze"
@@ -336,11 +334,11 @@ next_dominant_eye = "Dominant"
 next_dominant_eye_tip = "Your dominant eye, the one that looks straight at what you focus on. Used by Dominant eye mode and for calibration."
 next_dominant_eye_left = "Left"
 next_dominant_eye_right = "Right"
-max_tracking_speed = "Max Tracking Speed (Hz)"
+max_tracking_speed = "Max tracking speed (Hz)"
 max_tracking_speed_tip = "Highest frame rate the tracker will use. Lower uses less CPU but looks less smooth. 60 suits most setups."
 headset = "Headset"
 headset_tip = "The headset your cameras are in. Follows your setup type until you change it here."
-model_size = "Model Size"
+model_size = "Model size"
 model_size_tip = "Lighter is faster, larger tracks slightly better. Normal fits most PCs."
 model_size_lightest = "Lightest"
 model_size_best = "Best"
@@ -353,8 +351,8 @@ leap_tip = "LEAP: an older neural network tracker."
 ahrac_tip = "AHRAC: classic tracker that falls back to RANSAC if HSF loses the pupil."
 daddy_tip = "DADDY: the oldest tracker. May use more resources."
 ransac3d_tip = "RANSAC 3D: classic tracker that fits the pupil edge. Handles lighting changes but is slower than LEAP."
-gaze_scale_x = "Gaze Output Scale X"
-gaze_scale_y = "Gaze Output Scale Y"
+gaze_scale_x = "Horizontal gaze scale"
+gaze_scale_y = "Vertical gaze scale"
 gaze_scale_tip = "Multiplies the final gaze output on this axis. 1 leaves it unchanged."
 next_tip = "NEXT: neural network tracker that reads gaze, eyelids, eyebrows, squint and pupil size straight from the camera image. Recommended."
 
@@ -365,7 +363,7 @@ next_tip = "NEXT: neural network tracker that reads gaze, eyelids, eyebrows, squ
 # {value} is a number or "--"
 readout_raw = "raw: {value}"
 readout_adj = "adj: {value}"
-manual_tuning = "Manual Eyelid Tuning"
+manual_tuning = "Manual eyelid tuning"
 reset_defaults = "Reset to Default"
 blink_point = "Blink point"
 blink_point_tip = "Below this value the eye counts as closed. Raise it if blinks don't register. Lower it if your eye reads closed when open."
@@ -379,7 +377,7 @@ right_eye = "Right Eye"
 redo_eyelid_calib = "Redo Eyelid Calib"
 redo_eyelid_calib_tip = "Restart eyelid calibration. Use after moving the camera, changing IR brightness, or if blinks stop registering."
 restarting = "Restarting…"
-advanced_heading = "Eyelid calibration (advanced)"
+advanced_heading = "Eyelid calibration"
 calibration_duration = "Calibration duration (s, not NEXT)"
 calibration_duration_tip = "Length of eyelid and gaze calibration for trackers other than NEXT. With LEAP, blink a few times during it."
 min_blink_size = "Min blink size (LEAP only)"
@@ -389,15 +387,15 @@ min_blink_size_tip = "Calibration restarts if your eyelids moved less than this.
 # Advanced tracking algorithm module (Advanced popup on Algo Settings)
 # ---------------------------------------------------------------------------
 [algo_advanced]
-ellipse_pupil_dilation = "Ellipse Based Pupil Dilation"
-ransac_thresh_add = "RANSAC Thresh Add"
+ellipse_pupil_dilation = "Ellipse-based pupil dilation"
+ransac_thresh_add = "RANSAC threshold offset"
 
 # ---------------------------------------------------------------------------
 # Algo Settings tab chrome (advanced popup, eye preview)
 # ---------------------------------------------------------------------------
 [algo_widget]
-advanced_popup_title = "Advanced Algo Settings"
-eye_preview = "Eye Preview"
+advanced_popup_title = "Advanced algorithm settings"
+eye_preview = "Eye preview"
 left_eye = "Left Eye"
 right_eye = "Right Eye"
 
@@ -424,15 +422,15 @@ err_output_mode_conflict = "Either VRCNative or VRCFT output can be active at a 
 [osc_advanced]
 address = "Address"
 port = "Port"
-recenter_address = "Recenter Address"
-receiver_port = "Receiver Port"
-recalibrate_address = "Recalibrate Address"
+recenter_address = "Recenter address"
+receiver_port = "Receiver port"
+recalibrate_address = "Recalibrate address"
 
 # ---------------------------------------------------------------------------
 # Smoothing (One Euro filter) settings (Settings tab)
 # ---------------------------------------------------------------------------
 [oneeuro]
-smoothing_intensity = "Smoothing Intensity"
+smoothing_intensity = "Smoothing intensity"
 smoothing_intensity_tip = "How much eye movement is smoothed. Low is snappy but jittery. High is steady but laggy. Default is 50."
 manual_override = "Manual smoothing filter override"
 manual_override_tip = "Type the One Euro filter values in directly. While on, Smoothing Intensity is ignored."

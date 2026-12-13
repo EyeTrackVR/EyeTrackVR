@@ -89,69 +89,38 @@ class GeneralSettingsModule(BaseSettingsModule):
         self._lang_code_to_display: dict[str, str] = {}
 
     def build(self, parent):
-        parent.columnconfigure(0, weight=1)
-        parent.columnconfigure(1, weight=1)
+        parent.columnconfigure((0, 1), weight=1, uniform="general")
 
-        bool_pairs = [
-            (
-                (self.gui_openvr_autostart, self.config.gui_openvr_autostart),
-                (self.gui_use_gpu, self.config.gui_use_gpu),
-            ),
-            (
-                (self.gui_vr_dashboard, self.config.gui_vr_dashboard),
-                (self.gui_update_check, self.config.gui_update_check),
-            ),
-        ]
+        # Keep the two update preferences in separate cells so both remain accessible.
+        for row, col, attr in (
+            (0, 0, "gui_openvr_autostart"),
+            (0, 1, "gui_use_gpu"),
+            (1, 0, "gui_vr_dashboard"),
+            (1, 1, "gui_update_check"),
+            (2, 1, "gui_update_beta"),
+        ):
+            var = tk.BooleanVar(value=getattr(self.config, attr))
+            self.tk_vars[getattr(self, attr)] = var
+            cb = ttk.Checkbutton(parent, text=_label(attr), variable=var)
+            cb.grid(row=row, column=col, sticky="w", padx=8, pady=1)
+            attach_tooltip(cb, _tip(attr))
 
-        # Map widget-key string → config attr so we can look up label + tooltip.
-        key_to_attr = {
-            self.gui_openvr_autostart: "gui_openvr_autostart",
-            self.gui_use_gpu: "gui_use_gpu",
-            self.gui_update_check: "gui_update_check",
-            self.gui_vr_dashboard: "gui_vr_dashboard",
-        }
-
-        row = 0
-        for left, right in bool_pairs:
-            for col, field in enumerate((left, right)):
-                if field is None:
-                    continue
-                key, default = field
-                attr = key_to_attr[key]
-                var = tk.BooleanVar(value=default)
-                self.tk_vars[key] = var
-                cb = ttk.Checkbutton(parent, text=_label(attr), variable=var)
-                cb.grid(row=row, column=col, sticky="w", padx=8, pady=2)
-                attach_tooltip(cb, _tip(attr))
-            row += 1
-
-        # Under "Check For Updates", beside the dashboard switch: the beta channel
-        # and a check on demand.
-        update_row = ttk.Frame(parent)
-        update_row.grid(row=row - 1, column=1, sticky="w", padx=8, pady=2)
-        beta_var = tk.BooleanVar(value=bool(self.config.gui_update_beta))
-        self.tk_vars[self.gui_update_beta] = beta_var
-        beta_cb = ttk.Checkbutton(update_row, text=_label("gui_update_beta"), variable=beta_var)
-        beta_cb.pack(side="left")
-        attach_tooltip(beta_cb, _tip("gui_update_beta"))
-        check_btn = ttk.Button(update_row, text=tr("settings_general.check_now"), command=self._check_for_updates)
-        check_btn.pack(side="left", padx=(12, 0))
-        attach_tooltip(check_btn, tr("settings_general.check_now_tip"))
-
-        lang_row = self._build_language_row(parent, row)
-
-        # Right of the language: the other look-and-feel choice.
         light_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_light_mode", False)))
         self.tk_vars[self.gui_light_mode] = light_var
         light_cb = ttk.Checkbutton(
-            lang_row,
+            parent,
             text=_label("gui_light_mode"),
             variable=light_var,
             command=lambda: self._on_light_mode(light_var.get()),
         )
-        light_cb.pack(side="left", padx=(24, 0))
+        light_cb.grid(row=2, column=0, sticky="w", padx=8, pady=1)
         attach_tooltip(light_cb, _tip("gui_light_mode"))
         self._light_cb = light_cb
+
+        self._build_language_row(parent, row=3)
+        check_btn = ttk.Button(parent, text=tr("settings_general.check_now"), command=self._check_for_updates)
+        check_btn.grid(row=3, column=1, sticky="w", padx=8, pady=(4, 2))
+        attach_tooltip(check_btn, tr("settings_general.check_now_tip"))
 
     def _on_light_mode(self, light: bool):
         """Saved right away (like the language): the theme is applied at startup,
@@ -191,7 +160,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         current_display = self._lang_code_to_display.get(current_code, current_code)
 
         lang_row = ttk.Frame(parent)
-        lang_row.grid(row=row, column=0, columnspan=2, sticky="w", padx=8, pady=(10, 2))
+        lang_row.grid(row=row, column=0, sticky="w", padx=8, pady=(4, 2))
         lbl = ttk.Label(lang_row, text=tr("settings_general.language"))
         lbl.pack(side="left", padx=(0, 6))
         attach_tooltip(lbl, tr("settings_general.language_tip"))
@@ -219,7 +188,6 @@ class GeneralSettingsModule(BaseSettingsModule):
             self._lang_display_var.set(self._lang_code_to_display.get(code, code))
 
         code_var.trace_add("write", _show_code)
-        return lang_row
 
     def _on_language_selected(self, _event=None):
         new_code = self._lang_display_to_code.get(self._lang_display_var.get(), "en")
@@ -290,11 +258,12 @@ class GeneralSettingsModule(BaseSettingsModule):
         ]
         # Two columns: the pairs line up (left/right flip, left/right dominant) and fit the narrow window.
         ncol = 2
+        parent.columnconfigure((0, 1), weight=1, uniform="general")
         for idx, (key, default, attr) in enumerate(fields):
             var = tk.BooleanVar(value=default)
             self.tk_vars[key] = var
             cb = ttk.Checkbutton(parent, text=_label(attr), variable=var)
-            cb.grid(row=idx // ncol, column=idx % ncol, sticky="w", padx=8, pady=2)
+            cb.grid(row=idx // ncol, column=idx % ncol, sticky="w", padx=8, pady=1)
             attach_tooltip(cb, _tip(attr))
 
         diff_row = ttk.Frame(parent)

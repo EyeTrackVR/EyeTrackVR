@@ -2,7 +2,10 @@
 switches on and off, and the pruning that keeps the last few sessions' logs."""
 
 import csv
+import logging
 import os
+import sys
+import threading
 import time
 
 import pytest
@@ -72,6 +75,62 @@ def test_the_sentinel_is_checked_at_most_once_a_second(folders):
     (data / TrackingLogger.SENTINEL).touch()
     assert TrackingLogger.get() is None  # per-frame calls don't touch the disk
     assert _check_now() is not None
+
+
+@pytest.fixture
+def app_logging(monkeypatch, tmp_path):
+    """setup_logging() as the app calls it, writing to a temporary folder; the process-wide
+    logging state it replaces (root handlers and level, hooks, library levels) is put back."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    libraries = {name: logging.getLogger(name).level for name in logging_utils._LIBRARY_LOG_LEVELS}
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(logging_utils, "log_directory", lambda: tmp_path)
+    monkeypatch.setattr(logging_utils, "_current_log_path", None)
+    monkeypatch.setattr(logging_utils, "_has_usable_console_stream", lambda: False)
+    try:
+        path = logging_utils.setup_logging("EyeTrackVR test")
+
+        def read():
+            for handler in root.handlers:
+                handler.flush()
+            return path.read_text(encoding="utf-8")
+
+        yield read
+    finally:
+        logging.captureWarnings(False)
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+            handler.close()
+        for handler in handlers:
+            root.addHandler(handler)
+        root.setLevel(level)
+        for name, old in libraries.items():
+            logging.getLogger(name).setLevel(old)
+
+
+def test_library_chatter_on_the_root_logger_stays_out_of_the_log(app_logging):
+    """python-osc logged this on the root logger for every OSC message received: nearly
+    every line of the logs attached to bug reports. The app's own DEBUG lines stay."""
+    logging.debug("No handler matched but default handler present, added it.")
+    logging.info("library info on the root logger")
+    logging.getLogger("osc.osc").debug("Skipped malformed OSC message")
+    logging.getLogger("pyvrcft").info("Found VRChat OSCQuery")
+    logging.warning("a root warning")
+    logging.getLogger().critical("Unhandled exception")
+    text = app_logging()
+    assert "No handler matched" not in text and "library info" not in text
+    for kept in ("osc.osc: Skipped malformed", "pyvrcft: Found VRChat", "root: a root warning", "root: Unhandled exc"):
+        assert kept in text
+
+
+@pytest.mark.parametrize("library", ["numba.core.byteflow", "PIL.PngImagePlugin", "matplotlib.font_manager"])
+def test_noisy_libraries_log_from_warning_up(app_logging, library):
+    logging.getLogger(library).debug("per-item chatter")
+    logging.getLogger(library).warning("something is wrong")
+    text = app_logging()
+    assert "per-item chatter" not in text and f"{library}: something is wrong" in text
 
 
 def test_only_the_newest_sessions_logs_are_kept(tmp_path):

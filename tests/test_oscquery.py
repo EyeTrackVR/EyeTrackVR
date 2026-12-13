@@ -322,7 +322,10 @@ class _FakeMulticastSocket:
 
     def recvfrom(self, size):
         if self.replies:
-            return self.replies.pop(0), ("192.168.1.20", mdns.MDNS_PORT)
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply, ("192.168.1.20", mdns.MDNS_PORT)
         raise socket.timeout()
 
     def close(self):
@@ -373,6 +376,23 @@ def test_vrchat_lookup_ignores_other_apps_and_times_out(monkeypatch):
     fake = _FakeMulticastSocket(replies=[other])
     _use_fake_socket(monkeypatch, fake, [LOCALHOST])
     assert mdns.discover_vrchat_oscquery(timeout=0.2) is None
+    assert fake.closed
+
+
+@pytest.mark.parametrize("winerror", [10040, 10054], ids=["datagram-too-big", "connection-reset"])
+def test_vrchat_lookup_outlives_a_failed_receive(monkeypatch, winerror):
+    """Windows fails one receive for another device's oversized announcement (10040) or
+    a rejected earlier send (10054); VRChat's answer right behind it must still count."""
+    fake = _FakeMulticastSocket(replies=[OSError(winerror, "receive failed"), _vrchat_reply()])
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST])
+    assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 4321)
+
+
+def test_vrchat_lookup_gives_up_on_a_socket_that_only_fails(monkeypatch):
+    fake = _FakeMulticastSocket(replies=[OSError(errno.EBADF, "dead socket")] * 1000)
+    _use_fake_socket(monkeypatch, fake, [LOCALHOST])
+    assert mdns.discover_vrchat_oscquery(timeout=5.0) is None
+    assert len(fake.replies) > 900  # gave up after a few failures, not after the timeout
     assert fake.closed
 
 

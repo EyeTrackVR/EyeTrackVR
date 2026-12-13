@@ -149,17 +149,18 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         section = ttk.LabelFrame(self.frame, text=tr("algo_widget.eye_preview"))
         section.pack(fill="x", padx=8, pady=6, anchor="n")
         row = ttk.Frame(section)
-        row.pack(padx=8, pady=(4, 6), anchor="w")
+        row.pack(fill="x", pady=(4, 10))
 
         self._preview_labels = []
         self._preview_photos = []
         self._preview_viz = []
 
-        for eye in self._eye_widgets:
+        for index, eye in enumerate(self._eye_widgets):
+            row.columnconfigure(index, weight=1, uniform="eye")
             col = ttk.Frame(row)
-            col.pack(side="left", padx=8)
+            col.grid(row=0, column=index, sticky="nw", padx=8)
             label_text = tr("algo_widget.left_eye") if eye.eye_id == EyeId.LEFT else tr("algo_widget.right_eye")
-            ttk.Label(col, text=label_text).pack(anchor="w", pady=(0, 2))
+            ttk.Label(col, text=label_text, style="Section.TLabel").pack(anchor="w", pady=(0, 6))
             pair = ttk.Frame(col)
             pair.pack(anchor="w")
             holder = tk.Frame(pair, width=dim, height=dim, bg=color("surface"), bd=0, highlightthickness=0)
@@ -179,7 +180,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         # so tracking and calibration can be checked without VRChat.
         self._preview_btn_text = tk.StringVar(value=tr("tracking.preview_btn"))
         preview_btn = ttk.Button(section, textvariable=self._preview_btn_text, command=self._on_gaze_preview_toggle)
-        preview_btn.pack(padx=16, pady=(0, 8), anchor="w")
+        preview_btn.pack(padx=8, pady=(0, 4), anchor="w")
         attach_tooltip(preview_btn, tr("tracking.preview_btn_tip"))
 
     def _on_gaze_preview_toggle(self):

@@ -614,6 +614,23 @@ class OSCSender:
             )
 
 
+class _ListenerDispatcher(dispatcher.Dispatcher):
+    """Hands every incoming message to one callback, which looks the address up itself.
+
+    python-osc's own route to that, ``set_default_handler``, compiles a regex and
+    calls ``logging.debug("No handler matched but default handler present, added
+    it.")`` on the root logger for every message. VRChat sends hundreds of
+    parameter changes a second, so that one line filled the app log and pushed
+    everything else out of it."""
+
+    def __init__(self, callback: Callable):
+        super().__init__()
+        self._listener_handler = dispatcher.Handler(callback, [])
+
+    def handlers_for_address(self, address_pattern: str):
+        yield self._listener_handler
+
+
 class OSCReceiver:
     def __init__(
         self,
@@ -623,7 +640,7 @@ class OSCReceiver:
     ):
         self.config = main_config.settings
         self.cancellation_event = cancellation_event
-        self.dispatcher = dispatcher.Dispatcher()
+        self.dispatcher = _ListenerDispatcher(self.handle_osc_message)
         self.listeners = listeners
         self.server_thread = None
         self.advertiser: Optional[OSCQueryAdvertiser] = None
@@ -724,7 +741,6 @@ class OSCReceiver:
             return
 
         try:
-            self.dispatcher.set_default_handler(self.handle_osc_message)
             logger.info("OSC listening on %s", self.server.server_address)
             self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
             self.server_thread.start()

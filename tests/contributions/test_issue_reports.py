@@ -97,8 +97,98 @@ def test_write_tail_keeps_newest_utf8_text(tmp_path):
     out = tmp_path / "tail.txt"
     write_tail(source, out, limit=64)
     text = out.read_text(encoding="utf-8")
-    assert text.startswith("[showing the last")
+    assert text.startswith("[this session's log is") and "shortened" in text.splitlines()[0]
     assert text.endswith("end\n") and "\x00" not in text and "neue Zeile ü" in text
+
+
+def test_write_tail_leaves_a_short_log_as_it_is(tmp_path):
+    source = tmp_path / "eyetrackapp-1.log"
+    source.write_bytes(b"2026-12-01 10:00:00,000 INFO     [MainThread] app: one\r\n\r\nplain line\r\n")
+    out = tmp_path / "tail.txt"
+    write_tail(source, out)
+    assert out.read_bytes() == source.read_bytes()
+
+
+def _log_line(second, level, message, thread="MainThread", name="osc.osc"):
+    return f"2026-12-01 10:{second // 60:02d}:{second % 60:02d},{second % 1000:03d} {level:<8} [{thread}] {name}: {message}"
+
+
+SPAM = "No handler matched but default handler present, added it."
+
+
+def test_write_tail_folds_a_repeating_line_so_the_rest_of_the_log_fits(tmp_path):
+    """The log both bug reports arrived with: one python-osc line per OSC message, megabytes
+    of it, and the lines that explained the bug rotated out or cut off."""
+    lines = [_log_line(0, "INFO", "EyeTrackVR 0.3.0 logging to app.log", name="utils.logging_utils")]
+    lines.append(_log_line(1, "WARNING", "VRChat OSCQuery not found over mDNS", name="pyvrcft"))
+    lines += [_log_line(2 + i // 50, "DEBUG", SPAM, "Thread-3 (serve_forever)", "root") for i in range(20000)]
+    lines.append(_log_line(500, "INFO", "pyVRCFT sender stopped", name="osc.pyvrcft_sender"))
+    lines += [_log_line(501, "DEBUG", SPAM, "Thread-3 (serve_forever)", "root")] * 2
+    source = tmp_path / "eyetrackapp-1.log"
+    source.write_bytes(("\r\n".join(lines) + "\r\n").encode())
+    assert source.stat().st_size > 2 * 1024**2
+    out = tmp_path / "tail.txt"
+    write_tail(source, out, limit=4096)
+    data = out.read_bytes()
+    assert len(data) < 1024 and b"\r\r\n" not in data and data.endswith(b"\r\n")
+    text = data.decode().splitlines()
+    assert text[0].startswith("[this session's log is 2.") and "folded" in text[0] and "shortened" not in text[0]
+    assert text[1:4] == [lines[0], lines[1], lines[2]]
+    assert text[4] == "    [the entry above repeated 19999 more times, last at 2026-12-01 10:06:41,401]"
+    assert text[5:] == [
+        lines[-3],
+        lines[-2],
+        "    [the entry above repeated 1 more time, last at 2026-12-01 10:08:21,501]",
+    ]
+
+
+def test_write_tail_reads_the_whole_session_not_only_the_live_file(tmp_path):
+    """RotatingFileHandler keeps <name>.1 (newest) .. <name>.3 (oldest): the session's start,
+    with the versions and settings, is in the oldest one."""
+    source = tmp_path / "eyetrackapp-1.log"
+    (tmp_path / "eyetrackapp-1.log.2").write_text(_log_line(0, "INFO", "session start") + "\n", encoding="utf-8")
+    (tmp_path / "eyetrackapp-1.log.1").write_text(_log_line(1, "INFO", "middle") + "\n", encoding="utf-8")
+    source.write_text(_log_line(2, "INFO", "newest") + "\n", encoding="utf-8")
+    (tmp_path / "eyetrackapp-1.log.bak").write_text("not a rotation\n", encoding="utf-8")
+    (tmp_path / "eyetrackapp-2.log.1").write_text("another session\n", encoding="utf-8")
+    out = tmp_path / "tail.txt"
+    write_tail(source, out)
+    assert [line.rsplit(": ", 1)[1] for line in out.read_text(encoding="utf-8").splitlines()] == [
+        "session start",
+        "middle",
+        "newest",
+    ]
+
+
+def test_a_log_over_the_limit_keeps_its_start_its_problems_and_its_newest_entries(tmp_path):
+    lines = [_log_line(0, "INFO", "EyeTrackVR 0.3.0 logging to app.log")]
+    lines += [_log_line(1 + i, "DEBUG", f"routine {i}") for i in range(300)]
+    problem = [
+        _log_line(400, "ERROR", "Failed to send OSC message"),
+        "Traceback (most recent call last):",
+        '  File "osc.py", line 1, in run',
+        "ValueError: bad value",
+    ]
+    lines += problem
+    lines.append(_log_line(401, "WARNING", "pyVRCFT: no avatar parameters matched"))
+    lines += [_log_line(402 + i, "DEBUG", f"routine {300 + i}") for i in range(600)]
+    source = tmp_path / "eyetrackapp-1.log"
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    out = tmp_path / "tail.txt"
+    limit = 8192
+    write_tail(source, out, limit=limit)
+    kept = out.read_text(encoding="utf-8").splitlines()
+    assert "shortened" in kept[0] and "folded" not in kept[0]
+    assert len(out.read_bytes()) <= limit + 400  # the limit, plus the three lines that say what was cut
+    assert kept[1] == lines[0] and kept[-1] == lines[-1]
+    # The error keeps its traceback and its place in time; routine lines around it are gone.
+    at = kept.index(problem[0])
+    assert kept[at : at + 5] == problem + [lines[305]]
+    assert "left out here" in kept[at - 1] and kept[at + 5] == "[... the newest entries follow]"
+    assert lines[200] not in kept and lines[306] not in kept
+    # What is kept is still in the order it was logged.
+    stamps = [line[:23] for line in kept if line[:4] == "2026"]
+    assert stamps == sorted(stamps)
 
 
 def test_previous_log_skips_the_current_session(tmp_path, monkeypatch):

@@ -506,10 +506,7 @@ class NextProcessingMixin:
         # applies.
         _cal_x, _cal_y, _scaled = self._next_gaze_out(sc_gaze_x, sc_gaze_y)
         if _scaled:
-            # Keep the result in the model's native output range so a strong
-            # transform can't push extreme values downstream to OSC.
-            gaze_x = float(np.clip(_cal_x, -1.0, 1.0))
-            gaze_y = float(np.clip(_cal_y, -1.0, 1.0))
+            gaze_x, gaze_y = float(_cal_x), float(_cal_y)
 
         if self.eye_id == EyeId.RIGHT:
             if self.settings.gui_flip_x_axis_right:
@@ -519,6 +516,23 @@ class NextProcessingMixin:
                 gaze_x = -gaze_x
         if self.settings.gui_flip_y_axis:
             gaze_y = -gaze_y
+
+        # The gaze the recenter offset is taken off, below. On the output scale
+        # it may be past the avatar's eye range (+-1), which an eye often is:
+        # full "up" is only 15 degrees by default. Clipping to +-1 before the
+        # offset, as this used to, cut the range on one side of each axis by the
+        # offset: after a recenter 0.2 to the right, the output topped out at
+        # 0.8 however far right the eye looked, while left still reached -1.
+        unclipped_x, unclipped_y = gaze_x, gaze_y
+        if _scaled:
+            # Still bounded (as the foveation gaze is), so a strong transform
+            # can't throw the gaze anywhere.
+            unclipped_x = float(np.clip(gaze_x, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
+            unclipped_y = float(np.clip(gaze_y, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
+            # Keep the result in the model's native output range so a strong
+            # transform can't push extreme values downstream to OSC.
+            gaze_x = float(np.clip(gaze_x, -1.0, 1.0))
+            gaze_y = float(np.clip(gaze_y, -1.0, 1.0))
 
         self.rawx = gaze_x
         self.rawy = gaze_y
@@ -566,8 +580,11 @@ class NextProcessingMixin:
         else:
             self._next_recenter_armed_at = None
 
-        gaze_x -= self._next_recenter_offset_x
-        gaze_y -= self._next_recenter_offset_y
+        gaze_x = unclipped_x - self._next_recenter_offset_x
+        gaze_y = unclipped_y - self._next_recenter_offset_y
+        if _scaled:
+            gaze_x = float(np.clip(gaze_x, -1.0, 1.0))
+            gaze_y = float(np.clip(gaze_y, -1.0, 1.0))
 
         dfr_source = dfr_gaze if dfr_gaze is not None else raw_gaze
         if dfr_source is not None:

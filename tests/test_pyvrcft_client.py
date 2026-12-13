@@ -408,6 +408,23 @@ def test_unbindable_receive_port_falls_back_to_polling(recv_port):
             assert [t.name for t in client._threads] == ["pyvrcft-send"]
 
 
+@pytest.mark.parametrize(
+    "params, native",
+    [
+        ({"EyeLeftX": float, "EyeLidLeft": float}, "not sent: the avatar has its own eye parameters"),
+        ({"EyeLeftX": float}, "sent for eyelids"),
+        ({"JawOpen": float}, "sent for gaze and eyelids"),
+    ],
+    ids=["ft-eyes", "ft-gaze-only", "no-eye-params"],
+)
+def test_avatar_log_line_says_whether_native_eye_tracking_is_sent(client, avatars, caplog, params, native):
+    avatars["avtr_a"] = _avatar("avtr_a", **params)
+    with caplog.at_level(logging.INFO, logger="pyvrcft"):
+        client._dispatch("/avatar/change", ["avtr_a"])
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Avatar avtr_a")]
+    assert f"VRChat native eye tracking (/tracking/eye/*) {native}" in line
+
+
 # ---------------------------------------------------------------- discovery
 
 

@@ -41,6 +41,7 @@ class AdvancedOSCSettingsModule(BaseSettingsModule):
         self.gui_osc_recalibrate_address = f"OSCRECALIBRATEADDRESS{widget_id}-"
 
     def build(self, parent):
+        parent.columnconfigure(1, weight=1)
         paired_fields = [
             (
                 (tr("osc_advanced.address"), self.gui_osc_address, self.config.gui_osc_address, 18),
@@ -74,7 +75,9 @@ class AdvancedOSCSettingsModule(BaseSettingsModule):
             ttk.Label(parent, text=left[0]).grid(row=row, column=0, sticky="w", padx=8, pady=2)
             left_var = tk.StringVar(value=str(left[2]))
             self.tk_vars[left[1]] = left_var
-            ttk.Entry(parent, textvariable=left_var, width=left[3]).grid(row=row, column=1, sticky="w", padx=8, pady=2)
+            ttk.Entry(parent, textvariable=left_var, width=left[3]).grid(
+                row=row, column=1, sticky="ew", padx=8, pady=2
+            )
             if right is not None:
                 ttk.Label(parent, text=right[0]).grid(row=row, column=2, sticky="w", padx=8, pady=2)
                 right_var = tk.StringVar(value=str(right[2]))

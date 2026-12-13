@@ -409,15 +409,21 @@ class VRCFTClient:
             if self._full_face_osc is None and info.full_face_tracking is not None:
                 self._set_full_face(info.full_face_tracking)
             resolved = sum(1 for s in self._slots.values() if s)
+            native = [name for name, on in (("gaze", self._native_gaze_ok), ("eyelids", self._native_lids_ok)) if on]
         self._wake.set()  # new slots: send the held values now
 
+        # Which route the eyes take is the first thing to know when an avatar
+        # does not move: its own parameters, or VRChat's native eye tracking.
         logger.info(
-            "Avatar %s (%s): %d avatar params, %d/%d VRCFT params matched",
+            "Avatar %s (%s): %d avatar params, %d/%d VRCFT params matched; VRChat native eye tracking (/tracking/eye/*) %s",
             info.id or "?",
             info.name or "?",
             len(info.parameters),
             resolved,
             len(self._values),
+            f"sent for {' and '.join(native)}: the avatar has no parameters for them"
+            if native
+            else "not sent: the avatar has its own eye parameters",
         )
         if self.on_avatar_change:
             try:

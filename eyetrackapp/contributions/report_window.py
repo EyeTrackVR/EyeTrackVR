@@ -7,6 +7,7 @@ contributions. Worker threads communicate only through a queue."""
 import logging
 from pathlib import Path
 import queue
+import re
 import tempfile
 import threading
 import time
@@ -24,8 +25,12 @@ from ui_theme import color
 logger = logging.getLogger(__name__)
 
 MAX_DESCRIPTION = 20000
-# Only the newest part of each log is attached; issue_bundle caps the report at 8 MiB.
+# At most this much of each session's log is attached (see write_tail); issue_bundle caps the
+# report at 8 MiB.
 LOG_TAIL_BYTES = 3 * 1024**2
+# The app log's line prefix (utils.logging_utils): a line without one continues the entry above.
+_LOG_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} ")
+_LOG_PROBLEM = re.compile(_LOG_TIMESTAMP.pattern + r"(?:WARNING|ERROR|CRITICAL)\b")
 # Short checkbox labels (language keys); ticking them gives the two numbered confirmations at the
 # top of the notice.
 ISSUE_CONSENTS = ("bug_report.consent_notice", "bug_report.consent_transfer")
@@ -47,19 +52,140 @@ def previous_log(current):
     return next((path for path in logs if path.resolve() != current), None)
 
 
+def session_log_files(source):
+    """One session's log files, oldest first: the rotated ``<name>.N`` (the highest N is the
+    oldest), then ``source`` itself, which the app is still writing."""
+    source = Path(source)
+    rotated = []
+    for path in source.parent.glob(source.name + ".*"):
+        number = path.name[len(source.name) + 1 :]
+        if number.isdigit():
+            rotated.append((int(number), path))
+    return [path for _number, path in sorted(rotated, reverse=True)] + [source]
+
+
+def _log_entries(lines):
+    """Log lines grouped into entries: a timestamped line with the lines that continue it (a
+    traceback). Lines before the first timestamp are one entry each."""
+    entries, stamped = [], False
+    for line in lines:
+        if stamped and not _LOG_TIMESTAMP.match(line):
+            entries[-1] += "\n" + line
+        else:
+            entries.append(line)
+            stamped = bool(_LOG_TIMESTAMP.match(line))
+    return entries
+
+
+def _fold_repeats(entries):
+    """Each run of entries that differ only in their timestamp becomes the first one plus a
+    count. One repeating line (python-osc logged one per OSC message VRChat sent) otherwise
+    fills the attachment and leaves no room for the warning that explains the bug."""
+    folded, previous, repeats, last = [], None, 0, ""
+
+    def close_run():
+        if repeats:
+            until = f", last at {last}" if last else ""
+            folded.append(f"    [the entry above repeated {repeats} more time{'s' if repeats > 1 else ''}{until}]")
+
+    for entry in entries:
+        stamp = _LOG_TIMESTAMP.match(entry)
+        key = entry[stamp.end() :] if stamp else entry
+        if key == previous and key.strip():
+            repeats, last = repeats + 1, stamp.group().strip() if stamp else ""
+            continue
+        close_run()
+        folded.append(entry)
+        previous, repeats = key, 0
+    close_run()
+    return folded
+
+
+def _newest_bytes(text, limit):
+    """The last ``limit`` bytes of ``text``, from the first whole line in them."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    return data[len(data) - limit :].decode("utf-8", errors="replace").split("\n", 1)[-1]
+
+
+def condense_log(text, limit, newline_bytes=1):
+    """``(text, folded, shortened)``: ``text`` (LF newlines) in at most ``limit`` bytes of UTF-8,
+    each newline counted as ``newline_bytes``.
+
+    Repeats are folded first (``folded``). If the log is still too long (``shortened``), what
+    is kept is the start of the session (versions, settings, devices), the newest entries, and
+    from the part left out in between its warnings and errors, newest first: a size limit
+    drops routine lines before it drops problems."""
+    ends_with_newline = text.endswith("\n")
+    grouped = _log_entries((text[:-1] if ends_with_newline else text).split("\n"))
+    entries = _fold_repeats(grouped)
+    folded = len(entries) != len(grouped)
+    end = "\n" if ends_with_newline else ""
+    costs = [len(e.encode("utf-8")) + e.count("\n") * (newline_bytes - 1) + newline_bytes for e in entries]
+    if sum(costs) <= limit:
+        return "\n".join(entries) + end, folded, False
+
+    head_end = used_head = 0
+    while head_end < len(entries) and used_head + costs[head_end] <= limit // 8:
+        used_head += costs[head_end]
+        head_end += 1
+    tail_start, used_tail = len(entries), 0
+    while tail_start > head_end and used_tail + costs[tail_start - 1] <= limit - used_head - limit // 4:
+        tail_start -= 1
+        used_tail += costs[tail_start]
+    if tail_start == len(entries):
+        # The newest entry alone is over the limit: nothing to choose between, cut by bytes.
+        return _newest_bytes("\n".join(entries) + end, limit // newline_bytes), folded, True
+    problems, used_problems = [], 0  # indexes, newest first
+    for index in range(tail_start - 1, head_end - 1, -1):
+        if _LOG_PROBLEM.match(entries[index]) and used_problems + costs[index] <= limit // 4:
+            problems.append(index)
+            used_problems += costs[index]
+    # Room the warnings did not need goes to more of the newest entries.
+    spare = limit - used_head - used_tail - used_problems
+    while tail_start > head_end:
+        if problems and problems[0] == tail_start - 1:
+            problems.pop(0)  # already counted
+        elif costs[tail_start - 1] <= spare:
+            spare -= costs[tail_start - 1]
+        else:
+            break
+        tail_start -= 1
+
+    kept = entries[:head_end]
+    if tail_start > head_end:
+        left_out = tail_start - head_end - len(problems)
+        kept.append(f"[... {left_out} entries left out here; the warnings and errors among them are kept:]")
+        kept += [entries[index] for index in reversed(problems)]
+        kept.append("[... the newest entries follow]")
+    return "\n".join(kept + entries[tail_start:]) + end, folded, True
+
+
 def write_tail(source, destination, limit=LOG_TAIL_BYTES):
-    """Copy the last `limit` bytes of a log as clean UTF-8 text."""
-    with Path(source).open("rb") as stream:
-        stream.seek(0, 2)
-        size = stream.tell()
-        stream.seek(max(0, size - limit))
-        data = stream.read()
+    """Copy a session's log as clean UTF-8 text of about ``limit`` bytes at most.
+
+    The session is ``source`` plus its rotated files: the live file alone starts wherever the
+    last 5 MiB rollover happened. A long log is condensed (condense_log) rather than only cut to
+    its newest bytes, and the first line says what was done to it."""
+    parts = []
+    for path in session_log_files(source):
+        try:
+            parts.append(path.read_bytes())
+        except OSError:
+            if path == Path(source):
+                raise  # a rotated file can be rolled away while it is read; the live one is there
+    data = b"".join(parts)
     text = data.decode("utf-8", errors="replace").replace("\x00", "")
-    if size > limit:
-        # Drop the partial first line and say the log was cut.
-        text = f"[showing the last {limit // 1024**2} MiB of {size / 1024**2:.1f} MiB]\n" + text.split("\n", 1)[-1]
+    crlf = "\r\n" in text
+    text, folded, shortened = condense_log(text.replace("\r\n", "\n"), limit, newline_bytes=2 if crlf else 1)
+    if folded or shortened:
+        changes = ["repeated entries folded"] if folded else []
+        if shortened:
+            changes.append("shortened to the start, the warnings and errors, and the newest entries")
+        text = f"[this session's log is {len(data) / 1024**2:.1f} MiB: {'; '.join(changes)}]\n" + text
     # Bytes, not text mode: Windows would turn the log's CRLF into CR CR LF.
-    Path(destination).write_bytes(text.encode("utf-8"))
+    Path(destination).write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
 
 
 class ReportWindow:
