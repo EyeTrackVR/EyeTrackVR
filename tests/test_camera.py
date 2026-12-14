@@ -422,6 +422,29 @@ def test_serial_link_to_unplugged_device_stays_disconnected(monkeypatch):
     assert cam.serial_connection is None
 
 
+def test_serial_stalled_partial_buffer_yields_instead_of_spinning():
+    """Partial/stray bytes in the serial buffer with no incoming data must yield
+    instead of busy-looping on get_next_packet_bounds()."""
+    waits = []
+
+    class _RecordingCancel:
+        def is_set(self):
+            return False
+
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return False
+
+    cam = _camera("COM7")
+    cam.cancellation_event = _RecordingCancel()
+    cam.serial_connection = types.SimpleNamespace(in_waiting=0, read=lambda _n: b"", close=lambda: None)
+    cam.buffer = bytearray(b"\xff\xd8")  # incomplete JPEG SOI (missing 3rd byte)
+
+    cam.get_serial_camera_picture(True)
+
+    assert waits == [0.001]
+
+
 # ── frame delivery ───────────────────────────────────────────────────────────
 
 

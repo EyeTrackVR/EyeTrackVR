@@ -835,7 +835,7 @@ class EyeTrackConfig(BaseModel):
         the app shuts down for its restart."""
         self._saving_disabled = True
 
-    def save(self):
+    def save(self, *, write_backup: bool = True):
         # make sure this is only called if there is a change
         if self._saving_disabled:
             return
@@ -847,14 +847,22 @@ class EyeTrackConfig(BaseModel):
             except (OSError, ValueError):
                 previous = None
             unchanged = previous == data
-            if unchanged and os.path.exists(BACKUP_CONFIG_FILE_NAME):
+            if write_backup and unchanged and os.path.exists(BACKUP_CONFIG_FILE_NAME):
                 return
-            # A corrupt main file must never overwrite a good backup.
-            if previous is not None:
+            if write_backup:
+                # A corrupt main file must never overwrite a good backup.
+                if previous is not None:
+                    try:
+                        if isinstance(json.loads(previous), dict):
+                            _atomic_write(BACKUP_CONFIG_FILE_NAME, previous)
+                    except (OSError, ValueError):
+                        pass
+            else:
+                # Clear settings: don't copy the old main file into the backup,
+                # and overwrite any surviving backup with the fresh defaults.
                 try:
-                    if isinstance(json.loads(previous), dict):
-                        _atomic_write(BACKUP_CONFIG_FILE_NAME, previous)
-                except (OSError, ValueError):
+                    _atomic_write(BACKUP_CONFIG_FILE_NAME, data)
+                except OSError:
                     pass
             if unchanged:
                 return

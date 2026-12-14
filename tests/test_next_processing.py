@@ -486,6 +486,20 @@ def test_recenter_does_not_shorten_the_range_on_one_side():
     assert processor.out_x == 1.0 and processor.rawx == 1.0
 
 
+@pytest.mark.parametrize("use_reference", [False, True])
+def test_recenter_zeroes_gaze_beyond_avatar_range(use_reference):
+    """Recentering when calibrated gaze is past +-1 (e.g. looking up >15 deg) must
+    capture the unclipped offset so both OSC and DFR gaze zero cleanly."""
+    processor = next_processor(gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
+    processor._next_gaze_space = "tan"  # +-1 = 40 deg X, 15 deg up
+    raw = (_tan(50.0), _tan(25.0))  # calibrated > 1.0 on both axes
+    kwargs = {"raw_gaze": raw, "recenter_gaze": raw} if use_reference else {"raw_gaze": raw}
+
+    processor._next_apply(*raw, 0.5, 0.8, 0.0, **kwargs)
+    assert (processor.out_x, processor.out_y) == pytest.approx((0.0, 0.0))
+    assert (processor.dfr_x, processor.dfr_y) == pytest.approx((0.0, 0.0))
+
+
 # ── squint Y hold ────────────────────────────────────────────────────────────
 
 

@@ -402,11 +402,21 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     # Rotation: the eye's Rotation slider follows, or it would write its old value back.
     saves.clear()
     left_eye.rotation_var = _Var(0)
+    right_eye.rotation_var = _Var(0)
     adapter.set_rotation("left", 90)
+    adapter.set_rotation("right", 180)
     assert config.left_eye.rotation_angle == 90 and adapter.get_rotation("left") == 90
     assert left_eye.rotation_var.get() == 90
     assert left_eye.cartesian_needs_update is True
     assert saves
+
+    # Switching to Bigscreen / PSVR2 skips the rotation step, so stale ETVR rotations reset to 0.
+    adapter.set_mode("bigscreen")
+    assert config.left_eye.rotation_angle == 0 and config.right_eye.rotation_angle == 0
+    assert left_eye.rotation_var.get() == 0 and right_eye.rotation_var.get() == 0
+    adapter.set_rotation("left", 270)
+    adapter.set_mode("psvr")
+    assert config.left_eye.rotation_angle == 0 and left_eye.rotation_var.get() == 0
 
     adapter.mark_done()
     assert config.settings.gui_setup_wizard_done is True

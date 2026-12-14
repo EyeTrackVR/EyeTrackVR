@@ -158,8 +158,17 @@ def pm4a_wire_angles(
     if z > -0.05:
         return [lp, ly, rp, ry]  # not looking forward: nothing sensible to convert
     tan_x, tan_y = x / -z + bias, y / -z + up_bias_tan
-    up = math.asin(max(-0.97, min(0.97, tan_y)))
-    yaw = math.asin(max(-0.97, min(0.97, tan_x / math.cos(up))))
+    # PimaxMagic4All decodes (pitch, yaw) into a unit vector's (x, y), which must
+    # stay inside the unit disk (x^2 + y^2 <= 1). Clamping y first shrinks cos(up)
+    # and collapses x toward centre in the upper corners; scale radially instead
+    # so the gaze direction is preserved at the boundary.
+    radius = math.hypot(tan_x, tan_y)
+    if radius > 0.97:
+        scale = 0.97 / radius
+        tan_x *= scale
+        tan_y *= scale
+    up = math.asin(tan_y)
+    yaw = math.asin(max(-1.0, min(1.0, tan_x / math.cos(up))))
     pitch = -math.degrees(up)  # the wire's pitch is positive down
     return [pitch, math.degrees(yaw), pitch, math.degrees(yaw)]
 
@@ -226,6 +235,10 @@ class FoveationGazeSender:
     def output_osc_info(self, osc_message: OSCMessage, main_config, config) -> None:
         if self.client is None:
             return
+        self.data.gaze_yaw_max_deg = float(config.gui_gaze_yaw_max_deg)
+        self.data.gaze_pitch_up_deg = float(config.gui_gaze_pitch_up_deg)
+        self.data.gaze_pitch_down_deg = float(config.gui_gaze_pitch_down_deg)
+        self.shm.fov = (self.data.gaze_yaw_max_deg, self.data.gaze_pitch_up_deg, self.data.gaze_pitch_down_deg)
         eye_id, eye_info = osc_message.data
         openness = _finite(eye_info.blink)
         if openness is None:

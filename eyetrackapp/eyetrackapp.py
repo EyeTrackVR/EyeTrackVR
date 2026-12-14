@@ -222,9 +222,10 @@ def main():
         # even if the old copy could not delete a file, so the setup wizard opens.
         logger.info("Settings were cleared: starting on defaults with the setup wizard")
         config: EyeTrackConfig = EyeTrackConfig()
+        config.save(write_backup=False)
     else:
         config = EyeTrackConfig.load()
-    config.save()
+        config.save()
 
     # Load the UI language before any widgets are built. tkinter fixes widget
     # text at creation time, so the language must be resolved up front; changing

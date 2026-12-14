@@ -55,10 +55,20 @@ class GazeEye:
 
 def direction_from_pitch_yaw(pitch_deg: float, yaw_deg: float) -> tuple[float, float, float]:
     """Unit head-space vector (OpenXR: +X right, +Y up, -Z forward) from
-    VRChat-convention angles (pitch positive down, yaw positive right)."""
-    up = math.radians(-pitch_deg)
-    yaw = math.radians(yaw_deg)
-    return (math.sin(yaw) * math.cos(up), math.sin(up), -math.cos(yaw) * math.cos(up))
+    VRChat-convention planar angles (pitch positive down, yaw positive right).
+
+    Smart Calib and native_pitch_yaw encode flat-plane tangents via
+    yaw = atan(tan_x) and pitch = -atan(tan_y), so the true head-space ray is
+    normalize(tan(yaw), tan(-pitch), -1). Treating them as spherical Euler
+    angles would inflate y/-z by 1/cos(yaw) whenever looking sideways."""
+    if abs(yaw_deg) >= 89.0 or abs(pitch_deg) >= 89.0:
+        up = math.radians(-pitch_deg)
+        yaw = math.radians(yaw_deg)
+        return (math.sin(yaw) * math.cos(up), math.sin(up), -math.cos(yaw) * math.cos(up))
+    tx = math.tan(math.radians(yaw_deg))
+    ty = math.tan(math.radians(-pitch_deg))
+    inv = 1.0 / math.sqrt(tx * tx + ty * ty + 1.0)
+    return (tx * inv, ty * inv, -inv)
 
 
 def combine(left: GazeEye, right: GazeEye) -> GazeEye:

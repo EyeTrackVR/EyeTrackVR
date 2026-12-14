@@ -567,10 +567,12 @@ class NextProcessingMixin:
         # capture their offset before clearing the flag.
         if self.settings.gui_recenter_eyes:
             if recenter_gaze is None:
-                self._next_recenter_offset_x = gaze_x
-                self._next_recenter_offset_y = gaze_y
+                self._next_recenter_offset_x = unclipped_x
+                self._next_recenter_offset_y = unclipped_y
             else:
-                self._next_recenter_offset_x, self._next_recenter_offset_y = self._next_calibrate_flip(*recenter_gaze)
+                self._next_recenter_offset_x, self._next_recenter_offset_y = self._next_calibrate_flip(
+                    *recenter_gaze, limit=NEXT_DFR_GAZE_LIMIT
+                )
             now = time.perf_counter()
             if self._next_recenter_armed_at is None:
                 self._next_recenter_armed_at = now

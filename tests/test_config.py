@@ -87,6 +87,18 @@ def test_save_refreshes_backup_from_valid_main(cfg_paths):
     assert backup.read_text(encoding="utf-8") == previous
 
 
+def test_save_without_backup_clears_old_settings_from_backup(cfg_paths):
+    main, backup = cfg_paths
+    previous = _valid_config_text(gui_osc_port=4321)
+    main.write_text(previous, encoding="utf-8")
+    backup.write_text(previous, encoding="utf-8")
+
+    EyeTrackConfig().save(write_backup=False)
+
+    assert json.loads(main.read_text(encoding="utf-8"))["settings"]["gui_osc_port"] == 9000
+    assert json.loads(backup.read_text(encoding="utf-8"))["settings"]["gui_osc_port"] == 9000
+
+
 def test_save_keeps_log_line(cfg_paths, caplog):
     with caplog.at_level(logging.INFO, logger="config"):
         EyeTrackConfig().save()

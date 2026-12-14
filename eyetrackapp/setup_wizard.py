@@ -328,6 +328,13 @@ class AppAdapter:
         if self.app.mode_var.get() != target:
             self.app.mode_var.set(target)
             self.app.on_mode_change()
+        if target == "bigscreen":
+            # Bigscreen/PSVR2 cameras sit fixed upright in the headset, and the
+            # wizard skips the rotation step for them: clear any rotation left
+            # over from an earlier ETVR setup so NEXT does not get rotated frames.
+            for side in ("left", "right"):
+                if self.get_rotation(side) != 0:
+                    self.set_rotation(side, 0)
         variant = HEADSET_MODEL_VARIANT.get(mode)
         if variant is None:
             return

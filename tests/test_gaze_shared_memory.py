@@ -101,6 +101,10 @@ def test_direction_convention():
     x, y, z = direction_from_pitch_yaw(0, 20)
     assert x > 0 and z < 0 and y == pytest.approx(0)
     assert math.dist((0, 0, 0), direction_from_pitch_yaw(13, -27)) == pytest.approx(1)
+    # Planar tangents: looking sideways must not inflate vertical tangent by 1/cos(yaw).
+    x, y, z = direction_from_pitch_yaw(30, 40)
+    assert x / -z == pytest.approx(math.tan(math.radians(40)), abs=1e-6)
+    assert y / -z == pytest.approx(math.tan(math.radians(-30)), abs=1e-6)
 
 
 # ------------------------------------------------------------ writer/reader

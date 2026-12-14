@@ -818,7 +818,13 @@ class Camera:
                 self.cancellation_event.wait(0.001)
                 return
             jpeg = self.get_next_jpeg_frame()
-            if jpeg and should_push:
+            if jpeg is None:
+                # Partial header or stray bytes buffered with no new data yet:
+                # yield briefly instead of spinning on the unchanged buffer.
+                if not getattr(conn, "in_waiting", 0):
+                    self.cancellation_event.wait(0.001)
+                return
+            if should_push:
                 # cv2.imdecode always returns a 3-channel BGR array (even for
                 # grayscale IR cameras), which is exactly what the rest of the
                 # pipeline expects. No PIL mode gymnastics needed.

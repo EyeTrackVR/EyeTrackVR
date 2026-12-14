@@ -195,10 +195,24 @@ def test_wire_angles_give_pimaxmagic4all_the_true_tangents():
     for pitch, yaw in ((0, 0), (0, 30), (-20, 0), (15, -25), (-10, 35)):
         x, y = pimaxmagic4all(*WIRE(pitch, yaw, pitch, yaw, yaw_bias_tan=0.0, up_bias_tan=0.0))
         up, right = math.radians(-pitch), math.radians(yaw)
-        # tangents of the direction's horizontal and vertical angles from straight ahead
+        # planar tangents of the direction's horizontal and vertical angles from straight ahead
         assert x == pytest.approx(math.tan(right), abs=1e-6)
-        assert y == pytest.approx(math.tan(up) / math.cos(right), abs=1e-6)
+        assert y == pytest.approx(math.tan(up), abs=1e-6)
     assert pimaxmagic4all(0, 30, 0, 30)[0] == pytest.approx(0.5)  # unconverted: a sine, 3 degrees short
+
+
+def test_wire_angles_clamp_radially_instead_of_collapsing_horizontal():
+    """When headset vertical bias + upward gaze exceeds the unit disk, scaling
+    (tan_x, tan_y) radially keeps the diagonal direction instead of crushing x."""
+    lp, ly = -25.0, -30.0  # 25 deg up, 30 deg left
+    bias_x, bias_y = -0.12233, 0.40630  # Bigscreen Beyond projection shifts
+    pitch, yaw, *_ = WIRE(lp, ly, lp, ly, yaw_bias_tan=bias_x, up_bias_tan=bias_y)
+    p, w = math.radians(-pitch), math.radians(yaw)
+    got_x, got_y = math.sin(w) * math.cos(p), math.sin(p)
+    want_x = math.tan(math.radians(ly)) + bias_x
+    want_y = math.tan(math.radians(-lp)) + bias_y
+    assert math.hypot(got_x, got_y) == pytest.approx(0.97, abs=1e-6)
+    assert got_x / got_y == pytest.approx(want_x / want_y, abs=1e-6)
 
 
 def test_headset_with_wider_outward_view_shifts_the_gaze_left(monkeypatch):
