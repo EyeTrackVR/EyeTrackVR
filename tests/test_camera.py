@@ -234,6 +234,44 @@ def test_successful_uvc_open_keeps_the_camera_list_cached(monkeypatch):
     assert invalidations == []
 
 
+def test_uvc_open_after_a_failed_source_stays_open(monkeypatch):
+    """The Camera is reused across restarts, so it can start a new UVC source still
+    DISCONNECTED from an old one (default ETVR-*.local URLs). A good open must clear
+    that, or every loop reopens the camera after one frame (Bigscreen low-fps report)."""
+    opens = []
+
+    class _Counting(_WorkingCapture):
+        def open(self, *args):
+            opens.append(1)
+            return super().open(*args)
+
+    class _StopAfterFrames:
+        def __init__(self, frames):
+            self.frames, self.checks = frames, 0
+
+        def is_set(self):
+            self.checks += 1
+            return self.checks > self.frames
+
+        def wait(self, _timeout=None):
+            return False
+
+    monkeypatch.setattr(camera, "resolve_uvc_address_to_index", lambda *a, **k: (0, "dev-1"))
+    monkeypatch.setattr(camera, "claim_uvc_address", lambda *a: None)
+    monkeypatch.setattr(camera, "release_uvc_claim", lambda *a: None)
+    monkeypatch.setattr(camera.cv2, "VideoCapture", _Counting)
+    cam = _camera("uvc:Bigeye@dev-1")
+    cam.current_capture_source = "http://ETVR-Left.local/"
+    cam.camera_status = CameraState.DISCONNECTED
+    cam.cancellation_event = _StopAfterFrames(5)
+
+    cam.run()
+
+    assert len(opens) == 1
+    assert cam.camera_output_outgoing.qsize() == 5
+    assert cam.camera_status == CameraState.CONNECTED
+
+
 def test_uvc_resolve_miss_refreshes_the_camera_list(monkeypatch):
     invalidations = []
     monkeypatch.setattr(camera, "invalidate_uvc_camera_cache", lambda *a, **k: invalidations.append(1))

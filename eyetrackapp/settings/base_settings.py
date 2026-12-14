@@ -367,7 +367,8 @@ class BaseSettingsWidget:
 
     def delete_config(self):
         """Clear settings: wipe the on-disk config (main + backup), then restart
-        the app so it comes back up on defaults. A restart rather than reloading
+        the app so it comes back up on defaults, with no cameras, in the setup
+        wizard. A restart rather than reloading
         in place because the running app holds references to the existing
         settings objects in every module, so a hot-swap would leave stale state
         scattered across the process."""
@@ -404,5 +405,6 @@ class BaseSettingsWidget:
                 logger.error("Could not delete %s: %s", path, e)
         logger.info("Deleted config file(s): %s", ", ".join(removed) if removed else "none found")
 
-        # The new copy waits for this one to release the single-instance lock.
-        relaunch.restart_app(self.frame)
+        # The new copy waits for this one to release the single-instance lock,
+        # then starts with no cameras and opens the setup wizard.
+        relaunch.restart_app(self.frame, (relaunch.CLEARED_ARG,))

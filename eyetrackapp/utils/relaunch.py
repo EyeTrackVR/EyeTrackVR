@@ -15,21 +15,24 @@ import time
 logger = logging.getLogger(__name__)
 
 RELAUNCH_ARG = "--relaunch"
+# Added by Clear settings: the new copy starts on blank settings (no cameras)
+# and opens the setup wizard, even if a settings file could not be deleted.
+CLEARED_ARG = "--settings-cleared"
 # The old copy's shutdown watchdog ends it within 8 s; leave room on top.
 LOCK_WAIT_S = 20.0
 
 
-def relaunch_args() -> list[str]:
+def relaunch_args(extra_args=()) -> list[str]:
     binary = os.path.abspath(sys.executable)
     if getattr(sys, "frozen", False):
-        return [binary, RELAUNCH_ARG]
+        return [binary, RELAUNCH_ARG, *extra_args]
     entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
     if not entry or not os.path.isfile(entry):
         entry = str(Path(__file__).resolve().parents[1] / "eyetrackapp.py")
-    return [binary, entry, RELAUNCH_ARG]
+    return [binary, entry, RELAUNCH_ARG, *extra_args]
 
 
-def spawn() -> bool:
+def spawn(extra_args=()) -> bool:
     """Start the new copy, detached from this one. False if it could not start."""
     env = dict(os.environ)
     # A frozen (PyInstaller) child must unpack/set up as a new app, not reuse ours.
@@ -41,7 +44,7 @@ def spawn() -> bool:
         kwargs["start_new_session"] = True
     try:
         subprocess.Popen(
-            relaunch_args(),
+            relaunch_args(extra_args),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -64,11 +67,11 @@ def acquire_after_relaunch(acquire, timeout_s: float = LOCK_WAIT_S) -> bool:
         time.sleep(0.25)
 
 
-def restart_app(widget) -> None:
+def restart_app(widget, extra_args=()) -> None:
     """Start a new copy, then close this one through the main window's shutdown
     (AppUI.shutdown, bound to WM_DELETE_WINDOW): it stops the camera threads and
     OSC and ends with os._exit(0). sys.exit() would hang on those threads."""
-    if spawn():
+    if spawn(extra_args):
         logger.info("Restarting EyeTrackVR")
     root = None
     try:

@@ -773,7 +773,7 @@ def test_bigscreen_uses_one_camera_for_both_eyes(tk_root):
     assert w.left_var.get() == "Bigscreen Bigeye"
     w.next()
     assert fake.calls[-1] == ("apply_sources", "uvc:Bigscreen Bigeye@b", "uvc:Bigscreen Bigeye@b")
-    w.next()  # rotation
+    assert w.step == sw.STEP_FOVEATION  # no rotation step in Bigscreen mode
     w.next()  # foveated rendering
     assert sw.tr("wizard.done_camera", camera="Bigscreen Bigeye") in _text(w.done_summary)
     w.close()
@@ -793,7 +793,7 @@ def test_psvr_uses_one_camera_like_the_bigscreen(tk_root):
     assert w.left_var.get() == "USB Camera"  # the only camera: a guess
     w.next()
     assert fake.calls[-1] == ("apply_sources", "uvc:USB Camera@a", "uvc:USB Camera@a")
-    w.next()  # rotation
+    assert w.step == sw.STEP_FOVEATION  # runs in Bigscreen mode: no rotation step
     w.next()  # foveated rendering
     summary = _text(w.done_summary)
     assert sw.tr("wizard.done_headset", headset=sw.tr("wizard.mode_psvr")) in summary
@@ -1224,6 +1224,31 @@ def test_foveation_step_is_skipped_where_nothing_can_use_the_gaze(tk_root):
     assert _text(w.step_label) == sw.tr("wizard.step_of", current=sw.STEP_COUNT - 1, total=sw.STEP_COUNT - 1)
     assert not any(call[0] in ("set_foveation", "set_dfr_auto_enable") for call in fake.calls)
     w.back()
+    assert w.step == sw.STEP_ROTATE
+    w.close()
+
+
+@pytest.mark.parametrize("mode", ["bigscreen", "psvr"])
+def test_rotation_step_is_skipped_in_bigscreen_mode(tk_root, mode):
+    fake = FakeAdapter(mode=mode, sources=("COM3", None))
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_CAMERAS)
+    assert _text(w.step_label) == sw.tr("wizard.step_of", current=3, total=sw.STEP_COUNT - 1)
+    w._can_apply_cameras = lambda: True
+    w.next()
+    assert w.step == sw.STEP_FOVEATION
+    assert _text(w.step_label) == sw.tr("wizard.step_of", current=4, total=sw.STEP_COUNT - 1)
+    w.back()
+    assert w.step == sw.STEP_CAMERAS
+    w.close()
+
+
+def test_rotation_step_is_kept_in_etvr_mode(tk_root):
+    fake = FakeAdapter(mode="etvr", sources=("COM3", "COM4"))
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_CAMERAS)
+    w._can_apply_cameras = lambda: True
+    w.next()
     assert w.step == sw.STEP_ROTATE
     w.close()
 

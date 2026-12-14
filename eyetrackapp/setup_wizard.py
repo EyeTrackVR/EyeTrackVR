@@ -1,5 +1,6 @@
 """
-First-run setup wizard: language -> headset -> cameras -> rotation -> foveated rendering -> done.
+First-run setup wizard: language -> headset -> cameras -> rotation (not in Bigscreen
+mode) -> foveated rendering -> done.
 
 The helpers at the top are Tk-free so they can be unit tested. SetupWizard is a
 page of the main window (WizardPage puts it in place of the other pages) that
@@ -1037,9 +1038,12 @@ class SetupWizard:
             STEP_DONE: tr("wizard.done_title"),
         }
         self.title_label.configure(text=titles[step])
-        # A step this machine never has isn't counted. (The Quest's rotation skip depends
-        # on a choice made on the way, so that one keeps its number.)
+        # A step this machine never has isn't counted, nor rotation in Bigscreen mode
+        # (known from the headset step on). The Quest's rotation skip depends on the
+        # cameras picked on the way, so that one keeps its number.
         absent = [s for s in (STEP_FOVEATION,) if self._skipped(s)]
+        if self._bigscreen_mode():
+            absent.append(STEP_ROTATE)
         current = step + 1 - sum(1 for s in absent if s < step)
         self.step_label.configure(text=tr("wizard.step_of", current=current, total=STEP_COUNT - len(absent)))
         if step == STEP_CAMERAS:
@@ -1081,10 +1085,11 @@ class SetupWizard:
             self.show_step(step)
 
     def _skipped(self, step: int) -> bool:
-        """Steps with nothing to do here: rotation when the Quest tracks, foveated
-        rendering where the gaze can reach nothing (a Steam Frame)."""
+        """Steps with nothing to do here: rotation when the Quest tracks or in
+        Bigscreen mode (its camera is fixed in the headset), foveated rendering
+        where the gaze can reach nothing (a Steam Frame)."""
         if step == STEP_ROTATE:
-            return self._quest_tracks()
+            return self._bigscreen_mode() or self._quest_tracks()
         if step == STEP_FOVEATION:
             return not self._adapter_flag("foveation_supported", True)
         return False
@@ -1096,6 +1101,14 @@ class SetupWizard:
         except Exception:
             logger.warning("Could not check %s", name, exc_info=True)
             return default
+
+    def _bigscreen_mode(self) -> bool:
+        """Bigscreen mode (a Bigscreen Beyond, or a PSVR2 running in it)."""
+        try:
+            return app_mode(self.adapter.get_mode()) == "bigscreen"
+        except Exception:
+            logger.warning("Could not read the setup mode", exc_info=True)
+            return False
 
     def _quest_tracks(self) -> bool:
         """The Quest app tracks (quest_link): there is no picture here to turn."""

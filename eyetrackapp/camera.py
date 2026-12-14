@@ -609,7 +609,16 @@ class Camera:
                         # moved): re-enumerate on the next try. Not after a successful
                         # open, which would make the other eye's resolve run the slow
                         # OS enumeration (PowerShell / system_profiler) a second time.
-                        if not cam.isOpened():
+                        if cam.isOpened():
+                            # Leave DISCONNECTED now that the open succeeded. The Camera
+                            # outlives restarts and source changes, so it can still carry
+                            # DISCONNECTED from an earlier source (e.g. the default
+                            # ETVR-*.local URLs before switching to a Bigscreen UVC cam).
+                            # The read below only promotes a non-DISCONNECTED status to
+                            # CONNECTED, so without this every loop reopened the camera
+                            # after one frame: very low fps and endless "reconnecting".
+                            self.camera_status = CameraState.CONNECTING
+                        else:
                             invalidate_uvc_camera_cache()
             else:
                 # We don't have a capture source to try yet, wait for one to show up in the GUI.
