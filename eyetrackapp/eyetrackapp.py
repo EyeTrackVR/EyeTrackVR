@@ -107,7 +107,7 @@ from utils import login_autostart, tray_icon
 import background_mode
 
 
-APP_VERSION = "EyeTrackApp 0.3.0 RC2"
+APP_VERSION = "EyeTrackApp 0.3.0"
 setup_logging(APP_VERSION)
 logger = logging.getLogger(__name__)
 winmm = None
