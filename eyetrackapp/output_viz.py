@@ -17,11 +17,13 @@ BASE_WIDTH = 200
 
 
 def _layout(width):
+    """(margin above and below, gap, eyelid bar, eyebrow bar, gaze panel). Across, the
+    panel and the bars fill the whole width, level with the camera picture's edges."""
     unit = width / BASE_WIDTH
     pad, gap = max(3, round(8 * unit)), max(2, round(6 * unit))
-    blink_w = brow_w = max(8, round(20 * unit))
-    gaze = width - pad * 2 - gap * 2 - blink_w - brow_w
-    return pad, gap, blink_w, brow_w, gaze
+    gaze = width - pad * 2 - gap * 2 - max(8, round(20 * unit)) * 2
+    bars = width - 1 - gaze - gap * 2  # an outline is drawn on its far edge: 1 px in
+    return pad, gap, bars // 2, bars - bars // 2, gaze
 
 
 class OutputVisualizer:
@@ -144,7 +146,7 @@ class OutputVisualizer:
         W, H = self.width, self.height
         pad, G, gap, bw, ew = self.pad, self.gaze, self.gap, self.blink_w, self.brow_w
         u = self.u
-        gx0 = gy0 = pad
+        gx0, gy0 = 0, pad
         bx0 = gx0 + G + gap
         by0, bh = gy0, G
         ex0 = bx0 + bw + gap
@@ -183,7 +185,7 @@ class OutputVisualizer:
         self._set_state("viz_fail", "hidden")
         self._set_state("viz_main", "normal")
 
-        gx0, gy0 = pad, pad
+        gx0, gy0 = 0, pad
         bx0 = gx0 + G + gap
         by0, bh = gy0, G
 

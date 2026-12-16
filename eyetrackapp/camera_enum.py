@@ -387,6 +387,16 @@ def list_uvc_cameras() -> "list[dict]":
         return result
 
 
+def uvc_source_present(source) -> bool:
+    """True when the opened UVC source (cv2 index or /dev path) is connected now.
+    Never probes indices: that would grab a camera that is in use. False when the
+    OS gives no camera list."""
+    if isinstance(source, str):
+        return os.path.exists(source)
+    with _uvc_enumerate_lock:
+        return any(idx == source for idx, _name, _address in _platform_metadata())
+
+
 def invalidate_uvc_camera_cache(force: bool = False) -> None:
     """Force the next ``list_uvc_cameras()`` call to re-enumerate devices.
     Call this when the cached list may be stale (a camera failed to resolve or

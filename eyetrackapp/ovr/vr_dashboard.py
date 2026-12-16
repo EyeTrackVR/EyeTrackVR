@@ -1,6 +1,6 @@
 """
-EyeTrackVR's panel in the SteamVR dashboard: calibrate, refine expressions, a gaze marker
-and the per-game foveated rendering switch, without taking the headset off.
+EyeTrackVR's panel in the SteamVR dashboard: calibrate, recenter, refine expressions, a gaze
+marker and the per-game foveated rendering switch, without taking the headset off.
 
 Runs inside the SteamVR companion process (ovr/dfr_monitor.py), which already holds an
 OpenVR session. The app sends what to show as one JSON "state" message (labels already
@@ -12,7 +12,7 @@ needs the app's settings, models or cameras.
                 "qualities": ["maximum", "balanced", "minimum"],
                 "refine": {"available": true, "refined": false},
                 "dfr": {"available": true, "enabled": false, "mode": "balanced", "key": "steam.app.1"}}
-  here -> app  {"type": "action", "name": "recalibrate" | "refine"}
+  here -> app  {"type": "action", "name": "recalibrate" | "recenter" | "refine"}
                {"type": "action", "name": "dfr_enabled", "key": "steam.app.1", "value": true}
                {"type": "action", "name": "dfr_mode", "key": "steam.app.1", "value": "maximum"}
 
@@ -41,6 +41,10 @@ MARKER_DISTANCE_M = 1.5
 MARKER_WIDTH_M = 0.09  # about 3.5 degrees across
 MARKER_STALE_S = 0.5  # hide it when the app stops publishing
 
+# Pressing Recenter takes a look at the button, and where the eyes point becomes the
+# centre: time to look straight ahead first, while the button says so.
+RECENTER_DELAY_S = 2.0
+
 # The app's dark theme (ui_theme.DARK; the headset has no light mode).
 BACKGROUND = (24, 23, 28, 255)  # #18171c
 PANEL = (33, 31, 39, 255)  # #211f27
@@ -58,6 +62,8 @@ SUPERSAMPLE = 2
 
 DEFAULT_LABELS = {
     "calibrate": "Calibrate",
+    "recenter": "Recenter",
+    "recenter_wait": "Look straight ahead",
     "refine": "Refine Expressions",
     "refine_clear": "Clear Refinement",
     "gaze_marker": "Gaze marker",
@@ -88,7 +94,8 @@ def _row(names: int, top: int, bottom: int, left: int = 40, gap: int = 16) -> li
 
 def layout(state: dict) -> list[Button]:
     """The buttons for a state. Shared by drawing and hit-testing, so they can't disagree.
-    ``state["marker"]`` is this side's own gaze marker switch."""
+    ``state["marker"]`` is this side's own gaze marker switch, ``state["recentering"]``
+    its wait after a press of Recenter."""
     labels = {**DEFAULT_LABELS, **(state.get("labels") or {})}
     dfr = state.get("dfr") or {}
     available = bool(dfr.get("available"))
@@ -97,9 +104,15 @@ def layout(state: dict) -> list[Button]:
     # The expression refinement is the app window's one button: it runs the guided
     # refinement, or clears the stored one. Present with the NEXT tracker only.
     refine = state.get("refine") or {}
-    names = ["recalibrate", "refine", "gaze_marker"] if refine.get("available") else ["recalibrate", "gaze_marker"]
+    names = ["recalibrate", "recenter", *(["refine"] if refine.get("available") else []), "gaze_marker"]
     top = dict(zip(names, _row(len(names), 100, 190)))
-    buttons = [Button("recalibrate", top["recalibrate"], labels["calibrate"])]
+    recentering = bool(state.get("recentering"))
+    buttons = [
+        Button("recalibrate", top["recalibrate"], labels["calibrate"]),
+        Button(
+            "recenter", top["recenter"], labels["recenter_wait" if recentering else "recenter"], active=recentering
+        ),
+    ]
     if "refine" in top:
         buttons.append(Button("refine", top["refine"], labels["refine_clear" if refine.get("refined") else "refine"]))
     buttons.append(Button("gaze_marker", top["gaze_marker"], labels["gaze_marker"], active=marker, value=not marker))
@@ -182,12 +195,37 @@ def _font_files(text: str) -> list[str]:
 
 
 _fonts: dict = {}
+_glyphs: dict = {}
+
+
+def _has_glyphs(path: str, text: str) -> bool:
+    """Whether a font can draw all of ``text``: the Japanese fonts lack many simplified
+    Chinese characters and draw an empty box for them. Unused code points show that box."""
+    from PIL import ImageFont
+
+    def shape(font, char):
+        mask = font.getmask(char)
+        return mask.size, bytes(mask)
+
+    for char in set(text):
+        if ord(char) < 0x2E80:
+            continue
+        if (path, char) not in _glyphs:
+            try:
+                font = ImageFont.truetype(path, 24)
+                _glyphs[path, char] = shape(font, char) != shape(font, "\U0010ffff")
+            except OSError:
+                _glyphs[path, char] = False
+        if not _glyphs[path, char]:
+            return False
+    return True
 
 
 def _font(text: str, size: int):
     from PIL import ImageFont
 
-    for path in _font_files(text):
+    files = _font_files(text)
+    for path in [path for path in files if _has_glyphs(path, text)] or files:
         key = (path, size)
         if key not in _fonts:
             try:
@@ -207,6 +245,36 @@ def _fit(draw, text: str, size: int, max_width: int):
             return font
         size -= 2
     return _font(text, size)
+
+
+def _two_lines(text: str) -> list[str]:
+    """Ways to break a label in two: at its spaces, or between any two characters of
+    Japanese or Chinese, which have none. The most even break comes first."""
+    words = text.split()
+    if len(words) > 1:
+        pairs = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+    elif text and all(ord(char) >= 0x2E80 for char in text):
+        # A line never starts with a long-vowel mark or a small kana.
+        pairs = [(text[:i], text[i:]) for i in range(2, len(text) - 1) if text[i] not in "ーァィゥェォッャュョぁぃぅぇぉっゃゅょ"]
+    else:
+        pairs = []
+    return ["\n".join(pair) for pair in sorted(pairs, key=lambda pair: abs(len(pair[0]) - len(pair[1])))]
+
+
+def _wrap(draw, text: str, size: int, max_width: int, max_height: int):
+    """(text, font) for a button: on one line if it fits at ``size``, else on two lines
+    if they allow a larger font than one."""
+    best = (text, _fit(draw, text, size, max_width))
+    if draw.textlength(text, font=_font(text, size)) <= max_width:
+        return best
+    for lines in _two_lines(text):
+        for line_size in range(size, int(getattr(best[1], "size", size)), -2):
+            font = _font(text, line_size)
+            left, top, right, bottom = draw.multiline_textbbox((0, 0), lines, font=font, align="center")
+            if right - left <= max_width and bottom - top <= max_height:
+                best = (lines, font)
+                break
+    return best
 
 
 def _logo_path() -> Path:
@@ -298,14 +366,14 @@ def render(state: dict):
         left, top, right, bottom = (v * k for v in button.rect)
         fill, outline, text = _button_colours(button)
         draw.rounded_rectangle((left, top, right, bottom), radius=16 * k, fill=fill, outline=outline, width=2 * k)
-        font = _fit(draw, button.label, 30 * k, right - left - 24 * k)
-        width = draw.textlength(button.label, font=font)
-        box = draw.textbbox((0, 0), button.label, font=font)
-        draw.text(
-            ((left + right - width) / 2, (top + bottom - (box[3] + box[1])) / 2),
-            button.label,
+        label, font = _wrap(draw, button.label, 30 * k, right - left - 24 * k, bottom - top - 12 * k)
+        box = draw.multiline_textbbox((0, 0), label, font=font, align="center")
+        draw.multiline_text(
+            ((left + right - (box[2] + box[0])) / 2, (top + bottom - (box[3] + box[1])) / 2),
+            label,
             font=font,
             fill=text,
+            align="center",
         )
     return image.resize((WIDTH, HEIGHT), Image.LANCZOS)
 
@@ -440,13 +508,15 @@ class GazeMarker:
 class Dashboard:
     """The dashboard overlay. ``emit`` sends a message to the app."""
 
-    def __init__(self, openvr, emit, icon_path: str = "", read_sample=None):
+    def __init__(self, openvr, emit, icon_path: str = "", read_sample=None, clock=time.monotonic):
         self.openvr = openvr
         self.emit = emit
         self.overlay = openvr.VROverlay()
         self.state: dict = {}
         self.marker: GazeMarker | None = None
         self._read_sample = read_sample
+        self.clock = clock
+        self._recenter_at: float | None = None  # when a pressed Recenter goes to the app
         self._drawn: dict | None = None
         self._event = openvr.VREvent_t()
         self.handle, thumbnail = self.overlay.createDashboardOverlay(OVERLAY_KEY, OVERLAY_NAME)
@@ -474,7 +544,7 @@ class Dashboard:
         self.state = state if isinstance(state, dict) else {}
 
     def _view(self) -> dict:
-        return {**self.state, "marker": self.marker_on}
+        return {**self.state, "marker": self.marker_on, "recentering": self._recenter_at is not None}
 
     def poll(self) -> None:
         """Handle clicks, move the gaze marker and redraw if what is shown changed.
@@ -491,8 +561,16 @@ class Dashboard:
                     continue
                 if button.name == "gaze_marker":
                     self._set_marker(bool(button.value))
+                elif button.name == "recenter":
+                    if self._recenter_at is None:
+                        self._recenter_at = self.clock() + RECENTER_DELAY_S
                 else:
+                    if button.name in ("recalibrate", "refine"):
+                        self._recenter_at = None  # the eyes are about to follow its dots
                     self.emit(action_for(button, view))
+        if self._recenter_at is not None and self.clock() >= self._recenter_at:
+            self._recenter_at = None
+            self.emit({"type": "action", "name": "recenter"})
         if self.marker is not None:
             self.marker.update()
         view = self._view()

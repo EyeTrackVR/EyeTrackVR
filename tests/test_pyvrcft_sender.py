@@ -10,6 +10,7 @@ from eye import EyeId
 from osc.osc_message import OSCMessage, OSCMessageType
 from osc.pyvrcft_sender import PyVRCFTSender, dilation_to_mm, lid_to_unified
 from pyvrcft import FACE_V1_KEYS, UnifiedTrackingData, VRCFTClient, compute_outputs
+from pyvrcft.avatar import AvatarInfo, AvatarParameter
 from tests import EyeInfoMock
 from tests.osc_helpers import wire
 
@@ -76,6 +77,82 @@ def test_normal_open_is_fully_open_and_wide_drives_eyewide(sender):
     assert sent[V2 + "EyeOpenLeft"] == [pytest.approx(1.0)] and sent[V2 + "EyeWideLeft"] == [0.0]
     assert sent[V2 + "EyeOpenRight"] == [pytest.approx(1.0)] and sent[V2 + "EyeWideRight"] == [pytest.approx(1.0)]
     assert sent[V2 + "EyeLidLeft"] == [pytest.approx(0.75)]  # what the classic v2 mode would send
+
+
+def test_widen_reaches_every_eye_widen_param_the_avatar_declares():
+    """Tracker lid -> wire on a resolved avatar: the per-eye v2 shapes, VRCFT's current
+    both-eye legacy names (EyeWiden, EyeLidExpanded*) and the older ones."""
+    expected = {
+        "FT/v2/EyeWideLeft": 1.0,
+        "FT/v2/EyeWideRight": 0.5,
+        "EyeWiden": 0.75,
+        "EyesWiden": 1.0,
+        "EyeLidExpanded": 0.95,
+        "CombinedEyeLidExpanded": 0.95,
+        "EyeLidExpandedSqueeze": 0.95,
+    }
+    sender = PyVRCFTSender()
+    sender.client = VRCFTClient(use_oscquery=False)
+    sender.client.avatar = AvatarInfo(
+        parameters=[AvatarParameter(n.rsplit("/", 1)[-1], "/avatar/parameters/" + n, float) for n in expected]
+    )
+    sender.output_osc_info(_eye(EyeId.LEFT, 0.95), BOTH, NOT_INVERTED)
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.85), BOTH, NOT_INVERTED)
+    sent = wire(sender.client)
+    assert {n: sent["/avatar/parameters/" + n][0] for n in expected} == pytest.approx(expected)
+
+
+# Tracker (lid, squeeze) -> what one eye's legacy bit params show: LidExpanded bits
+# 1/2/4 as 0..7, LidExpandedSqueeze bits, WidenToggle, SqueezeToggle.
+RELAXED = (0.75, 0.0)
+LEGACY_LID_POSES = [
+    (RELAXED, (7, 7, False, False)),
+    ((0.85, 0.0), (4, 4, True, False)),  # half widened
+    ((0.95, 0.0), (7, 7, True, False)),
+    ((0.0, 0.0), (0, 0, False, False)),
+    ((0.0, 1.0), (0, 7, False, True)),  # squeezed shut
+    ((0.75, 1.0), (7, 7, False, False)),  # squinting with the lid open
+    ((0.375, 1.0), (4, 4, False, False)),
+]
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["native-off", "native-on"])
+@pytest.mark.parametrize("prefix", ["", "FT/"])
+def test_legacy_binary_lids_and_toggles(prefix, native):
+    """The bits carry the widen, squeeze or openness at full resolution and the toggles
+    say which (VRCFT 5.x). Accumulated wire state, since only changes are sent."""
+    lids = [f"{eye}LidExpanded{sq}" for eye in ("LeftEye", "RightEye", "CombinedEye") for sq in ("", "Squeeze")]
+    names = [f"{lid}{bit}" for lid in lids for bit in (1, 2, 4)]
+    names += [f"{eye}{kind}Toggle" for eye in ("LeftEye", "RightEye", "Eyes") for kind in ("Widen", "Squeeze")]
+    root = "/avatar/parameters/" + prefix
+    sender = PyVRCFTSender()
+    sender.client = VRCFTClient(use_oscquery=False)
+    sender.client.avatar = AvatarInfo(parameters=[AvatarParameter(n, root + n, bool) for n in names])
+    sender.client._dispatch("/avatar/avatarfullfacetracking", [native])
+    state = {}
+
+    def pose(left, right):
+        for eye_id, (lid, squeeze) in ((EyeId.LEFT, left), (EyeId.RIGHT, right)):
+            sender.output_osc_info(_eye(eye_id, lid, squeeze=squeeze), BOTH, NOT_INVERTED)
+        state.update(wire(sender.client))
+
+    def shown(lid, eyes):
+        expanded, squeeze = (
+            sum(b * state[f"{root}{lid}LidExpanded{s}{b}"][0] for b in (1, 2, 4)) for s in ("", "Squeeze")
+        )
+        return expanded, squeeze, state[f"{root}{eyes}WidenToggle"][0], state[f"{root}{eyes}SqueezeToggle"][0]
+
+    for values, expected in LEGACY_LID_POSES:
+        pose(values, RELAXED)
+        assert shown("LeftEye", "LeftEye") == expected, values
+        assert shown("RightEye", "RightEye") == (7, 7, False, False)
+        pose(RELAXED, values)
+        assert shown("RightEye", "RightEye") == expected, values
+        pose(values, values)
+        assert shown("CombinedEye", "Eyes") == expected, values
+    pose((0.95, 0.0), (0.0, 0.0))  # one wide, one closed: VRCFT's both-eye toggle stays off
+    assert shown("CombinedEye", "Eyes") == (4, 4, False, False)
+    assert (FACE in state) == native
 
 
 def test_single_eye_drives_both_eyes(sender):

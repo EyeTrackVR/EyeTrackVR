@@ -620,7 +620,7 @@ def test_setup_runs_only_the_steps_that_are_missing(tool, tmp_path):
     steps = []
     state = {"installed": False}
 
-    def install(tool_dir, msi):
+    def install(tool_dir, msi, disabled=""):
         assert msi is None  # Quad-Views-Foveated is installed here
         state["installed"] = True
         return True
@@ -635,6 +635,7 @@ def test_setup_runs_only_the_steps_that_are_missing(tool, tmp_path):
             present=lambda: present,
             steamvr_running=lambda: steamvr,
             quad_views_installed=lambda: True,
+            quad_views_disabled=lambda: "",
             download_quad_views=lambda: pytest.fail("must not download"),
             steamvr_installed=lambda: True,
         )
@@ -660,7 +661,7 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
     calls, steps = [], []
     state = {"system": False, "qv": False}
 
-    def install(tool_dir, msi):
+    def install(tool_dir, msi, disabled=""):
         calls.append((tool_dir, msi))
         state["system"] |= tool_dir is not None
         state["qv"] |= msi is not None
@@ -676,6 +677,7 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
             present=lambda: False,
             steamvr_running=lambda: False,
             quad_views_installed=lambda: state["qv"],
+            quad_views_disabled=lambda: "",
             download_quad_views=download_quad_views,
             steamvr_installed=lambda: True,
         )
@@ -723,6 +725,54 @@ def test_quad_views_detection_and_download(tmp_path, monkeypatch):
     assert r'msiexec.exe /i "C:\a b\q.msi" /qn' in quad_views.install_command(Path(r"C:\a b\q.msi"))
     with pytest.raises(ValueError):
         quad_views.install_command(Path(r"C:\a&b\q.msi"))
+
+
+@pytest.mark.parametrize("works", (True, False))
+def test_setup_switches_a_disabled_quad_views_layer_on(tmp_path, works):
+    """The MSI succeeds without enabling a layer that was switched off."""
+    manifest = r"C:\Program Files\OpenXR-Quad-Views-Foveated\openxr-api-layer.json"
+    installs, state = [], {"qv": False}
+
+    def install(tool_dir, msi, disabled):
+        installs.append((tool_dir, msi, disabled))
+        state["qv"] = works
+        return True
+
+    c, _ = make(tmp_path / "missing", steamvr_installed=False)
+
+    def run():
+        return dfr_setup.run(
+            c,
+            install=install,
+            quad_views_installed=lambda: state["qv"],
+            quad_views_disabled=lambda: manifest,
+            download_quad_views=lambda: pytest.fail("it is installed already"),
+            steamvr_installed=lambda: False,
+        )
+
+    if works:
+        assert run() == ""
+    else:
+        with pytest.raises(dfr_setup.SetupError):  # the Windows prompt was declined
+            run()
+    assert installs == [(None, None, manifest)]
+
+
+def test_the_elevated_step_enables_only_the_quad_views_layer(monkeypatch):
+    from ovr import quad_views
+
+    manifest = r"C:\Program Files\OpenXR-Quad-Views-Foveated\openxr-api-layer.json"
+    there = lambda path: True  # noqa: E731
+    assert quad_views.disabled_manifest({r"C:\x\other.json": 1, manifest: 1}, exists=there) == manifest
+    assert quad_views.disabled_manifest({manifest: 0}, exists=there) == ""
+    assert quad_views.disabled_manifest({manifest: 1}, exists=lambda path: False) == ""
+    ran = []
+    monkeypatch.setattr(dfr, "run_elevated", lambda parameters, timeout_ms: ran.append(parameters))
+    assert dfr_setup.install_elevated(None, None, manifest)
+    key = r"HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit"
+    assert ran == [f'/d /s /c "(reg.exe add "{key}" /v "{manifest}" /t REG_DWORD /d 0 /f /reg:64)"']
+    with pytest.raises(ValueError):
+        quad_views.enable_command(r"C:\a&b\openxr-api-layer.json")
 
 
 def test_release_builds_leave_out_the_debug_view(tool, monkeypatch):
@@ -1105,7 +1155,7 @@ def test_setup_without_steamvr_installs_quad_views_only(tmp_path):
     steps, installs = [], []
     state = {"qv": False, "works": True}
 
-    def install(tool_dir, msi):
+    def install(tool_dir, msi, disabled=""):
         installs.append((tool_dir, msi))
         state["qv"] = state["works"]
         return True
@@ -1120,6 +1170,7 @@ def test_setup_without_steamvr_installs_quad_views_only(tmp_path):
             present=lambda: False,
             steamvr_running=lambda: False,
             quad_views_installed=lambda: state["qv"],
+            quad_views_disabled=lambda: "",
             download_quad_views=download_quad_views,
             steamvr_installed=lambda: False,
         )

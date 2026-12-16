@@ -69,6 +69,19 @@ def installed(layers=None, exists=os.path.isfile) -> bool:
     return any(path.lower().endswith(MANIFEST_SUFFIX) and value == 0 and exists(path) for path, value in layers.items())
 
 
+def disabled_manifest(layers=None, exists=os.path.isfile) -> str:
+    """The manifest of a Quad-Views-Foveated that is on disk but whose layer was switched off
+    (SteamVR's settings and layer tools can do that), or "". Running the MSI again reports
+    success and leaves it off, so Set up switches it on itself (enable_command)."""
+    if layers is None:
+        if sys.platform != "win32":
+            return ""
+        layers = _registered_layers()
+    if installed(layers, exists):
+        return ""
+    return next((path for path in layers if path.lower().endswith(MANIFEST_SUFFIX) and exists(path)), "")
+
+
 SETTINGS_MARKER = "# Written by EyeTrackVR"
 SETTINGS = f"""{SETTINGS_MARKER}. Delete this file to use Quad-Views-Foveated's defaults.
 # A larger sharp area, so small gaze errors don't show at its edge.
@@ -154,3 +167,11 @@ def install_command(msi: Path) -> str:
     if any(c in source for c in '"%^&|<>'):
         raise ValueError(f"unsupported character in {source!r}")
     return f'start "" /wait msiexec.exe /i "{source}" /qn /norestart'
+
+
+def enable_command(manifest: str) -> str:
+    """The cmd.exe command that switches the layer of ``manifest`` on again. Other layers are
+    left alone. Raises ValueError for a path cmd could misread."""
+    if any(c in manifest for c in '"%^&|<>'):
+        raise ValueError(f"unsupported character in {manifest!r}")
+    return f'reg.exe add "HKLM\\{REGISTRY_KEY}" /v "{manifest}" /t REG_DWORD /d 0 /f /reg:64'

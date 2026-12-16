@@ -33,7 +33,7 @@ from utils.misc_utils import PlaySound, SND_FILENAME, SND_ASYNC, resource_path
 from utils.eye_falloff import velocity_falloff
 from utils.logging_utils import TrackingLogger
 import math
-from calibration_state import recenter_armed, recenter_done, recenter_lock, var
+from calibration_state import RECENTER_MAX_WAIT_S, recenter_armed, recenter_done, recenter_lock, var
 from overlay_calibration import _mark_next_classic_calibration_active, center_overlay_calibrate
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,6 @@ _KP_WINDOW = 15
 # Cap dt at 1s to keep a long pause (tab switch, breakpoint, etc.) from
 # producing a single divide-by-tiny-dt that pollutes the rolling average.
 _MAX_DT = 1.0
-_RECENTER_MAX_WAIT_S = 1.0
 
 
 def _update_eye_velocity(eye_id, out_x, out_y, now):
@@ -208,8 +207,9 @@ class cal:
             # Time-based gate (previously a 10-frame counter tuned for ~50 fps
             # = 0.2s). Frame-count gates skew with capture rate.
             now = time.perf_counter()
-            if self._recenter_armed_at is None:
+            if self._recenter_armed_at is None or self._recenter_id != var.recenter_id:
                 self._recenter_armed_at = now
+                self._recenter_id = var.recenter_id
                 with recenter_lock:
                     recenter_armed.add(self.eye_id)
                     recenter_done.discard(self.eye_id)
@@ -234,7 +234,7 @@ class cal:
                 with recenter_lock:
                     clear = (
                         recenter_armed | expected
-                    ) <= recenter_done or now - self._recenter_armed_at >= _RECENTER_MAX_WAIT_S
+                    ) <= recenter_done or now - self._recenter_armed_at >= RECENTER_MAX_WAIT_S
                     if clear:
                         recenter_armed.clear()
                         recenter_done.clear()

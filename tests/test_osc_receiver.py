@@ -261,3 +261,34 @@ def test_messages_with_any_argument_count_reach_listeners(args, data):
     receiver.listeners = {"/x": [received.append]}
     receiver.handle_osc_message("/x", *args)
     assert [m.data for m in received] == [data]
+
+
+def test_receiving_is_on_for_new_configs_only():
+    assert EyeTrackSettingsConfig().gui_ROSC is True
+    assert EyeTrackSettingsConfig(**{"gui_ROSC": False}).gui_ROSC is False  # saved before
+
+
+def test_toggles_saved_in_an_avatar_do_not_press_anything(receiver_config, monkeypatch):
+    from osc import osc
+
+    now = [100.0]
+    monkeypatch.setattr(osc.time, "monotonic", lambda: now[0])
+    got = []
+    receiver = OSCReceiver.__new__(OSCReceiver)
+    receiver._avatar_changed_at = -float("inf")
+    receiver.listeners = {
+        address: [lambda message, address=address: got.append((address, message.data))]
+        for address in ("/recalibrate", osc.AVATAR_CHANGE_ADDRESS, osc.FULL_FACE_ADDRESS)
+    }
+    receiver.handle_osc_message("/recalibrate", True)  # no avatar change seen: a press
+    receiver.handle_osc_message(osc.AVATAR_CHANGE_ADDRESS, "avtr_1")
+    receiver.handle_osc_message(osc.FULL_FACE_ADDRESS, True)
+    receiver.handle_osc_message("/recalibrate", True)  # the avatar's saved value
+    now[0] += osc.AVATAR_LOAD_S
+    receiver.handle_osc_message("/recalibrate", True)
+    assert got == [
+        ("/recalibrate", True),
+        (osc.AVATAR_CHANGE_ADDRESS, "avtr_1"),
+        (osc.FULL_FACE_ADDRESS, True),
+        ("/recalibrate", True),
+    ]

@@ -3,6 +3,8 @@ import logging
 import cv2
 import numpy as np
 
+from utils.next_view import crop_frame
+
 logger = logging.getLogger(__name__)
 
 
@@ -74,12 +76,19 @@ def quarter_turn(angle) -> int:
         return 0
 
 
-def eye_frame(frame, setup_mode: str, left: bool, angle):
+def eye_frame(frame, setup_mode: str, left: bool, angle, view=None):
     """This eye's camera picture as NEXT sees it: its half of a Bigscreen frame
     (one camera, both eyes side by side), turned upright by the camera's
-    rotation in quarter turns. No ROI: NEXT always gets the whole picture."""
+    rotation in quarter turns. No ROI: NEXT gets the whole picture, unless the
+    optional crop or flips are on (``view``, see utils.next_view)."""
     if setup_mode == "bigscreen":
         mid = frame.shape[1] // 2
         frame = frame[:, :mid] if left else frame[:, mid:]
+    if view is not None:
+        frame = crop_frame(frame, view.crop)
     turn = _QUARTER_TURNS.get(quarter_turn(angle))
-    return cv2.rotate(frame, turn) if turn is not None else frame
+    if turn is not None:
+        frame = cv2.rotate(frame, turn)
+    if view is not None and (view.flip_h or view.flip_v):
+        frame = cv2.flip(frame, -1 if view.flip_h and view.flip_v else int(view.flip_h))
+    return frame

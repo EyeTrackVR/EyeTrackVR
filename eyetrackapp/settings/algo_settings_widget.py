@@ -42,6 +42,7 @@ from settings.modules.advanced_tracking_algo_settings_module import (
     AdvancedTrackingAlgoSettingsModule,
 )
 from settings.modules.blink_algo_module import BlinkAlgoSettingsModule
+from settings.modules.next_crop_module import NextCropModule
 from settings.modules.tracking_algorithm_module import TrackingAlgorithmModule
 from ui_theme import color
 from utils import gaze_preview
@@ -55,6 +56,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         settings_modules = [
             TrackingAlgorithmModule,
             BlinkAlgoSettingsModule,
+            NextCropModule,
             AdvancedTrackingAlgoSettingsModule,
         ]
         super().__init__(widget_id, main_config, settings_modules)
@@ -67,7 +69,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         self._preview_btn_text: tk.StringVar | None = None
 
     def advanced_module_types(self) -> tuple:
-        return (AdvancedTrackingAlgoSettingsModule,)
+        return (AdvancedTrackingAlgoSettingsModule, NextCropModule)
 
     def build(self, parent, eye_widgets=None, dpi_scale=1.0) -> ttk.Frame:
         # Sort so Left Eye always appears first (left column).
@@ -79,18 +81,15 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         self._preview_dim = round(120 * dpi_scale)
 
         self.frame = ttk.Frame(parent)
+        self._crop_module = next(m for m in self.initialized_modules if isinstance(m, NextCropModule))
+        self._crop_module.eye_widgets = self._eye_widgets
+        self._crop_module.dpi_scale = dpi_scale
         self._build_module_sections()
 
         if self._eye_widgets:
             self._build_eye_preview_section()
 
-        # The Advanced button goes last, below the eye previews (the base class
-        # packs it before they exist).
-        if self._advanced_toggle_row is not None:
-            self._advanced_toggle_row.pack_forget()
-            self._advanced_toggle_row.pack(fill="x", padx=8, pady=(2, 0))
-
-        # After the reorder: the Blink box remembers what follows it.
+        # After the previews: the Blink box remembers what follows it.
         self._wire_blink_visibility()
 
         return self.frame
@@ -200,7 +199,9 @@ class AlgoSettingsWidget(BaseSettingsWidget):
 
     def render_tick(self):
         super().render_tick()  # throttled settings validation (0.2 s)
-        self._update_eye_previews()
+        if self.frame.winfo_viewable():
+            self._update_eye_previews()
+        self._crop_module.render_tick()
         self._sync_gaze_preview_button()
 
     def _update_eye_previews(self):

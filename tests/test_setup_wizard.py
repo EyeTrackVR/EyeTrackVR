@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import psvr2_toolkit
 import setup_wizard as sw
 from config import EyeTrackConfig
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE
@@ -205,6 +206,12 @@ def test_proposed_assignment_bigscreen_prefers_the_headset_camera():
     only = [_src("USB Camera", "uvc:USB Camera@a")]
     assert sw.proposed_assignment("bigscreen", only) == sw.Assignment("uvc:USB Camera@a", "uvc:USB Camera@a", False)
     assert sw.proposed_assignment("bigscreen", sources[:1] + [_src("Other", "uvc:Other@c")]).left is None
+
+
+def test_proposed_assignment_psvr_takes_the_toolkit_then_any_dual_camera():
+    camera, toolkit = _src("USB Camera", "uvc:USB Camera@a"), _src(psvr2_toolkit.LABEL, psvr2_toolkit.SOURCE)
+    assert sw.proposed_assignment("psvr", [camera, toolkit]) == sw.Assignment("psvr2://", "psvr2://", True)
+    assert sw.proposed_assignment("psvr", [camera]) == sw.Assignment("uvc:USB Camera@a", "uvc:USB Camera@a", False)
 
 
 def test_proposed_assignment_etvr():
@@ -420,6 +427,14 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
 
     adapter.mark_done()
     assert config.settings.gui_setup_wizard_done is True
+    assert ("apply_camera_inputs", "psvr2://", "psvr2://") not in app.calls
+
+    # PSVR2 picked and the rest of the setup skipped: its own cameras, not the old address.
+    monkeypatch.setattr(psvr2_toolkit, "supported", lambda: True)
+    config.settings.gui_setup_mode = "bigscreen"  # on_mode_change does this in the app
+    config.left_eye.capture_source = "http://127.0.0.1/"
+    adapter.mark_done()
+    assert app.calls[-1] == ("apply_camera_inputs", "psvr2://", "psvr2://")
 
 
 def test_adapter_reads_one_picture_and_removes_its_tap():
@@ -811,6 +826,79 @@ def test_psvr_uses_one_camera_like_the_bigscreen(tk_root):
     w.close()
 
 
+PSVR2_SCAN = {"USB Camera": "uvc:USB Camera@a", psvr2_toolkit.LABEL: psvr2_toolkit.SOURCE}
+
+
+@pytest.fixture
+def on_windows(monkeypatch):
+    monkeypatch.setattr(psvr2_toolkit, "supported", lambda: True)
+
+
+def _psvr_cameras(root, headset="psvr", **adapter_kw):
+    fake = FakeAdapter(**adapter_kw)
+    w = sw.SetupWizard(root, fake)
+    w.next()  # language
+    w.mode_var.set(headset)
+    w.next()
+    return fake, w
+
+
+@pytest.mark.parametrize("saved", [None, "http://127.0.0.1/", LEFT_URL])
+def test_psvr2_is_filled_in_without_waiting_for_the_scan(tk_root, on_windows, saved):
+    fake, w = _psvr_cameras(tk_root, sources=(saved, saved))
+    assert psvr2_toolkit.LABEL in _text(w.cam_intro)
+    fake.scans[0](PSVR2_SCAN, False)
+    assert w.left_var.get() == psvr2_toolkit.LABEL and not _disabled(w.next_btn)
+    assert w.left_combo.cget("values")[0] == psvr2_toolkit.LABEL
+    fake.scans[0](PSVR2_SCAN, True)
+    assert _text(w.cam_status) == sw.tr("wizard.cameras_found", count=1)  # the USB camera
+    w.next()
+    assert fake.calls[-1] == ("apply_sources", psvr2_toolkit.SOURCE, psvr2_toolkit.SOURCE)
+    w.next()  # foveated rendering
+    assert sw.tr("wizard.done_camera", camera=psvr2_toolkit.LABEL) in _text(w.done_summary)
+    w.close()
+
+
+def test_a_chosen_camera_is_kept_for_psvr2(tk_root, on_windows):
+    fake, w = _psvr_cameras(tk_root, sources=("uvc:USB Camera@a",) * 2)
+    fake.scans[0](PSVR2_SCAN, True)
+    assert w.left_var.get() == "USB Camera"
+    assert psvr2_toolkit.LABEL in w.left_combo.cget("values")
+    w.close()
+
+    # Picked while the scan still runs.
+    fake, w = _psvr_cameras(tk_root)
+    fake.scans[0](PSVR2_SCAN, False)
+    w.left_var.set("USB Camera")
+    fake.scans[0](PSVR2_SCAN, True)
+    assert w.left_var.get() == "USB Camera"
+    w.close()
+
+
+@pytest.mark.parametrize("headset", ["bigscreen", "etvr"])
+def test_other_headsets_never_see_the_psvr2_entry(tk_root, on_windows, headset):
+    # Also after a PSVR2 was set up before.
+    fake, w = _psvr_cameras(tk_root, headset, sources=(psvr2_toolkit.SOURCE,) * 2)
+    assert (w.left_var.get(), w.right_var.get()) == ("", "")
+    fake.scans[0]({psvr2_toolkit.LABEL: psvr2_toolkit.SOURCE}, True)
+    assert w.left_combo.cget("values") == (sw.tr("wizard.cameras_not_used"),)
+    assert w.left_var.get() == "" and _disabled(w.next_btn)
+    assert _text(w.cam_status) == sw.tr("wizard.cameras_none_found")
+    w.close()
+
+
+def test_changing_the_headset_from_psvr2_to_bigscreen_looks_again(tk_root, on_windows):
+    fake, w = _psvr_cameras(tk_root)
+    fake.scans[0](PSVR2_SCAN, True)
+    w.back()
+    w.mode_var.set("bigscreen")
+    w.next()
+    assert len(fake.scans) == 2 and w.left_var.get() == ""
+    fake.scans[1](PSVR2_SCAN, True)
+    assert w.left_var.get() == "USB Camera"
+    w.close()
+
+
 def test_one_eye_only_can_move_on(tk_root):
     fake, w = _wizard_on_cameras(tk_root)
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
@@ -879,10 +967,26 @@ def test_switching_headset_on_the_way_back(tk_root):
 
 
 @pytest.mark.parametrize(
-    "angle, choice", [(0, 0), (90, 90), (180.0, 180), (270, 270), (360, 0), (-90, 270), (45, None), ("x", None)]
+    "angle, counter_clockwise, clockwise",
+    [
+        (0, 90, 270),
+        (90, 180, 0),
+        (180.0, 270, 90),
+        (270, 0, 180),
+        (360, 90, 270),
+        (-90, 0, 180),
+        # In between (the Tracking page slider): to the nearest quarter turn that way.
+        (45, 90, 0),
+        (300, 0, 270),
+        (0.5, 90, 0),
+        ("x", 90, 270),
+        (None, 90, 270),
+        (float("nan"), 90, 270),
+    ],
 )
-def test_rotation_choice(angle, choice):
-    assert sw.rotation_choice(angle) == choice
+def test_next_rotation(angle, counter_clockwise, clockwise):
+    assert sw.next_rotation(angle, clockwise=False) == counter_clockwise
+    assert sw.next_rotation(angle, clockwise=True) == clockwise
 
 
 def test_preview_turns_the_picture_like_the_tracker():
@@ -891,7 +995,7 @@ def test_preview_turns_the_picture_like_the_tracker():
     # A wide picture with a white mark in its top-left corner.
     image = np.zeros((40, 80, 3), dtype=np.uint8)
     image[:4, :4] = 255
-    for degrees in sw.ROTATIONS:
+    for degrees in (0, 90, 180, 270):
         shown = sw.preview_image(image, "etvr", "left", degrees, 80)
         # The tracker's own turn (eye_processor: cv2.getRotationMatrix2D, counter-clockwise).
         turned = np.rot90(image, k=degrees // 90)
@@ -917,14 +1021,24 @@ def test_rotation_step_sets_each_eye_and_shows_live_pictures(tk_root):
     w = sw.SetupWizard(tk_root, fake)
     w.show_step(sw.STEP_ROTATE)
     assert _text(w.rotate_previews["left"]) == sw.tr("wizard.rotate_waiting")
-    accent = {
-        side: [d for d, b in w.rotate_buttons[side].items() if b.cget("style") == "Accent.TButton"] for side in sw.SIDES
-    }
-    assert accent == {"left": [0], "right": []}
+    # Two buttons an eye, in one row: a quarter turn each way, as arrows.
+    for side in sw.SIDES:
+        assert list(w.rotate_buttons[side]) == ["ccw", "cw"]
+        assert all(str(b.cget("image")) and b.grid_info()["row"] == 0 for b in w.rotate_buttons[side].values())
+    assert str(w.rotate_buttons["left"]["ccw"].cget("image")) != str(w.rotate_buttons["left"]["cw"].cget("image"))
 
-    w.rotate_buttons["left"][270].invoke()
+    # The rotation counts counter-clockwise: clockwise lowers it, and it wraps.
+    w.rotate_buttons["left"]["cw"].invoke()
     assert fake.calls[-1] == ("set_rotation", "left", 270)
-    assert [d for d, b in w.rotate_buttons["left"].items() if b.cget("style") == "Accent.TButton"] == [270]
+    w.rotate_buttons["left"]["cw"].invoke()
+    assert fake.calls[-1] == ("set_rotation", "left", 180)
+    for _ in range(2):
+        w.rotate_buttons["left"]["ccw"].invoke()
+    assert fake.calls[-1] == ("set_rotation", "left", 0)
+    # From an angle in between, to the nearest quarter turn that way.
+    w.rotate_buttons["right"]["ccw"].invoke()
+    assert fake.calls[-1] == ("set_rotation", "right", 90)
+    assert fake.configs["left"].rotation_angle == 0  # each eye on its own
 
     # One picture request per eye at a time; each answer asks for the next.
     assert [side for side, _cb in fake.picture_requests] == ["left", "right"]
@@ -947,6 +1061,53 @@ def test_rotation_step_sets_each_eye_and_shows_live_pictures(tk_root):
     fake.picture_requests[-1][1](np.zeros((4, 4, 3), dtype=np.uint8))  # late: ignored
 
 
+def test_rotation_pictures_shrink_so_the_turn_buttons_stay_in_view(tk_root):
+    import tkinter as tk
+
+    top = tk.Toplevel(tk_root)  # stands in for the main window
+    fake = FakeAdapter(sources=("COM3", "COM4"))
+    fake.states.update(left="connecting", right="connecting")
+    w = sw.SetupWizard(top, fake)
+    w.frame.pack(fill="both", expand=True)
+    w.show_step(sw.STEP_ROTATE)
+    page = w.pages[sw.STEP_ROTATE]
+    button = w.rotate_buttons["left"]["cw"]
+
+    def resize(height):
+        top.geometry(f"760x{height}")
+        top.update()
+        w._fit_previews()  # the picture poll's call
+        top.update()
+
+    def buttons_in_view():
+        return button.winfo_rooty() + button.winfo_height() <= page.winfo_rooty() + page.winfo_height()
+
+    resize(900)
+    assert w._preview_box == sw._PREVIEW_BOX and buttons_in_view()
+    exact = 900 - (page.winfo_height() - page.winfo_reqheight())  # the page fits to the pixel
+
+    resize(exact - 30)
+    assert w._preview_box == sw._PREVIEW_BOX - 30 and buttons_in_view()
+    assert w.rotate_holders["left"].winfo_height() == sw._PREVIEW_BOX - 30
+    w._fit_previews()
+    assert w._preview_box == sw._PREVIEW_BOX - 30  # settled
+    # The live picture follows the smaller square.
+    fake.picture_requests[0][1](np.zeros((40, 80, 3), dtype=np.uint8))
+    assert w.rotate_previews["left"].image.width() == sw._PREVIEW_BOX - 30
+
+    resize(exact - 300)  # no smaller than this, whatever the window
+    assert w._preview_box == sw._PREVIEW_MIN_BOX
+    resize(900)
+    assert w._preview_box == sw._PREVIEW_BOX and buttons_in_view()
+
+    # No camera to show: nothing to fit.
+    fake.states.update(left="none", right="none")
+    w.show_step(sw.STEP_ROTATE)
+    resize(exact - 30)
+    assert w._preview_box == sw._PREVIEW_BOX
+    w.close()
+
+
 def test_skip_marks_done_on_every_step(tk_root):
     for step in range(sw.STEP_COUNT):
         fake = FakeAdapter()
@@ -962,7 +1123,7 @@ def test_skip_marks_done_on_every_step(tk_root):
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
     w.rescan()
     w.back()
-    w.set_rotation("left", 90)
+    w.turn("left", clockwise=True)
     w._rebuild()
     w.pause()
     w.resume()
@@ -1361,3 +1522,16 @@ def test_adapter_ticks_automatic_dfr_only_on_the_first_run(monkeypatch):
     assert adapter.dfr_auto_enable() is False  # someone re-running setup keeps their setting
     adapter.set_dfr_auto_enable(True)
     assert config.settings.gui_dfr_auto_enable is True and adapter.dfr_auto_enable() is True
+
+
+def test_confetti_only_on_arriving_at_the_end(tk_root, monkeypatch):
+    w = sw.SetupWizard(tk_root, FakeAdapter())
+    bursts = []
+    monkeypatch.setattr(w._confetti, "burst", lambda: bursts.append(w.step))
+    w.show_step(sw.STEP_FOVEATION)
+    assert bursts == []
+    w.next()
+    assert bursts == [sw.STEP_DONE]
+    w.pause()
+    w.resume()  # back from another page: the same step, no second party
+    assert bursts == [sw.STEP_DONE]

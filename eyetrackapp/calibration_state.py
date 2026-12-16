@@ -44,6 +44,12 @@ class var:
     left_calib = False
     right_calib = False
     completed_3d_calib = 0
+    # Counts recenter requests (request_recenter), so an eye can tell a new one
+    # from one it stopped seeing frames in the middle of.
+    recenter_id = 0
+    # (request, gaze): the model-space gaze that request made the centre, when
+    # both eyes read one shared NEXT pass. None once a calibration outdates it.
+    recenter_gaze = None
 
 
 OVERLAY_RUN_SMARTCAL = "smartcal"
@@ -83,9 +89,43 @@ def overlay_keep_going() -> bool:
     return var.overlay_active and not var.overlay_stop_requested
 
 
+# Recentering. settings.gui_recenter_eyes is the one request both eyes see.
+# Each eye takes its centre from the frames of a short hold, adds itself to
+# recenter_done, and the last one clears the flag: NEXT in
+# next_processing._next_recenter (in memory), the pupil trackers in
+# osc_calibrate_filter.cal_osc (saved to the camera config). recenter_armed is
+# the latter's: the eyes that have started.
 recenter_lock = threading.Lock()
 recenter_armed: set = set()
 recenter_done: set = set()
+# An eye that finished waits this long, from its first frame, for the other.
+RECENTER_MAX_WAIT_S = 1.0
+# A request is dropped after this, whatever the eyes did: without frames nothing
+# else would clear it, and it would recenter on wherever the eyes happened to
+# point when the camera came back.
+RECENTER_REQUEST_S = 1.5
+
+
+def request_recenter(settings) -> None:
+    """Recenter both eyes once. A call while a request is under way belongs to
+    it: the OSC trigger calls once per eye."""
+    with recenter_lock:
+        if settings.gui_recenter_eyes:
+            return
+        recenter_armed.clear()
+        recenter_done.clear()
+        var.recenter_id += 1
+        request = var.recenter_id
+        settings.gui_recenter_eyes = True
+    timer = threading.Timer(RECENTER_REQUEST_S, _expire_recenter, (settings, request))
+    timer.daemon = True
+    timer.start()
+
+
+def _expire_recenter(settings, request: int) -> None:
+    with recenter_lock:
+        if var.recenter_id == request:
+            settings.gui_recenter_eyes = False
 
 
 def recenter_in_progress() -> bool:

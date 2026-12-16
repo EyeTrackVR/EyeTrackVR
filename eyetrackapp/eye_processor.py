@@ -150,9 +150,11 @@ class EyeProcessor(NextProcessingMixin):
         # Time-based, not a frame count: frame counts skew with capture rate.
         self._recenter_delay_s = 0.2
         self._recenter_armed_at = None  # perf_counter when recenter was requested
-        # NEXT-model recenter: a fixed, in-memory gaze offset applied to the raw
-        # NEXT output so the recenter button can zero it without calibration and
-        # without persisting anything to disk.
+        self._recenter_id = 0  # calibration_state.var.recenter_id it was requested as
+        # NEXT-model recenter: a fixed, in-memory gaze offset applied to the
+        # calibrated NEXT output so the recenter button can zero it without a
+        # calibration and without persisting anything to disk. A new Smart Calib
+        # drops it (next_processing._next_recenter).
         self._next_recenter_offset_x = 0.0
         self._next_recenter_offset_y = 0.0
         self._next_recenter_armed_at = None  # perf_counter when NEXT recenter was requested

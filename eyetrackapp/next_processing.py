@@ -9,8 +9,10 @@ import logging
 import time
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
+from calibration_state import RECENTER_MAX_WAIT_S, recenter_done, recenter_lock, var
 from config import DEFAULT_LID_CLOSE_THRESHOLD, DEFAULT_LID_WIDEN_THRESHOLD, EyeTrackSettingsConfig
 from eye import EyeId, EyeInfoOrigin
 from next_eye_coupling import brow_sync_range, lid_sync_range
@@ -37,6 +39,7 @@ from quest_link import is_quest_source
 from quest_next import remote_coordinator
 from osc.osc_message import OSCMessage, OSCMessageType
 from utils.img_utils import eye_frame, quarter_turn
+from utils.next_view import next_view
 from utils.runtime_state import set_value as _set_runtime_value
 
 logger = logging.getLogger(__name__)
@@ -143,6 +146,11 @@ class NextProcessingMixin:
     # The shared model's user refinement (next_refinement), None on the
     # per-eye fallback. Its expression part replaces Smart Calib's anchors.
     _next_refinement = None
+    # What the recenter offset was taken from: the model-space gaze that became
+    # the centre, and the mapping it was read through (_next_recenter_mapping).
+    _next_recenter_gaze: tuple[float, float] | None = None
+    _next_recenter_fit: tuple | None = None
+    _next_recenter_id: int = 0  # the request being served (calibration_state.var.recenter_id)
     _next_lid_error_log: float = -1e9  # time.monotonic() of the last logged NEXT lid failure
 
     def _next_bind_smartcal(self, model_path) -> None:
@@ -239,31 +247,20 @@ class NextProcessingMixin:
         base_cutoff = float(self.settings.gui_min_cutoff)
         base_beta = float(self.settings.gui_speed_coefficient)
 
-        # NEXT runs on the whole camera frame (no ROI window), turned upright by
-        # the camera rotation: the top eyelid and eyebrow at the top, as the
-        # Steam Frame's upside-down camera is turned (frame_eye). In bigscreen
-        # mode one camera carries both eyes side by side, so this eye's half is
-        # taken first; the LEFT/RIGHT split mirrors data_collection's bigscreen crop.
-        next_frame = eye_frame(
-            self.current_raw_frame,
-            self.settings.gui_setup_mode,
-            self.eye_id == EyeId.LEFT,
-            self.config.rotation_angle,
-        )
-        self._next_frame = (
-            self.current_raw_frame,
-            self.settings.gui_setup_mode,
-            self.config.rotation_angle,
-            next_frame,
-        )
+        # OpenCV can release the GIL. Use the same settings for the picture,
+        # the preview cache and the history even if the user turns a camera meanwhile.
+        raw, setup, angle = self.current_raw_frame, self.settings.gui_setup_mode, self.config.rotation_angle
+        view = next_view(self.settings, self.config)
+        next_frame = self._next_picture(raw, setup, angle, view)
+        self._next_frame = (raw, setup, angle, view, next_frame)
 
         variant = variant_from_settings(self.settings)
         coord = self._next_coordinator(variant, self.settings.gui_use_gpu)
         if coord is None and is_quest_source(getattr(self.config, "capture_source", None)):
             return None  # no picture to fall back on
-        turn = quarter_turn(self.config.rotation_angle)
+        turn = (quarter_turn(angle), setup == "bigscreen", view)
         if turn != getattr(self, "_next_turn", turn):
-            # The temporal frame stack must not mix pictures turned two ways.
+            # The temporal frame stack must not mix pictures turned or cropped two ways.
             if self.next_runner is not None:
                 self.next_runner.reset_history()
             if coord is not None:
@@ -275,7 +272,7 @@ class NextProcessingMixin:
         if coord is not None:
             # The Frame's two cameras deliver each pair together, and a Bigscreen's
             # two eyes are halves of one frame: wait for the pair, one pass covers both.
-            coord.paired = self.settings.gui_setup_mode in ("frame", "bigscreen")
+            coord.paired = setup in ("frame", "bigscreen")
             # Publish independently; Hybrid can infer immediately from this
             # eye alone, while legacy stereo still needs an active peer.
             coord.submit(self.eye_id, next_frame, self.current_capture_ts)
@@ -327,34 +324,31 @@ class NextProcessingMixin:
         )
 
     def _next_coordinator(self, variant, use_gpu):
-        key = (variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None))
+        source = getattr(self.config, "capture_source", None)
+        key = (variant, bool(use_gpu), coordinator_generation(), source)
         cached = getattr(self, "_next_coord_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
         coord = get_stereo_coordinator(variant, use_gpu)
-        if is_quest_source(getattr(self.config, "capture_source", None)):
+        if is_quest_source(source):
             coord = remote_coordinator(coord)  # the Quest runs the model
-        self._next_coord_cache = (
-            (variant, bool(use_gpu), coordinator_generation(), getattr(self.config, "capture_source", None)),
-            coord,
-        )
+        self._next_coord_cache = ((variant, bool(use_gpu), coordinator_generation(), source), coord)
         return coord
 
+    def _next_picture(self, raw, setup, angle, view):
+        frame = eye_frame(raw, setup, self.eye_id == EyeId.LEFT, angle, view)
+        # The model and tracking preview both expect BGR, including for mono cameras.
+        if frame.ndim == 2 or frame.shape[2] == 1:
+            return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        return frame
+
     def _next_preview_frame(self):
+        raw, setup, angle = self.current_raw_frame, self.settings.gui_setup_mode, self.config.rotation_angle
+        view = next_view(self.settings, self.config)
         cached = getattr(self, "_next_frame", None)
-        if (
-            cached is not None
-            and cached[0] is self.current_raw_frame
-            and cached[1] == self.settings.gui_setup_mode
-            and cached[2] == self.config.rotation_angle
-        ):
-            return cached[3]
-        return eye_frame(
-            self.current_raw_frame,
-            self.settings.gui_setup_mode,
-            self.eye_id == EyeId.LEFT,
-            self.config.rotation_angle,
-        )
+        if cached is not None and cached[0] is raw and cached[1:4] == (setup, angle, view):
+            return cached[4]
+        return self._next_picture(raw, setup, angle, view)
 
     def _next_mode_changed(self, stereo: bool) -> None:
         """Handle a mono/stereo handover: reset the incoming model's temporal
@@ -378,6 +372,77 @@ class NextProcessingMixin:
         median / One-Euro smoothing. Call after the recenter offset is updated."""
         x, y = self._next_calibrate_flip(raw_x, raw_y, limit=NEXT_DFR_GAZE_LIMIT)
         return x - self._next_recenter_offset_x, y - self._next_recenter_offset_y
+
+    def _next_recenter_mapping(self) -> tuple:
+        """Identifies what turns model gaze into gaze angles now: the model, its
+        Smart Calib fit and its session gaze refinement."""
+        return (
+            self._next_model,
+            self._next_gaze_space,
+            self._next_smartcal_w,
+            self._next_smartcal_b,
+            self._next_smartcal_warp,
+            getattr(self.settings, "next_refine_gaze", None),
+        )
+
+    def _next_recenter(self, gaze, shared: bool = False) -> None:
+        """Update the recenter offset, which the output and foveation gaze are
+        measured from. While a recenter is requested, ``gaze`` (model space)
+        becomes the centre; the offset lives in memory only and is never saved.
+
+        gui_recenter_eyes is shared by both eye threads: each follows the gaze
+        for _recenter_delay_s, keeps its last reading, and the one that finds
+        both done clears the flag, or stops waiting for a camera that sends
+        nothing. ``shared``: ``gaze`` comes from a pass both eyes read, so both
+        take the one centre (var.recenter_gaze), also an eye whose camera was
+        out at the time. Two readings a frame apart, or an old and a new one,
+        would turn the eyes against each other.
+
+        An offset corrects the mapping it was taken through. A new Smart Calib
+        centres the gaze itself, so the offset goes with the mapping it
+        replaces; kept, it would push the new centre off by what was wrong with
+        the old one. A calibration that changed nothing keeps it."""
+        fit = self._next_recenter_mapping()
+        if self.settings.gui_recenter_eyes:
+            now = time.perf_counter()
+            if self._next_recenter_armed_at is None or self._next_recenter_id != var.recenter_id:
+                self._next_recenter_armed_at = now
+                self._next_recenter_id = var.recenter_id
+                with recenter_lock:
+                    recenter_done.discard(self.eye_id)
+            held = now - self._next_recenter_armed_at
+            if self.eye_id not in recenter_done:
+                self._next_recenter_gaze, self._next_recenter_fit = gaze, fit
+            if held >= self._recenter_delay_s:
+                both = getattr(getattr(self, "baseconfig", None), "eye_display_id", None) == EyeId.BOTH
+                expected = {EyeId.LEFT, EyeId.RIGHT} if both else {self.eye_id}
+                with recenter_lock:
+                    if shared and self.eye_id not in recenter_done:
+                        if var.recenter_gaze is None or var.recenter_gaze[0] != self._next_recenter_id:
+                            var.recenter_gaze = (self._next_recenter_id, gaze)
+                        self._next_recenter_gaze = var.recenter_gaze[1]
+                    recenter_done.add(self.eye_id)
+                    if expected <= recenter_done or held >= RECENTER_MAX_WAIT_S:
+                        recenter_done.clear()
+                        self.settings.gui_recenter_eyes = False
+                        self._next_recenter_armed_at = None
+        else:
+            self._next_recenter_armed_at = None
+            missed = var.recenter_gaze if shared and self._next_recenter_id != var.recenter_id else None
+            if missed is not None and missed[0] == var.recenter_id:
+                self._next_recenter_id = missed[0]
+                self._next_recenter_gaze, self._next_recenter_fit = missed[1], fit
+        if self._next_recenter_gaze is None:
+            return
+        if fit != self._next_recenter_fit:
+            self._next_recenter_gaze = self._next_recenter_fit = var.recenter_gaze = None
+            self._next_recenter_offset_x = self._next_recenter_offset_y = 0.0
+            logger.info("NEXT recenter (eye %s): dropped, the gaze calibration changed.", self.eye_id)
+            return
+        # Worked out again every frame: it follows the flips and gaze limits.
+        self._next_recenter_offset_x, self._next_recenter_offset_y = self._next_calibrate_flip(
+            *self._next_recenter_gaze, limit=NEXT_DFR_GAZE_LIMIT
+        )
 
     def _next_calibrate_flip(self, raw_x: float, raw_y: float, limit: float = 1.0) -> tuple[float, float]:
         """A model-space gaze through this eye's Smart Calib transform and
@@ -556,32 +621,10 @@ class NextProcessingMixin:
 
         # No classic ellipse path here: NEXT calibrates with Smart Calib only
         # (see eyetrackapp's _next_smartcal_selected), so cal_osc is never fed
-        # by this tracker and the recenter path below always runs.
-
-        # Recenter (NEXT, no-save): when the recenter button is pressed,
-        # capture the current raw gaze as a fixed offset and subtract it so
-        # the output zeroes on the user's current gaze. Unlike calibration
-        # recenter, this offset lives only in memory and is never saved.
-        # gui_recenter_eyes is shared across both eye processors, so hold it
-        # briefly (same 0.2s gate as the calibration path) to let both eyes
-        # capture their offset before clearing the flag.
-        if self.settings.gui_recenter_eyes:
-            if recenter_gaze is None:
-                self._next_recenter_offset_x = unclipped_x
-                self._next_recenter_offset_y = unclipped_y
-            else:
-                self._next_recenter_offset_x, self._next_recenter_offset_y = self._next_calibrate_flip(
-                    *recenter_gaze, limit=NEXT_DFR_GAZE_LIMIT
-                )
-            now = time.perf_counter()
-            if self._next_recenter_armed_at is None:
-                self._next_recenter_armed_at = now
-            elif now - self._next_recenter_armed_at >= self._recenter_delay_s:
-                self.settings.gui_recenter_eyes = False
-                self._next_recenter_armed_at = None
-        else:
-            self._next_recenter_armed_at = None
-
+        # by this tracker and its saved recenter never runs: this one does.
+        self._next_recenter(
+            recenter_gaze if recenter_gaze is not None else (model_gaze_x, model_gaze_y), shared is not None
+        )
         gaze_x = unclipped_x - self._next_recenter_offset_x
         gaze_y = unclipped_y - self._next_recenter_offset_y
         if _scaled:

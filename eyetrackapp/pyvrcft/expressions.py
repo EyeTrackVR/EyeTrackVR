@@ -603,13 +603,69 @@ def native_pitch_yaw(eye: SingleEyeData, data: "UnifiedTrackingData"):
 # Openness is 1 = open, 0 = closed. The packed "*LidExpanded" / "*LidExpandedSqueeze"
 # params use VRCFT's SRanipal packing (EyeWide*0.2 + Openness*0.8, minus the
 # squint-driven squeeze), so normal open sits at 0.8 and full widen reaches 1.
+#
+# That packing is the float / plain bool form only. The binary (bit) form of the
+# same names carries one quantity at full resolution instead: the widen while the
+# lid is past normal open, the squeeze while squeezed shut, else the openness.
+# The *WidenToggle / *SqueezeToggle bools say which one, so both belong together.
+# Follows VRCFT 5.x; before 5.0 the toggles were plain "widen > 0" / "squeeze > 0".
+
+# Newer both-eye names that VRCFT gives no binary form (only Combined* has one).
+LEGACY_NO_BINARY = frozenset({"EyeLidExpanded", "EyeLidExpandedSqueeze"})
+
+
+def _legacy_lids(data: UnifiedTrackingData):
+    """((expanded, squeeze, widen, openness) left, the same right): the packed lid
+    (EyeTrackingParams: wide*0.2 + openness*0.8) and its Squeeze() =
+    (1 - openness^0.15) * squint, which only bites as the eye closes."""
+    w = data.shapes
+    return tuple(
+        (
+            w[f"EyeWide{side}"] * 0.2 + eye.openness * 0.8,
+            (1.0 - max(eye.openness, 0.0) ** 0.15) * w[f"EyeSquint{side}"],
+            w[f"EyeWide{side}"],
+            eye.openness,
+        )
+        for side, eye in (("Left", data.eye.left), ("Right", data.eye.right))
+    )
+
+
+def compute_legacy_lid_bits(data: UnifiedTrackingData) -> tuple[dict, dict]:
+    """(binary, toggles) of the legacy packed-eyelid family for one frame.
+
+    binary: {"*EyeLidExpanded(Squeeze)": float}, the value those names' bit params
+    encode. toggles: {"*WidenToggle" / "*SqueezeToggle": bool}, sent as-is. Empty
+    for a non-finite frame, so an avatar never gets new bits with a stale toggle."""
+    left, right = _legacy_lids(data)
+    if not all(map(math.isfinite, left + right)):
+        return {}, {}
+    both = tuple((a + b) / 2.0 for a, b in zip(left, right))
+    binary, toggles = {}, {}
+    for lid, side, eyes in (
+        (left, "LeftEye", "LeftEye"),
+        (right, "RightEye", "RightEye"),
+        (both, "CombinedEye", "Eyes"),
+    ):
+        expanded, squeeze, widen, openness = lid
+        is_wide, is_squeezed = expanded > 0.8, expanded - squeeze < 0.0
+        toggles[f"{eyes}WidenToggle"] = is_wide
+        toggles[f"{eyes}SqueezeToggle"] = is_squeezed
+        # VRCFT tests the both-eye Expanded on the widen alone, not the packed lid.
+        show_widen = widen > 0.0 if lid is both else is_wide
+        binary[f"{side}LidExpanded"] = widen if show_widen else openness
+        if expanded - squeeze > 0.8:
+            binary[f"{side}LidExpandedSqueeze"] = widen
+        else:
+            binary[f"{side}LidExpandedSqueeze"] = squeeze if is_squeezed else openness
+    return binary, toggles
 
 
 def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
     """Compute VRCFT v1 (legacy) eye parameters for one frame.
 
     Returns {"<Name>": float} with bare (non-"v2/") logical names; feed to
-    VRCFTClient.set_many(..., v2=False)."""
+    VRCFTClient.set_many(..., v2=False). The packed lids' bit params and toggles
+    come from compute_legacy_lid_bits."""
     w = data.shapes
     left, right = data.eye.left, data.eye.right
     # combined() is idempotent within a frame (its running min/max only moves
@@ -623,13 +679,13 @@ def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
     squint_left = w["EyeSquintLeft"]
     squint_right = w["EyeSquintRight"]
 
-    # VRCFT EyeTrackingParams: lid = wide*0.2 + openness*0.8, and Squeeze() =
-    # (1 - openness^0.15) * squint, which only bites as the eye closes.
-    expanded_left = widen_left * 0.2 + left.openness * 0.8
-    expanded_right = widen_right * 0.2 + right.openness * 0.8
-    squeeze_left = (1.0 - max(left.openness, 0.0) ** 0.15) * squint_left
-    squeeze_right = (1.0 - max(right.openness, 0.0) ** 0.15) * squint_right
+    (expanded_left, squeeze_left, *_), (expanded_right, squeeze_right, *_) = _legacy_lids(data)
+    expanded = (expanded_left + expanded_right) / 2.0
+    expanded_squeeze = (expanded_left - squeeze_left + expanded_right - squeeze_right) / 2.0
 
+    # VRCFT renamed three both-eye params in its 2023 rewrite: EyesWiden ->
+    # EyeWiden (now the average, not the larger eye) and Combined* ->
+    # EyeLidExpanded(Squeeze). Avatars exist with either name, so send both.
     return {
         # --- Gaze (x right, y up, [-1, 1])
         "EyesX": combined.gaze_x,
@@ -646,14 +702,17 @@ def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
         "CombinedEyeLid": avg_open,
         "LeftEyeLidExpanded": expanded_left,
         "RightEyeLidExpanded": expanded_right,
-        "CombinedEyeLidExpanded": (expanded_left + expanded_right) / 2.0,
+        "CombinedEyeLidExpanded": expanded,
+        "EyeLidExpanded": expanded,
         "LeftEyeLidExpandedSqueeze": expanded_left - squeeze_left,
         "RightEyeLidExpandedSqueeze": expanded_right - squeeze_right,
-        "CombinedEyeLidExpandedSqueeze": (expanded_left - squeeze_left + expanded_right - squeeze_right) / 2.0,
+        "CombinedEyeLidExpandedSqueeze": expanded_squeeze,
+        "EyeLidExpandedSqueeze": expanded_squeeze,
         # --- Widen / squeeze
         "LeftEyeWiden": widen_left,
         "RightEyeWiden": widen_right,
         "EyesWiden": max(widen_left, widen_right),
+        "EyeWiden": (widen_left + widen_right) / 2.0,
         "LeftEyeSqueeze": squint_left,
         "RightEyeSqueeze": squint_right,
         "EyesSqueeze": (squint_left + squint_right) / 2.0,

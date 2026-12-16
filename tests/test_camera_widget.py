@@ -3,12 +3,19 @@ start waits for it instead of un-cancelling it, and a stop cancels that
 deferred start."""
 
 import threading
+import tomllib
 import types
+from pathlib import Path
 
 import pytest
 
 import camera_widget
+import psvr2_toolkit
+from camera import CameraState
 from camera_widget import CameraWidget
+from localization import tr
+
+EN_TOML = Path(__file__).resolve().parents[1] / "eyetrackapp" / "lang" / "en.toml"
 
 
 class _BlockingCamera:
@@ -171,3 +178,62 @@ def test_other_settings_do_not_restart_the_camera(widget):
     thread = w.tracking_thread
     w.on_config_update({"gui_osc_port": 9001})
     assert w.tracking_thread is thread
+
+
+def _status_text(camera_state, usb_conflict, shared=False, psvr2_problem=""):
+    """The status render_tick shows for a camera in this state."""
+
+    class _Shown(Exception):
+        pass
+
+    class _ModeVar:
+        def set(self, text):
+            raise _Shown(text)
+
+    w = CameraWidget.__new__(CameraWidget)
+    cam = types.SimpleNamespace(camera_status=camera_state, usb_conflict=usb_conflict, psvr2_problem=psvr2_problem)
+    idle = types.SimpleNamespace(camera_status=CameraState.CONNECTING, usb_conflict=False)
+    w.camera = idle if shared else cam
+    w.uses_shared_capture_event = shared
+    w._shared_capture_source = cam if shared else None
+    w.config = types.SimpleNamespace(
+        capture_source=2, rotation_angle=0, gui_rotation_ui_padding=False, roi_window_w=1, roi_window_h=1
+    )
+    w.rotation_var = types.SimpleNamespace(get=lambda: 0)
+    w.padding_var = types.SimpleNamespace(get=lambda: False)
+    w.ransac = types.SimpleNamespace(calibration_start_time=None, output_fps=60.0, output_latency_ms=5.0)
+    w._last_mode_readout = None
+    w.mode_var = _ModeVar()
+    with pytest.raises(_Shown) as shown:
+        w.render_tick()
+    return str(shown.value)
+
+
+@pytest.mark.parametrize("state", [CameraState.CONNECTING, CameraState.DISCONNECTED])
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_usb_conflict_is_shown_under_the_eye(state, shared):
+    assert _status_text(state, usb_conflict=True, shared=shared) == tr("camera.status_usb_conflict")
+
+
+def test_no_usb_message_without_a_conflict():
+    assert _status_text(CameraState.CONNECTED, usb_conflict=False) == ""
+    assert _status_text(CameraState.CONNECTING, usb_conflict=False) == tr("camera.status_connecting")
+    assert _status_text(CameraState.DISCONNECTED, usb_conflict=False) == tr("camera.status_reconnecting")
+
+
+@pytest.mark.parametrize(
+    "problem, key",
+    [
+        (psvr2_toolkit.NOT_SUPPORTED, "camera.status_psvr2_windows_only"),
+        (psvr2_toolkit.NO_TOOLKIT, "camera.status_psvr2_no_toolkit"),
+        (psvr2_toolkit.NOT_RUNNING, "camera.status_psvr2_not_running"),
+        (psvr2_toolkit.BLOCKED, "camera.status_psvr2_blocked"),
+        (psvr2_toolkit.NO_PICTURES, "camera.status_psvr2_no_pictures"),
+        (psvr2_toolkit.INCOMPATIBLE, "camera.status_psvr2_incompatible"),
+    ],
+)
+@pytest.mark.parametrize("shared", [False, True])
+def test_both_eyes_say_why_the_psvr2_has_no_picture(problem, key, shared):
+    text = _status_text(CameraState.DISCONNECTED, usb_conflict=False, shared=shared, psvr2_problem=problem)
+    assert text == tr(key)
+    assert tomllib.loads(EN_TOML.read_text(encoding="utf-8"))["camera"][key.removeprefix("camera.")]

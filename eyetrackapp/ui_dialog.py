@@ -133,8 +133,6 @@ def _warning_body(window, heading: str, message: str):
     top = ttk.Frame(body)
     top.pack(fill="x")
     icon = ui_icons.label(top, "warning", 20, bg=colour("bg"), fg=colour("danger"))
-    if icon is None:  # no icon font on this system: the character from the text font
-        icon = ttk.Label(top, text="\u26a0", foreground=colour("danger"), font=("", 20))
     icon.pack(side="left", anchor="n", padx=(0, px(16)), pady=(px(4), 0))
     text = ttk.Frame(top)
     text.pack(side="left", fill="x", expand=True)

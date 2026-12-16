@@ -718,7 +718,7 @@ class DfrController:
         self._next_monitor_start = 0.0
         self._cache: dict[str, tuple[float, object]] = {}
         # Dashboard panel (ovr/vr_dashboard.py). ``actions`` are the app's handlers for
-        # its buttons ("recalibrate", "refine"); ``run_on_ui`` runs a callable on the
+        # its buttons ("recalibrate", "recenter", "refine"); ``run_on_ui`` runs a callable on the
         # app's UI thread; ``refine_state`` returns (the expression refinement can run,
         # one is stored). All are set by the app once its window exists.
         self.actions: dict = {}
@@ -1025,6 +1025,8 @@ class DfrController:
             game = tr("dfr.no_game") if status.steamvr else tr("dfr.steamvr_off")
         labels = {
             "calibrate": tr("dashboard.calibrate"),
+            "recenter": tr("dashboard.recenter"),
+            "recenter_wait": tr("dashboard.recenter_wait"),
             "refine": tr("dashboard.refine"),
             "refine_clear": tr("dashboard.refine_clear"),
             "dfr_title": tr("dashboard.dfr_title"),
@@ -1094,7 +1096,7 @@ class DfrController:
 
     def _on_dashboard_action(self, message: dict) -> None:
         name, value = message.get("name"), message.get("value")
-        if name in ("recalibrate", "refine"):
+        if name in ("recalibrate", "recenter", "refine"):
             handler = self.actions.get(name)
             if handler is not None:
                 self._ui(handler)

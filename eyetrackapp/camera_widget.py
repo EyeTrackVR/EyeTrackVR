@@ -27,7 +27,7 @@ LICENSE: Babble Software Distribution License 1.0
 import logging
 import tkinter as tk
 from tkinter import ttk
-from config import EyeTrackConfig
+from config import EyeTrackConfig, http_source_url
 from threading import Event, Lock, Thread, current_thread, main_thread
 import math
 import time
@@ -36,8 +36,10 @@ from eye_processor import EyeProcessor
 from queue import Queue, Empty
 from camera import Camera, CameraState
 from frame_eye import frame_eye_service, is_frame_capture_source
+import calibration_state
 import quest_next
 from quest_link import is_quest_source
+import psvr2_toolkit
 import cv2
 from osc.osc_message import OSCMessage
 from utils.misc_utils import PlaySound, SND_FILENAME, SND_ASYNC, resource_path
@@ -48,6 +50,16 @@ import numpy as np
 from ui_theme import color
 
 logger = logging.getLogger(__name__)
+
+# What the PSVR2 Toolkit source says when it has no picture.
+_PSVR2_STATUS = {
+    psvr2_toolkit.NOT_SUPPORTED: "camera.status_psvr2_windows_only",
+    psvr2_toolkit.NO_TOOLKIT: "camera.status_psvr2_no_toolkit",
+    psvr2_toolkit.NOT_RUNNING: "camera.status_psvr2_not_running",
+    psvr2_toolkit.BLOCKED: "camera.status_psvr2_blocked",
+    psvr2_toolkit.NO_PICTURES: "camera.status_psvr2_no_pictures",
+    psvr2_toolkit.INCOMPATIBLE: "camera.status_psvr2_incompatible",
+}
 
 
 # for clarity when indexing
@@ -465,7 +477,7 @@ class CameraWidget:
                 and not value.startswith(("COM", "/dev", "uvc:"))
                 and not lower_value.endswith((".mp4", ".avi", ".mkv", ".mov"))
             ):
-                new_source = f"http://{value}/"
+                new_source = http_source_url(value)
             else:
                 new_source = value
 
@@ -493,6 +505,15 @@ class CameraWidget:
         if self.uses_shared_capture_event and self._shared_capture_source is not None:
             return self._shared_capture_source.camera_status
         return self.camera.camera_status
+
+    def _usb_conflict(self) -> bool:
+        """This eye's USB camera keeps failing to open while the other one runs."""
+        return getattr(self._effective_camera(), "usb_conflict", False)
+
+    def _psvr2_status(self) -> str:
+        """The text for a PSVR2 Toolkit source without a picture, else ""."""
+        key = _PSVR2_STATUS.get(getattr(self._effective_camera(), "psvr2_problem", ""))
+        return tr(key) if key else ""
 
     def detach_shared_capture_event(self) -> None:
         if not self.uses_shared_capture_event:
@@ -854,8 +875,22 @@ class CameraWidget:
         self.camera.set_extra_output_queues(extra_queues)
         self.start(run_camera_thread=run_camera_thread)
 
+    def calibrating(self) -> bool:
+        """A calibration run of any kind has this eye following its dots."""
+        return (
+            calibration_state.var.overlay_run is not None
+            or self.ransac.calibration_start_time is not None
+            or bool(getattr(self.ransac, "_ellipse_collect_active", False))
+        )
+
     def recenter_eyes(self):
-        self.settings.gui_recenter_eyes = True
+        """Make where the eyes look now the centre (both eyes, see
+        calibration_state.request_recenter). Also the in-VR OSC trigger."""
+        if self.calibrating():
+            # The eyes are on a dot, not straight ahead.
+            logger.info("Recenter ignored: a calibration is running.")
+            return
+        calibration_state.request_recenter(self.settings)
 
     def recalibrate_eyes(self):
         self.ransac.cal.xs = []
@@ -942,6 +977,8 @@ class CameraWidget:
         elif self._effective_camera_status() == CameraState.CONNECTING:
             if is_frame_capture_source(self.config.capture_source) and frame_eye_service.waiting:
                 mode_readout = tr("camera.status_frame_waiting")
+            elif self._usb_conflict():
+                mode_readout = tr("camera.status_usb_conflict")
             else:
                 mode_readout = tr("camera.status_connecting")
         elif self._effective_camera_status() == CameraState.DISCONNECTED:
@@ -949,6 +986,10 @@ class CameraWidget:
                 mode_readout = tr("camera.status_frame_eye_tracking_off")
             elif is_frame_capture_source(self.config.capture_source) and frame_eye_service.not_ready:
                 mode_readout = tr("camera.status_frame_not_ready")
+            elif psvr2_status := self._psvr2_status():
+                mode_readout = psvr2_status
+            elif self._usb_conflict():
+                mode_readout = tr("camera.status_usb_conflict")
             else:
                 mode_readout = tr("camera.status_reconnecting")
         elif needs_roi_set:

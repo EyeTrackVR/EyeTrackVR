@@ -36,6 +36,7 @@ _SECTION_TITLE_KEYS = {
     "TrackingAlgorithmModule": "settings_base.section_tracking_algo",
     "BlinkAlgoSettingsModule": "settings_base.section_blink",
     "AdvancedTrackingAlgoSettingsModule": "settings_base.section_algo_advanced",
+    "NextCropModule": "settings_base.section_next_crop",
     "VRCFTSettingsModule": "settings_base.section_vrcft",
 }
 
@@ -68,8 +69,6 @@ class BaseSettingsWidget:
         self.open_advanced = None
         self.close_advanced = None
         self.advanced_frame = None
-        self._advanced_toggle_row = None
-        self._advanced_toggle_btn = None
         # Section frame built for each module on the main page, by module id.
         self._module_sections: dict[int, ttk.LabelFrame] = {}
         self._saving_own = False
@@ -235,7 +234,7 @@ class BaseSettingsWidget:
         return self.frame
 
     def advanced_module_types(self) -> tuple:
-        """Module classes returned here are hidden behind the Advanced toggle."""
+        """Module classes returned here are on the Advanced page."""
         return ()
 
     def _build_module_sections(self):
@@ -263,18 +262,9 @@ class BaseSettingsWidget:
         return section
 
     def _build_advanced_section(self, advanced_modules):
-        """The button that opens the Advanced page, and the page itself. Built
-        eagerly (not when first opened) so every tk var exists for validation and
-        saving."""
-        self._advanced_toggle_row = ttk.Frame(self.frame)
-        self._advanced_toggle_row.pack(fill="x", padx=8, pady=(2, 0))
-        self._advanced_toggle_btn = ttk.Button(
-            self._advanced_toggle_row,
-            text=tr("settings_base.show_advanced"),
-            command=self._open_advanced,
-        )
-        self._advanced_toggle_btn.pack(side="left")
-
+        """The Advanced page. Built eagerly (not when first opened) so every tk var
+        exists for validation and saving. The button that opens it is in the
+        window's bottom row, beside Clear settings (eyetrackapp.AppUI)."""
         # Without a page to go to (no main window), it is built but never shown.
         page = self.advanced_frame = ttk.Frame(self.advanced_parent or self.frame)
         # The settings themselves, behind the first-open notice (see
@@ -284,7 +274,9 @@ class BaseSettingsWidget:
         self._advanced_notice = self._build_advanced_notice(page)
         header = ttk.Frame(content)
         header.pack(fill="x", padx=8, pady=(4, 6))
-        ttk.Button(header, text=f"‹ {tr('wizard.back_btn')}", command=self._close_advanced).pack(side="left")
+        ttk.Button(
+            header, text=f"‹ {tr('wizard.back_btn')}", command=self._close_advanced, style="Accent.TButton"
+        ).pack(side="left")
         ttk.Label(header, text=self.advanced_title(), font=("Segoe UI", 12, "bold")).pack(side="left", padx=12)
 
         # One box per module: its own advanced options under its section title.
@@ -356,7 +348,7 @@ class BaseSettingsWidget:
         box.pack(fill="x", padx=8, pady=3, anchor="n")
         return box
 
-    def _open_advanced(self):
+    def show_advanced(self):
         self._sync_advanced_notice()
         if self.open_advanced is not None:
             self.open_advanced()

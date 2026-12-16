@@ -16,7 +16,6 @@ import pytest
 
 import camera
 from camera import (
-    _UVC_REQUESTED_FPS,
     Camera,
     CameraState,
     is_http_capture_source,
@@ -295,7 +294,7 @@ class _ProfileCapture:
             cv2.CAP_PROP_FOURCC: cv2.VideoWriter_fourcc(*"MJPG"),
             cv2.CAP_PROP_FRAME_WIDTH: 640,
             cv2.CAP_PROP_FRAME_HEIGHT: 480,
-            cv2.CAP_PROP_FPS: _UVC_REQUESTED_FPS,
+            cv2.CAP_PROP_FPS: 120.0,
         }
 
     def set(self, prop, value):
@@ -306,16 +305,14 @@ class _ProfileCapture:
         return self.values[prop]
 
 
-def test_uvc_profile_requests_mjpg_before_high_fps(caplog):
+def test_uvc_profile_requests_mjpg_and_leaves_the_fps_alone(caplog):
     capture = _ProfileCapture()
     caplog.set_level(logging.INFO)
 
     Camera._negotiate_uvc_profile(object(), capture)
 
-    assert capture.set_calls == [
-        (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")),
-        (cv2.CAP_PROP_FPS, _UVC_REQUESTED_FPS),
-    ]
+    # Setting the FPS too would restart a DirectShow camera in YUY2.
+    assert capture.set_calls == [(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))]
     assert "format=MJPG" in caplog.text
 
 
@@ -326,7 +323,7 @@ def test_a_driver_that_rejects_the_profile_does_not_fail_the_open(caplog):
 
     Camera._negotiate_uvc_profile(object(), _Rejecting())
 
-    assert "Could not negotiate UVC MJPEG/FPS profile" in caplog.text
+    assert "Could not request MJPG from the USB camera" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -473,3 +470,175 @@ def test_extra_queues_get_their_own_copy_of_each_frame():
     cam.remove_extra_output_queue(recorder)
     cam.push_image_to_queue(image, 8, 60.0)
     assert recorder.empty()
+
+
+# ── second USB camera that will not open ─────────────────────────────────────
+
+MJPG = cv2.VideoWriter_fourcc(*"MJPG")
+
+
+class _Clock:
+    """time.monotonic for the camera module; an open takes ``open_seconds``."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class _UsbBus:
+    """Fake DirectShow: the second camera opens only as its plan says."""
+
+    def __init__(self, monkeypatch, opens, mjpg_opens=False, present=True):
+        self.clock = _Clock()
+        self.calls, self.sets, self.checks = [], [], []
+        bus = self
+
+        class _Capture(_FakeCapture):
+            def open(self, _index, _backend, params=None):
+                bus.calls.append(params)
+                bus.clock.now += 7.0  # as slow as in the report
+                if bus.sibling is not None:
+                    bus.sibling.last_frame_time = bus.clock.now
+                self.opened = mjpg_opens if params else opens(len(bus.calls))
+                return self.opened
+
+            def set(self, prop, value):
+                bus.sets.append((prop, value))
+                return True
+
+            def get(self, _prop):
+                return 0.0
+
+            def read(self):
+                return True, np.zeros((480, 640, 3), dtype=np.uint8)
+
+        def is_present(source):
+            bus.checks.append(source)
+            return present
+
+        self.sibling = None
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(camera.time, "monotonic", self.clock)
+        monkeypatch.setattr(camera.cv2, "VideoCapture", _Capture)
+        monkeypatch.setattr(camera, "invalidate_uvc_camera_cache", lambda: None)
+        monkeypatch.setattr(camera, "uvc_source_present", is_present)
+        monkeypatch.setattr(camera, "_uvc_streams", {})
+
+    def stream_sibling(self, index=0):
+        self.sibling = _camera(index)
+        self.sibling._uvc_open_source = index
+        self.sibling._uvc_stream_since = self.sibling.last_frame_time = self.clock.now
+        self.sibling._uvc_frame_size = (640, 480)
+        camera._uvc_streams[id(self.sibling)] = self.sibling
+        return self.sibling
+
+
+class _RunFor:
+    def __init__(self, loops):
+        self.loops = loops
+
+    def is_set(self):
+        self.loops -= 1
+        return self.loops < 0
+
+    def wait(self, _timeout=None):
+        return False
+
+
+def _run_usb(cam, loops, monkeypatch):
+    """Run ``loops`` passes; the state a stopped camera clears is returned as it was."""
+    seen = []
+    track = cam._track_uvc_attempt
+    monkeypatch.setattr(cam, "_track_uvc_attempt", lambda: (track(), seen.append(cam.usb_conflict)))
+    cam.cancellation_event = _RunFor(loops)
+    cam.run()
+    return seen
+
+
+def test_two_healthy_usb_cameras_get_no_message_and_the_usual_profile(monkeypatch):
+    bus = _UsbBus(monkeypatch, opens=lambda _n: True)
+    sibling = bus.stream_sibling()
+    cam = _camera(2)
+
+    assert _run_usb(cam, 5, monkeypatch) == [False] * 5
+
+    assert bus.calls == [None]  # one plain open, no MJPG open
+    assert bus.sets == [(cv2.CAP_PROP_FOURCC, MJPG)]
+    assert bus.checks == []  # no device listing beside a running camera either
+    assert not sibling.usb_conflict and sibling.cv2_camera is None  # never touched
+
+
+def test_a_usb_camera_that_keeps_failing_beside_a_running_one_is_reported(monkeypatch, caplog):
+    bus = _UsbBus(monkeypatch, opens=lambda _n: False)
+    bus.stream_sibling()
+
+    assert _run_usb(_camera(2), 5, monkeypatch) == [False, False, True, True, True]
+
+    assert bus.checks == [2]
+    assert sum("failed to open" in r.getMessage() for r in caplog.records) == 1
+    # Plain opens go on; every other one after the message asks for MJPG.
+    assert [bool(params) for params in bus.calls] == [False, False, False, True, False]
+
+
+def test_the_failing_usb_camera_opens_as_mjpg_and_is_then_left_alone(monkeypatch):
+    bus = _UsbBus(monkeypatch, opens=lambda _n: False, mjpg_opens=True)
+    sibling = bus.stream_sibling()
+    cam = _camera(2)
+
+    assert _run_usb(cam, 8, monkeypatch) == [False, False, True] + [False] * 5
+
+    params = dict(zip(bus.calls[3][::2], bus.calls[3][1::2], strict=True))
+    assert params == {
+        cv2.CAP_PROP_FRAME_WIDTH: 640,
+        cv2.CAP_PROP_FRAME_HEIGHT: 480,
+        cv2.CAP_PROP_FOURCC: MJPG,
+    }
+    assert len(bus.calls) == 4  # stays open: no more opens
+    assert bus.sets == []  # an FPS request would switch it back to YUY2
+    assert cam.camera_status == CameraState.CONNECTED
+    assert sibling.cv2_camera is None  # the working camera was never touched
+
+
+def test_a_short_usb_failure_is_not_reported(monkeypatch):
+    bus = _UsbBus(monkeypatch, opens=lambda n: n > 2)
+    bus.stream_sibling()
+
+    assert not any(_run_usb(_camera(2), 5, monkeypatch))
+    assert not any(bus.calls)
+
+
+@pytest.mark.parametrize("sibling_index, present", [(None, True), (2, True), (0, False)])
+def test_usb_failures_with_another_cause_are_not_reported(monkeypatch, sibling_index, present):
+    """No other camera running, both eyes on the same device, or the camera is unplugged."""
+    bus = _UsbBus(monkeypatch, opens=lambda _n: False, present=present)
+    if sibling_index is not None:
+        bus.stream_sibling(sibling_index)
+
+    assert not any(_run_usb(_camera(2), 12, monkeypatch))
+    assert not any(bus.calls)
+
+
+def test_the_usb_message_ends_when_the_other_camera_stops(monkeypatch):
+    bus = _UsbBus(monkeypatch, opens=lambda _n: False)
+    bus.stream_sibling()
+    cam = _camera(2)
+    cam.usb_conflict, cam._uvc_failures = True, 4
+    camera._uvc_streams.clear()
+
+    assert _run_usb(cam, 1, monkeypatch) == [False]
+
+
+def test_a_streaming_usb_camera_is_registered_only_while_open(monkeypatch):
+    _UsbBus(monkeypatch, opens=lambda _n: True)
+    cam = _camera(0)
+    registered = []
+    track = cam._track_uvc_attempt
+    cam._track_uvc_attempt = lambda: (track(), registered.append(id(cam) in camera._uvc_streams))
+    cam.cancellation_event = _RunFor(2)
+
+    cam.run()
+
+    assert registered == [True, True]
+    assert camera._uvc_streams == {}

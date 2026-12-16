@@ -30,7 +30,9 @@ import time
 from . import mdns, osc
 from .avatar import AvatarInfo, fetch_avatar_id_oscquery, fetch_avatar_oscquery, load_avatar_config
 from .expressions import (
+    LEGACY_NO_BINARY,
     UnifiedTrackingData,
+    compute_legacy_lid_bits,
     compute_legacy_outputs,
     compute_outputs,
     native_eyelids_relevant,
@@ -119,6 +121,9 @@ class VRCFTClient:
 
         self._values: dict[str, float] = {}  # logical name -> value
         self._slots: dict[str, list[OutputSlot]] = {}  # logical name -> outputs
+        # Names whose bit params encode another value than their float param
+        # (legacy *EyeLidExpanded*, see compute_legacy_lid_bits).
+        self._binary_values: dict[str, float] = {}
         self._bool_values: dict[str, bool] = {}  # raw-bool params (see set_bool)
         self._bool_slots: dict[str, list[OutputSlot]] = {}
         self._force_slots: dict[str, OutputSlot] = {}  # forceRelevant defaults
@@ -169,6 +174,8 @@ class VRCFTClient:
         key = name if (not v2 or name.startswith(V2_PREFIX)) else V2_PREFIX + name
         value = float(value)
         with self._lock:
+            if math.isfinite(value):
+                self._binary_values.pop(key, None)  # an explicit value drives every form
             self._store_value(key, value)
         self._wake.set()
 
@@ -230,21 +237,23 @@ class VRCFTClient:
         params, native = compute_outputs(data, face_v1=self.native_face and self._native_face_ok)
         # Legacy v1 eye params (bare names, no "v2/" prefix) for older avatars.
         legacy = compute_legacy_outputs(data)
-        bools = {}
+        # The bits and toggles of its packed eyelids; bools are sent as-is.
+        lid_bits, bools = compute_legacy_lid_bits(data)
         if data.eye_tracking_active is not None:
             bools["EyeTrackingActive"] = data.eye_tracking_active
         if data.expression_tracking_active is not None:
             bools["ExpressionTrackingActive"] = data.expression_tracking_active
             bools["LipTrackingActive"] = data.expression_tracking_active
-        return params, legacy, native, bools
+        return params, legacy, lid_bits, native, bools
 
     def _apply_tracking(self, frame) -> None:
         """Store a computed frame (caller holds the lock)."""
-        params, legacy, native, bools = frame
+        params, legacy, lid_bits, native, bools = frame
         for key, value in params.items():
             self._store_value(key, float(value))
         for key, value in legacy.items():
             self._store_value(key, float(value))
+        self._binary_values.update(lid_bits)
         if self._native_gaze_ok:
             self._store_direct("/tracking/eye/LeftRightPitchYaw", native["/tracking/eye/LeftRightPitchYaw"])
         if self._native_lids_ok:
@@ -435,7 +444,10 @@ class VRCFTClient:
         """Build output slots for one logical param (caller holds the lock)."""
         self._active_dirty = True
         if self.avatar is not None:
-            self._slots[name] = resolve_slots(name, self.avatar.parameters, self.bool_threshold)
+            slots = resolve_slots(name, self.avatar.parameters, self.bool_threshold)
+            if name in LEGACY_NO_BINARY:
+                slots = [s for s in slots if not s.binary]
+            self._slots[name] = slots
         else:
             self._slots[name] = []
 
@@ -506,8 +518,9 @@ class VRCFTClient:
                 values = self._values
                 for name, slots in self._active_slots:
                     value = values[name]
+                    bits = self._binary_values.get(name, value)
                     for slot in slots:
-                        self._emit(messages, slot, value)
+                        self._emit(messages, slot, bits if slot.binary else value)
                 bool_values = self._bool_values
                 for name, slots in self._active_bool_slots:
                     value = bool_values[name]

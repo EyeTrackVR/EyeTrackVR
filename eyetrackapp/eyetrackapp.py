@@ -88,9 +88,10 @@ from camera_enum import (
     list_uvc_cameras,
     parse_uvc_named_source,
 )
-from config import EyeTrackConfig
+from config import EyeTrackConfig, http_source_url
 from eye import EyeId
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE, is_frame_capture_source, is_steam_frame
+import psvr2_toolkit
 from localization import init_localization, tr
 import quest_link
 from quest_link import discover_quest_sources
@@ -225,7 +226,11 @@ def main():
         config.save(write_backup=False)
     else:
         config = EyeTrackConfig.load()
+        # A request of the last session, saved while it was under way: it would
+        # recenter on the first frames of this one.
+        config.settings.gui_recenter_eyes = False
         config.save()
+        psvr2_toolkit.fix_saved_source(config)
 
     # Load the UI language before any widgets are built. tkinter fixes widget
     # text at creation time, so the language must be resolved up front; changing
@@ -487,7 +492,9 @@ def main():
             # the actual capture_source string we store/resolve (e.g.
             # ``"OBS Virtual Camera"`` → ``"uvc:OBS Virtual Camera@\\?\..."``).
             # Populated by scan_sources; consulted by _normalize_camera_input.
-            self._source_display_map: dict[str, str] = {}
+            # The PSVR2 Toolkit's cameras are always in it on Windows: nothing to scan for.
+            self._source_display_map: dict[str, str] = psvr2_toolkit.dropdown_sources()
+            self._source_choices: list[str] = []  # the last scan's dropdown entries
             self._scan_generation = 0
             # The Quest app changing between tracking and streaming (quest_link.switch_offer):
             # the (Quest, mode) already asked about, and when to look next.
@@ -503,7 +510,7 @@ def main():
             tk.Frame(nav, height=1, bg=ui_theme.color("border")).pack(side="bottom", fill="x", pady=(10, 0))
             self._nav_buttons = {}
             # Each button's icon in both button styles' text colours, so the icon
-            # follows the text when the button is highlighted; none without an icon font.
+            # follows the text when the button is highlighted.
             import ui_icons
 
             self._nav_icons = {}
@@ -522,10 +529,14 @@ def main():
                     s: ui_icons.photo(self.root, icon, icon_px, style.lookup(s, "foreground"), gap=icon_px // 3)
                     for s in ("TButton", "Accent.TButton")
                 }
-                btn = ttk.Button(nav, text=label, command=lambda p=page_id: self.show_page(p))
-                if images["TButton"] is not None:
-                    self._nav_icons[page_id] = images
-                    btn.configure(image=images["TButton"], compound="left")
+                self._nav_icons[page_id] = images
+                btn = ttk.Button(
+                    nav,
+                    text=label,
+                    image=images["TButton"],
+                    compound="left",
+                    command=lambda p=page_id: self.show_page(p),
+                )
                 btn.pack(side="left", padx=(0, 8))
                 self._nav_buttons[page_id] = btn
 
@@ -533,6 +544,7 @@ def main():
             self.content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
             from scroll_page import ScrollPage
+            from tracking_actions import ButtonRow, RecenterButton
 
             # Each page scrolls once the window is too short for it.
             self.tracking_page = ScrollPage(self.content)
@@ -688,13 +700,6 @@ def main():
             ttk.Label(_tracking_controls_outer, text=tr("tracking.camera_settings"), style="Section.TLabel").pack(
                 anchor="w", pady=(0, 4)
             )
-            self._source_hint = ttk.Label(
-                _tracking_controls_outer,
-                text=tr("tracking.source_hint"),
-                foreground=ui_theme.color("muted"),
-                wraplength=sidebar_width - 32,
-                justify="left",
-            )
             tracking_controls = ttk.Frame(_tracking_controls_outer)
             tracking_controls.pack(fill="x")
             left_initial = config.left_eye.capture_source
@@ -735,6 +740,8 @@ def main():
             # NOT auto-connect; that's what the Connect button is for, and
             # firing on every keystroke would thrash the capture thread.
             # <<ComboboxSelected>> only fires on dropdown selection, not edits.
+            for entry in (self.left_camera_entry, self.right_camera_entry):
+                entry.configure(postcommand=self._refresh_source_choices)
             self.left_camera_entry.bind("<<ComboboxSelected>>", lambda _e: self.apply_camera_inputs())
             self.right_camera_entry.bind("<<ComboboxSelected>>", lambda _e: self.apply_camera_inputs())
             camera_button_row = ttk.Frame(tracking_controls)
@@ -832,7 +839,7 @@ def main():
             for eye in eyes:
                 eye.on_capture_source_rebound = self._on_capture_source_rebound
 
-            # Global calibration row. Replaces the per-eye buttons
+            # Global calibration / recenter row. Replaces the per-eye buttons
             # that used to live in each camera widget; left/right always need
             # to calibrate together, and two pairs of buttons made it ambiguous
             # which eye's state was being toggled.
@@ -841,8 +848,8 @@ def main():
             # buttons close to the visualization above.
             self._tracking_actions = ttk.Frame(tracking_main)
             self._tracking_actions.pack(fill="x", pady=(24, 0))
-            actions_inner = ttk.Frame(self._tracking_actions)
-            actions_inner.pack(anchor="center")
+            self._actions_row = actions_inner = ButtonRow(self._tracking_actions)
+            actions_inner.pack(fill="x")
             self._calibration_btn_text = tk.StringVar(value=tr("tracking.start_calibration"))
             self._global_calibration_btn = ttk.Button(
                 actions_inner,
@@ -850,11 +857,12 @@ def main():
                 command=self._on_global_calibration_toggle,
                 style="Accent.TButton",
             )
-            # The same margin on every button, so the group's centre is the row's.
-            self._global_calibration_btn.pack(side="left", padx=4)
+            actions_inner.show(self._global_calibration_btn)
             attach_tooltip(self._global_calibration_btn, tr("tracking.start_calibration_tip"))
-            # No recenter button: a calibration centres the gaze, and the OSC
-            # recenter address (camera_widget.osc_recenter_eyes) still works.
+            # For when the headset has moved since the calibration. The OSC recenter
+            # address (camera_widget.osc_recenter_eyes) does the same from VR.
+            self._recenter_btn = RecenterButton(actions_inner, eyes)
+            actions_inner.show(self._recenter_btn)
             # Per-user NEXT expression refinement (next_refine_overlay): its own
             # guided run, kept across sessions. One button: Refine runs it, and
             # once there is a refinement it becomes Clear, which forgets it. Shown
@@ -890,6 +898,13 @@ def main():
                 text=tr("tracking.delete_config_btn"),
                 command=self._active_settings_delete_config,
             ).pack(side="right", padx=(8, 0))
+            # Opens the page's Advanced page; shown to the left of Clear settings
+            # on the pages that have one (show_page).
+            self._advanced_btn = ttk.Button(
+                self._settings_actions_row,
+                text=tr("settings_base.show_advanced"),
+                command=self._active_settings_show_advanced,
+            )
 
             self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
             self.root.bind("<Unmap>", self._on_root_unmap, add="+")
@@ -949,13 +964,16 @@ def main():
             if widget is not None:
                 widget.delete_config()
 
+        def _active_settings_show_advanced(self):
+            widget = self._active_settings_widget()
+            if widget is not None:
+                widget.show_advanced()
+
         def _sync_nav_buttons(self):
             """Highlight the current page with Sun Valley accent (blue) vs default TButton."""
             for page_id, btn in self._nav_buttons.items():
                 style = "Accent.TButton" if page_id == self.current_page else "TButton"
-                btn.configure(style=style)
-                if page_id in self._nav_icons:
-                    btn.configure(image=self._nav_icons[page_id][style])
+                btn.configure(style=style, image=self._nav_icons[page_id][style])
 
         def _apply_initial_window_geometry(self):
             # Allow for fixed-pixel padding and controls at lower DPI. The eye
@@ -975,7 +993,10 @@ def main():
             self.root.geometry(f"{w}x{h}")
 
         def _maybe_grow_to_fit(self):
-            key = tuple((eye.started(), eye.in_roi_mode, eye._last_roi_padded_size) for eye in eyes)
+            key = (
+                self._next_refine_state,
+                *((eye.started(), eye.in_roi_mode, eye._last_roi_padded_size) for eye in eyes),
+            )
             if key != self._grow_layout_key:
                 self._grow_layout_key = key
                 self._grow_checks_left = 10
@@ -1069,7 +1090,7 @@ def main():
                     and not value.startswith(("COM", "/dev", "uvc:"))
                     and not lower_value.endswith((".mp4", ".avi", ".mkv", ".mov"))
                 ):
-                    return f"http://{value}/"
+                    return http_source_url(value)
                 return value
 
         def on_mode_change(self):
@@ -1084,14 +1105,14 @@ def main():
                 (self.right_camera_var, FRAME_RIGHT_SOURCE),
             ):
                 current = var.get().strip()
-                wanted = frame_source if is_frame else ("" if is_frame_capture_source(current) else current)
+                # The PSVR2's picture holds both eyes: only Bigscreen mode splits it.
+                leaving = is_frame_capture_source(current) or (
+                    not is_bigscreen and psvr2_toolkit.is_psvr2_source(self._normalize_camera_input(current))
+                )
+                wanted = frame_source if is_frame else ("" if leaving else current)
                 if current != wanted:
                     var.set(wanted)
                     sources_changed = True
-            if is_frame or is_bigscreen:
-                self._source_hint.pack_forget()
-            else:
-                self._source_hint.pack(anchor="w", before=self.left_camera_label.master, pady=(0, 10))
             if is_frame:
                 self.left_camera_entry.state(["disabled"])
                 self.right_camera_entry.state(["disabled"])
@@ -1127,6 +1148,13 @@ def main():
             # tracking page applies them once the window is up.
             if sources_changed and self._mode_ui_ready:
                 self.apply_camera_inputs()
+
+        def _refresh_source_choices(self):
+            """Fill both camera dropdowns, also each time one opens: the PSVR2's
+            cameras are only offered in PSVR2 mode."""
+            values = ["", *psvr2_toolkit.dropdown_labels(config.settings), *self._source_choices]
+            for entry in (self.left_camera_entry, self.right_camera_entry):
+                entry.configure(values=values)
 
         def scan_sources(self, on_update=None):
             """on_update(source_map, done), if given, runs on the Tk thread after each partial result."""
@@ -1192,13 +1220,12 @@ def main():
                         source_map[display_label] = device
                         serial_display_values.append(display_label)
 
+                    source_map.update(psvr2_toolkit.dropdown_sources())
                     # mDNS → serial → UVC ordering in the dropdown (network
                     # trackers are the primary source; UVC is fallback).
-                    values = [""] + mdns_values + serial_display_values + uvc_display_values
-
+                    self._source_choices = mdns_values + serial_display_values + uvc_display_values
                     self._source_display_map = source_map
-                    self.left_camera_entry.configure(values=values)
-                    self.right_camera_entry.configure(values=values)
+                    self._refresh_source_choices()
                     encoded_to_label = {v: k for k, v in source_map.items()}
                     for var in (self.left_camera_var, self.right_camera_var):
                         cur = var.get()
@@ -1519,6 +1546,11 @@ def main():
                 self._help_actions_row.pack(side="left", **({"before": first[0]} if first else {}))
 
             if base_page in ("settings", "algo", "vrcft"):
+                self._page_frame(base_page)  # builds it, so its Advanced page is known
+                if page_name == base_page and f"{base_page}_advanced" in self._page_frames:
+                    self._advanced_btn.pack(side="right")
+                else:
+                    self._advanced_btn.pack_forget()
                 self._settings_actions_row.pack(side="right")
             else:
                 self._settings_actions_row.pack_forget()
@@ -1852,21 +1884,18 @@ def main():
             state = (shown, self._next_refined())
             if state == self._next_refine_state:
                 return
-            was_shown, _ = self._next_refine_state
             self._next_refine_state = state
             refined = state[1]
             self._next_refine_btn.configure(text=tr("refine.clear_button" if refined else "refine.button"))
             self._next_refine_tip.update_text(tr("refine.clear_button_tip" if refined else "refine.button_tip"))
-            if shown and not was_shown:
-                self._next_refine_btn.pack(side="left", padx=4)
-            elif was_shown and not shown:
-                self._next_refine_btn.pack_forget()
+            self._actions_row.show(self._next_refine_btn, shown)
 
         def _sync_global_calibration_button(self):
             calibrating = self._any_eye_calibrating() or self._overlay_run_is(calibration_state.OVERLAY_RUN_SMARTCAL)
             text = tr("tracking.stop_calibration") if calibrating else tr("tracking.start_calibration")
             if self._calibration_btn_text.get() != text:
                 self._calibration_btn_text.set(text)
+                self.root.after_idle(self._actions_row.fit)  # Start and Stop differ in width
 
         def _tick(self):
             # The tick drives SteamVR quit detection as well as rendering, so
@@ -1941,6 +1970,7 @@ def main():
                     self.focus_paused = False
                     self.focus_label.pack_forget()
                 if self.current_page == "tracking":
+                    self._recenter_btn.sync()
                     self._sync_global_mode_buttons()
                     for eye in eyes:
                         if eye.started():
@@ -2088,6 +2118,7 @@ def main():
     calibration_state.set_user_notifier(_notify_user)
     dfr_controller.actions.update(
         recalibrate=app._on_global_calibration_toggle,
+        recenter=app._recenter_btn.press,
         refine=app._on_next_refine_toggle,
     )
     # The panel's refine button follows the window's: there with a running NEXT

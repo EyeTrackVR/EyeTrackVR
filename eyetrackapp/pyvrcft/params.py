@@ -58,6 +58,7 @@ class OutputSlot:
     Encodes, deduplicates (send-on-change), and remembers its address."""
 
     __slots__ = ("address", "encoded_address", "_last")
+    binary = False  # part of the bit encoding (a bit or its Negative)
 
     def __init__(self, address: str):
         self.address = address
@@ -104,6 +105,7 @@ class BinaryBitSlot(OutputSlot):
     """One bit of VRCFT's binary decomposition (param "<name><2^shift>")."""
 
     __slots__ = ("shift", "max_int", "has_negative")
+    binary = True
 
     def __init__(self, address: str, shift: int, max_int: int, has_negative: bool):
         super().__init__(address)
@@ -124,6 +126,8 @@ class BinaryBitSlot(OutputSlot):
 
 
 class NegativeSlot(OutputSlot):
+    binary = True
+
     def encode(self, value: float):
         return value < 0
 

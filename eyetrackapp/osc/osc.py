@@ -58,6 +58,9 @@ _DROP = object()
 
 AVATAR_CHANGE_ADDRESS = "/avatar/change"
 FULL_FACE_ADDRESS = "/avatar/avatarfullfacetracking"
+# After an avatar change VRChat sends the new avatar's saved parameters. In this time a
+# recenter or recalibrate toggle that was saved on is not someone pressing it.
+AVATAR_LOAD_S = 3.0
 
 
 class _ThrottledLog:
@@ -643,6 +646,7 @@ class OSCReceiver:
         self.dispatcher = _ListenerDispatcher(self.handle_osc_message)
         self.listeners = listeners
         self.server_thread = None
+        self._avatar_changed_at = -math.inf
         self.advertiser: Optional[OSCQueryAdvertiser] = None
         # OSCUDPServer needs a dedicated serve_forever thread so shutdown can be
         # requested from the manager thread.
@@ -733,6 +737,12 @@ class OSCReceiver:
 
     def handle_osc_message(self, address, *args):
         value = args[0] if len(args) == 1 else (args or None)
+        if address == AVATAR_CHANGE_ADDRESS:
+            self._avatar_changed_at = time.monotonic()
+        elif address != FULL_FACE_ADDRESS and time.monotonic() - self._avatar_changed_at < AVATAR_LOAD_S:
+            if value:
+                logger.info("OSC %s ignored: sent by the avatar that just loaded", address)
+            return
         for listener in self.listeners.get(address, []):
             listener(OSCMessage(type=OSCMessageType.EYE_INFO, data=value))
 

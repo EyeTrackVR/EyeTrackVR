@@ -545,3 +545,88 @@ def test_independent_eyes_only_trust_their_own_lid():
     shared = (_Peer(0.9), object())
     held = _held_y(_squint_processor(GAZE_MODE_INDEPENDENT), shared)
     assert held == pytest.approx(0.5, abs=0.05)
+
+
+def test_a_new_crop_or_flip_restarts_the_next_frame_history(monkeypatch):
+    processor = _routing_processor(EyeId.LEFT)
+    processor.settings.gui_next_crop_enabled = True
+    processor.next_runner = Mock()
+    coord = Mock(supports_single_eye=True)
+    coord.run.return_value = (0.1, 0.2, 0.3, 0.4, 0.5)
+    coord.served_pass.return_value = None
+    monkeypatch.setattr("next_processing.get_stereo_coordinator", lambda *args: coord)
+    processor.NEXTM()
+    processor.config.next_crop = [0.0, 0.0, 0.5, 0.5]
+    processor.NEXTM()
+    processor.NEXTM()
+    coord.reset_eye.assert_called_once_with(EyeId.LEFT)
+    height, width = processor.current_raw_frame.shape[:2]
+    assert coord.submit.call_args.args[1].shape[:2] == (round(height / 2), round(width / 2))
+    processor.config.next_flip_v = True
+    processor.NEXTM()
+    assert coord.reset_eye.call_count == 2
+
+
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_frame_gray_crop_matches_mono_hybrid_and_preview(monkeypatch, hybrid):
+    p = _routing_processor(EyeId.RIGHT, setup="frame", rotation=90)
+    p.settings.gui_next_crop_enabled = True
+    p.config.next_crop, p.config.next_flip_h = [0.25, 0.0, 0.5, 1.0], True
+    raw = p.current_raw_frame = _image()[:, :, 0]
+    p.next_runner = Mock()
+    p.next_runner.run.return_value = (0.2, 0.3, 0.4, 0.5, 0.6)
+    coord = _coord(None, hybrid)
+    coord.reset_eye = Mock()
+    monkeypatch.setattr("next_processing.get_stereo_coordinator", lambda *args: coord)
+    p.NEXTM()
+    expected = cv2.cvtColor(np.rot90(raw[:, 20:60])[:, ::-1], cv2.COLOR_GRAY2BGR)
+    assert coord.paired
+    np.testing.assert_array_equal(coord.submit.call_args.args[1], expected)
+    np.testing.assert_array_equal(p._next_preview_frame(), expected)
+    if not hybrid:
+        np.testing.assert_array_equal(p.next_runner.run.call_args.args[0], expected)
+    p.settings.gui_next_crop_enabled = False
+    p.NEXTM()
+    coord.reset_eye.assert_called_once_with(EyeId.RIGHT)
+    p.next_runner.reset_history.assert_called_once()
+    np.testing.assert_array_equal(p._next_preview_frame()[:, :, 0], np.rot90(raw))
+
+
+def test_camera_turn_during_frame_preparation_does_not_relabel_the_cache(monkeypatch):
+    from utils.img_utils import eye_frame
+
+    p = _routing_processor(EyeId.LEFT)
+    p.next_runner = Mock()
+    coord = _coord(None)
+    coord.reset_eye = Mock()
+    monkeypatch.setattr("next_processing.get_stereo_coordinator", lambda *args: coord)
+
+    def turning(*args):
+        p.config.rotation_angle = 90
+        return eye_frame(*args)
+
+    monkeypatch.setattr("next_processing.eye_frame", turning)
+    p.NEXTM()
+    assert coord.submit.call_args.args[1] is p.current_raw_frame
+    np.testing.assert_array_equal(p._next_preview_frame(), np.rot90(p.current_raw_frame))
+    p.NEXTM()
+    coord.reset_eye.assert_called_once_with(EyeId.LEFT)
+    p.settings.gui_setup_mode = "bigscreen"
+    p.NEXTM()
+    assert coord.reset_eye.call_count == 2
+    np.testing.assert_array_equal(coord.submit.call_args.args[1], np.rot90(p.current_raw_frame[:, :40]))
+
+
+def test_switch_from_quest_to_camera_while_binding_does_not_cache_remote_for_camera(monkeypatch):
+    p = _routing_processor(EyeId.LEFT)
+    p.config.capture_source = "hmd://left"
+    local, remote = object(), object()
+
+    def switch_source(coord):
+        p.config.capture_source = "hmdcam://left"
+        return remote
+
+    monkeypatch.setattr("next_processing.get_stereo_coordinator", lambda *args: local)
+    monkeypatch.setattr("next_processing.remote_coordinator", switch_source)
+    assert p._next_coordinator("ETVR", False) is remote
+    assert p._next_coordinator("ETVR", False) is local

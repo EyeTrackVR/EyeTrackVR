@@ -1113,7 +1113,7 @@ def check_quad_views(p: Probes) -> Check:
         "quad_views",
         title,
         WARN,
-        "not installed: quad views games (DCS World, Pavlov VR...) get no eye-tracked foveation",
+        "not installed or switched off: quad views games (DCS World, Pavlov VR...) get no eye-tracked foveation",
         hint="Press Set up under Foveated rendering in EyeTrackVR's settings.",
     )
 

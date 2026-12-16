@@ -60,7 +60,7 @@ def test_buttons_follow_the_dfr_state():
 def test_panel_has_no_foveated_rendering_part_where_injection_is_not_supported():
     pytest.importorskip("PIL")
     linux = dict(state(), dfr_supported=False)
-    assert [b.name for b in vr_dashboard.layout(linux)] == ["recalibrate", "gaze_marker"]
+    assert [b.name for b in vr_dashboard.layout(linux)] == ["recalibrate", "recenter", "gaze_marker"]
     assert vr_dashboard.render(linux).tobytes() != vr_dashboard.render(state()).tobytes()
 
 
@@ -270,6 +270,69 @@ def test_gaze_marker_button_toggles_the_marker_without_asking_the_app():
     assert not panel.marker_on
 
 
+def test_long_button_labels_wrap_to_two_lines_for_a_larger_font():
+    pytest.importorskip("PIL")
+    from PIL import Image, ImageDraw
+
+    draw = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    size, width, height = 60, 390, 156  # a button in a row of four, at the drawing scale
+    assert vr_dashboard._wrap(draw, "Recenter", size, width, height)[0] == "Recenter"
+    for text in ("Refine Expressions", "Guarda dritto davanti a te", "Ausdrücke verfeinern"):
+        label, font = vr_dashboard._wrap(draw, text, size, width, height)
+        assert label.count("\n") == 1 and label.replace("\n", " ") == text
+        assert font.size > vr_dashboard._fit(draw, text, size, width).size
+        left, top, right, bottom = draw.multiline_textbbox((0, 0), label, font=font)
+        assert right - left <= width and bottom - top <= height
+
+
+def test_japanese_and_chinese_labels_break_without_spaces():
+    assert vr_dashboard._two_lines("キャリブレーション")[0] == "キャリブ\nレーション"
+    assert not any(lines.split("\n")[1][0] in "ーャョ" for lines in vr_dashboard._two_lines("キャリブレーション"))
+    assert vr_dashboard._two_lines("Blickmarker") == []
+
+
+def test_a_font_without_the_characters_is_passed_over(monkeypatch):
+    pytest.importorskip("PIL")
+    monkeypatch.setattr(vr_dashboard, "_fonts", {})
+    files = vr_dashboard._font_files("校准")
+    if len(files) < 2:
+        pytest.skip("needs two fonts")
+    monkeypatch.setattr(vr_dashboard, "_has_glyphs", lambda path, text: path != files[0])
+    assert vr_dashboard._font("校准", 24).path == files[1]
+
+
+def test_recenter_gives_time_to_look_away_from_the_button():
+    pytest.importorskip("PIL")
+    current, now, sent = state(), [10.0], []
+    buttons = vr_dashboard.layout(current)
+
+    def click(name):
+        x, y = center(by_name(buttons, name))
+        return x, vr_dashboard.HEIGHT - y
+
+    vr, calls = fake_openvr(clicks=[click("recenter")])
+    panel = vr_dashboard.Dashboard(vr, sent.append, clock=lambda: now[0])
+    panel.set_state(current)
+    panel.poll()
+    waiting = by_name(vr_dashboard.layout(panel._view()), "recenter")
+    assert sent == [] and waiting.active and waiting.label == vr_dashboard.DEFAULT_LABELS["recenter_wait"]
+    now[0] += vr_dashboard.RECENTER_DELAY_S - 0.1
+    calls.pending.append(click("recenter"))  # pressed again: the same wait goes on
+    panel.poll()
+    assert sent == []
+    now[0] += 0.2
+    panel.poll()
+    panel.poll()
+    assert sent == [{"type": "action", "name": "recenter"}]
+    assert not by_name(vr_dashboard.layout(panel._view()), "recenter").active
+    # Starting a calibration meanwhile drops it: the eyes follow its dots.
+    calls.pending += [click("recenter"), click("recalibrate")]
+    panel.poll()
+    now[0] += 10
+    panel.poll()
+    assert [m["name"] for m in sent] == ["recenter", "recalibrate"]
+
+
 def _companion_openvr(overlay_vr, fail_overlay=False):
     """The fake overlay API plus the scene/event API the companion loop needs."""
     vr = overlay_vr
@@ -454,19 +517,19 @@ def test_dashboard_actions_run_through_the_apps_handlers(tmp_path):
     c.run_on_ui = lambda action: (ui.append(1), action())
     c.on_monitor_message({"type": "action", "name": "recalibrate"})
     c.on_monitor_message({"type": "action", "name": "refine"})
-    c.on_monitor_message({"type": "action", "name": "recenter"})  # the panel has no recenter
+    c.on_monitor_message({"type": "action", "name": "recenter"})
     c.on_monitor_message({"type": "action", "name": "format_disk"})  # unknown: ignored
-    assert done == ["recalibrate", "refine"] and len(ui) == 2
+    assert done == ["recalibrate", "refine", "recenter"] and len(ui) == 3
 
 
 def test_the_refine_button_is_the_app_windows():
     # Shown only where the app window shows it (a running NEXT tracker).
     assert "refine" not in [b.name for b in vr_dashboard.layout(state())]
     hidden = vr_dashboard.layout(state(refine={"available": False, "refined": True}))
-    assert [b.name for b in hidden][:2] == ["recalibrate", "gaze_marker"]
+    assert [b.name for b in hidden][:3] == ["recalibrate", "recenter", "gaze_marker"]
     current = state(refine={"available": True, "refined": False})
     buttons = vr_dashboard.layout(current)
-    assert [b.name for b in buttons][:3] == ["recalibrate", "refine", "gaze_marker"]
+    assert [b.name for b in buttons][:4] == ["recalibrate", "recenter", "refine", "gaze_marker"]
     refine = by_name(buttons, "refine")
     assert refine.enabled and refine.label == vr_dashboard.DEFAULT_LABELS["refine"]
     assert vr_dashboard.action_for(vr_dashboard.hit(buttons, *center(refine)), current) == {
@@ -476,10 +539,9 @@ def test_the_refine_button_is_the_app_windows():
     # With a refinement stored the same button clears it, as in the window.
     stored = by_name(vr_dashboard.layout(state(refine={"available": True, "refined": True})), "refine")
     assert stored.label == vr_dashboard.DEFAULT_LABELS["refine_clear"]
-    # The three buttons share the row, inside the panel and apart from each other.
+    # The four buttons share the row, inside the panel and apart from each other.
     row = sorted(b.rect for b in buttons if b.rect[1] == refine.rect[1])
-    assert len(row) == 3 and all(a[2] < b[0] for a, b in zip(row, row[1:]))
-    assert "recenter" not in vr_dashboard.DEFAULT_LABELS
+    assert len(row) == 4 and all(a[2] < b[0] for a, b in zip(row, row[1:]))
 
 
 def test_the_panel_is_told_whether_expressions_can_be_refined(tmp_path):
@@ -490,7 +552,7 @@ def test_the_panel_is_told_whether_expressions_can_be_refined(tmp_path):
     scene(c)
     assert c._monitor_socket.lines[-1]["refine"] == {"available": True, "refined": False}
     assert {"refine", "refine_clear"} <= set(c._monitor_socket.lines[-1]["labels"])
-    assert "recenter" not in c._monitor_socket.lines[-1]["labels"]
+    assert {"recenter", "recenter_wait"} <= set(c._monitor_socket.lines[-1]["labels"])
     sent = len(c._monitor_socket.lines)
     now[1] = True  # the refinement was fitted: the next tick rewords the button
     c.tick()
@@ -520,8 +582,8 @@ def test_dashboard_switch_turns_dfr_and_the_gaze_output_on_for_the_game_in_front
 def test_panel_has_no_flip_vertical_button():
     # Flip vertical is set in the app's foveated rendering settings only.
     names = [b.name for b in vr_dashboard.layout(state(enabled=True))]
-    assert names[:3] == ["recalibrate", "gaze_marker", "dfr_enabled"]
-    assert set(names[3:]) == {"dfr_mode"}
+    assert names[:4] == ["recalibrate", "recenter", "gaze_marker", "dfr_enabled"]
+    assert set(names[4:]) == {"dfr_mode"}
     assert "flip_vertical" not in vr_dashboard.DEFAULT_LABELS
 
 

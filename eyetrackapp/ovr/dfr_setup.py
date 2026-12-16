@@ -101,10 +101,11 @@ def download_tool(target: Path | None = None, fetch=_fetch) -> Path:
     return target
 
 
-def install_elevated(tool_dir: str | None, msi: Path | None) -> bool:
+def install_elevated(tool_dir: str | None, msi: Path | None, disabled: str = "") -> bool:
     """One elevated cmd.exe (one UAC prompt) that copies PimaxMagic4All's system files
     from ``tool_dir`` and installs the Quad-Views-Foveated ``msi``, either one skipped
-    when None. Returns whether the system files are now in place (True when not asked);
+    when None, or switches its ``disabled`` layer (manifest path) on again.
+    Returns whether the system files are now in place (True when not asked);
     Quad-Views-Foveated is checked by the caller."""
     commands = []
     if tool_dir is not None:
@@ -118,6 +119,11 @@ def install_elevated(tool_dir: str | None, msi: Path | None) -> bool:
             commands.append(quad_views.install_command(msi))
         except ValueError as e:
             logger.warning("DFR: cannot install Quad-Views-Foveated (%s)", e)
+    if disabled:
+        try:
+            commands.append(quad_views.enable_command(disabled))
+        except ValueError as e:
+            logger.warning("DFR: cannot switch Quad-Views-Foveated on (%s)", e)
     if commands:
         # The MSI can take a while; the copies alone take a moment.
         dfr.run_elevated(dfr.cmd_arguments(*commands), timeout_ms=180_000 if msi is not None else 60_000)
@@ -134,12 +140,14 @@ def run(
     present=dfr.system_files_present,
     steamvr_running=dfr._vrserver_running,
     quad_views_installed=quad_views.installed,
+    quad_views_disabled=quad_views.disabled_manifest,
     download_quad_views=quad_views.download,
     steamvr_installed=foveation_support.steamvr_installed,
 ) -> str:
     """Everything between "nothing installed" and "ready": download PimaxMagic4All if no
     complete copy is around and Quad-Views-Foveated if it is not installed, then install
-    the System32 files and Quad-Views-Foveated in one elevated step. Returns the folder
+    the System32 files and Quad-Views-Foveated in one elevated step. An installed
+    Quad-Views-Foveated whose layer was switched off is only switched on again. Returns the folder
     that is now set up; raises SetupError for PimaxMagic4All only. Quad-Views-Foveated is
     best effort (it only matters for OpenXR games): check quad_views.installed() after.
 
@@ -156,7 +164,10 @@ def run(
         progress("download")
         tool_dir = str(download())
     msi = None
-    if not quad_views_installed():
+    disabled = "" if quad_views_installed() else quad_views_disabled()
+    if disabled:
+        logger.info("DFR: Quad-Views-Foveated is installed but its OpenXR layer is off; switching it on")
+    elif not quad_views_installed():
         progress("download_quad_views")
         try:
             msi = download_quad_views()
@@ -167,13 +178,13 @@ def run(
     need_system_files = pimax and not installed(tool_dir)
     if need_system_files and present() and steamvr_running():
         raise SetupError(STEAMVR_RUNNING)
-    if need_system_files or msi is not None:
+    if need_system_files or msi is not None or disabled:
         progress("system_files")
-        if not install(tool_dir if need_system_files else None, msi) and need_system_files:
+        if not install(tool_dir if need_system_files else None, msi, disabled) and need_system_files:
             raise SetupError(SYSTEM_FILES_FAILED)
-    if msi is not None:
+    if msi is not None or disabled:
         added = quad_views_installed()
-        logger.info("DFR: Quad-Views-Foveated %s", "installed" if added else "not installed")
+        logger.info("DFR: Quad-Views-Foveated %s", "ready" if added else "not set up")
         if not pimax and not added:
             raise SetupError(SYSTEM_FILES_FAILED)  # the Windows prompt was declined, or the MSI failed
     return tool_dir

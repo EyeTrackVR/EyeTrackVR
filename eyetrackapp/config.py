@@ -33,13 +33,16 @@ import time
 import numpy as np
 from pydantic import (
     BaseModel,
+    Field,
+    FiniteFloat,
     PrivateAttr,
+    Strict,
     ValidationError,
     field_serializer,
     field_validator,
     model_validator,
 )
-from typing import Any, Union, List
+from typing import Annotated, Any, Union, List
 import os
 from eye import EyeId
 from next_eye_coupling import DEFAULT_SYNC
@@ -203,6 +206,12 @@ def _migrate_config_dict(data: dict) -> dict:
     return data
 
 
+def http_source_url(address: str) -> str:
+    """A typed camera address without a scheme, as a URL. Only a bare host gets the
+    trailing slash: added to a path ("host:8080/stream") it asks for another page."""
+    return f"http://{address}" if "/" in address else f"http://{address}/"
+
+
 class EyeTrackCameraConfig(BaseModel):
     gui_rotation_ui_padding: bool = False
     rotation_angle: int = 0
@@ -215,6 +224,12 @@ class EyeTrackCameraConfig(BaseModel):
     # cropped": auto-crop refuses to touch an ROI unless the stamp matches a
     # previous auto-apply we made, or the ROI looks untouched-default.
     bigscreen_auto_crop_frame: Union[List[int], None] = None
+    # Optional crop and flips of this camera's picture for NEXT, used only while
+    # gui_next_crop_enabled is on (see utils/next_view.py). next_crop is
+    # [x, y, w, h] in fractions of the unturned picture; None is all of it.
+    next_crop: list[Annotated[FiniteFloat, Strict()]] | None = Field(default=None, min_length=4, max_length=4)
+    next_flip_h: bool = False
+    next_flip_v: bool = False
     # focal_length is in PIXELS (pye3d's CameraModel expects pixel focal length,
     # not millimeters). Default 30 px works for the typical low-res IR tracker
     # cams shipped with ETVR. Field name preserved for backward compatibility
@@ -350,7 +365,7 @@ class EyeTrackCameraConfig(BaseModel):
 
         # We were passed a host/IP camera address; normalize it to a URL once.
         if len(new_camera_address) > 5:
-            self.capture_source = f"http://{new_camera_address}/"
+            self.capture_source = http_source_url(new_camera_address)
             return
 
         self.capture_source = new_camera_address
@@ -391,6 +406,9 @@ class EyeTrackSettingsConfig(BaseModel):
     # NEXT end-to-end model. Runs the stereo model (both eyes in one pass) while
     # two eyes are streaming and the mono model (one eye per pass) otherwise.
     gui_NEXT: bool = True
+    # Apply each camera's next_crop and next_flip_h/v before NEXT. For the few
+    # cameras that need it; off, NEXT gets the whole picture.
+    gui_next_crop_enabled: bool = False
     # Retired: the separate "NEXT BSB (stereo)" tracker, folded into gui_NEXT by
     # the v4 config migration. Kept so old configs still load.
     gui_NEXT_BSB: bool = False
@@ -482,7 +500,9 @@ class EyeTrackSettingsConfig(BaseModel):
     # either way (utils/updater.py). "Skip this version" in the update window is remembered.
     gui_update_beta: bool = False
     gui_update_skip_version: str = ""
-    gui_ROSC: bool = False
+    # Receive OSC from VRChat (in-game recenter and recalibrate). On for new configs;
+    # one saved while it was off by default keeps its own value.
+    gui_ROSC: bool = True
     # Receive on any free port and let VRChat find it via OSCQuery (mDNS)
     # instead of gui_osc_receiver_port. Only with VRChat on this PC: one on
     # another machine, or OSCQuery failing to start, gets the fixed port.
@@ -541,7 +561,7 @@ class EyeTrackSettingsConfig(BaseModel):
     # Turn per-game DFR on by itself in games with no saved choice (never over a saved one,
     # never where the anti-cheat check couldn't look). Offered by the setup wizard.
     gui_dfr_auto_enable: bool = False
-    # EyeTrackVR's panel in the SteamVR dashboard (ovr/vr_dashboard.py): refine,
+    # EyeTrackVR's panel in the SteamVR dashboard (ovr/vr_dashboard.py): recenter, refine,
     # calibrate and the per-game DFR switch from inside the headset.
     gui_vr_dashboard: bool = True
     gui_pupil_dilation: bool = False

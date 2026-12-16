@@ -44,12 +44,15 @@ from camera_enum import (
     claim_uvc_address,
     release_uvc_claim,
     serial_port_key,
+    uvc_source_present,
 )
 from frame_eye import frame_eye_service, frame_source_eye, is_frame_capture_source
 import quest_link
 from quest_link import is_quest_source
 import quest_stream
 from quest_stream import is_quest_stream_source
+from http_mjpeg import open_mjpeg
+from psvr2_toolkit import Psvr2Reader, is_psvr2_source
 
 WAIT_TIME = 0.1
 # Wireless trackers that lose power or Wi-Fi send no TCP reset: give up after these.
@@ -88,16 +91,24 @@ def is_http_capture_source(addr: str) -> bool:
 # Cap local-file decode rate so files do not run faster than real time.
 _FAST_CAPTURE_MAX_FPS = 120.0
 _FAST_CAPTURE_MIN_INTERVAL = 1.0 / _FAST_CAPTURE_MAX_FPS
-# Ask UVC cameras for their compressed, high-frame-rate profile. DirectShow
-# otherwise commonly selects uncompressed YUY2, which can be limited by USB
-# bandwidth even when OBS/Discord can run the same camera smoothly as MJPEG.
-_UVC_REQUESTED_FPS = 120.0
 # Reconnect backoff for network sources (seconds). Each failed reopen blocks the
 # capture thread in native cv2 for up to the open-timeout, so retries are spaced with
 # an exponential backoff (min..max) instead of hammering a dead host every loop tick,
 # which would peg the thread and starve the UI of the GIL.
 _NETWORK_RECONNECT_BACKOFF_MIN = 0.5
 _NETWORK_RECONNECT_BACKOFF_MAX = 5.0
+# Failed HTTP opens in a row before http_mjpeg tries the address, and how often after.
+_HTTP_FALLBACK_AFTER = 2
+_HTTP_FALLBACK_EVERY = 6
+# A USB camera "won't open next to the other one" only after this many failed
+# opens in a row over this long, each with the other camera streaming throughout.
+_USB_CONFLICT_FAILURES = 3
+_USB_CONFLICT_SECONDS = 10.0
+# A camera with no frame for this long does not count as streaming.
+_USB_STREAM_FRESH_S = 2.0
+# Cameras delivering USB frames right now, by id(camera).
+_uvc_streams: "dict[int, Camera]" = {}
+_uvc_streams_lock = threading.Lock()
 # If no JPEG EOI arrives within this many buffered bytes, assume a desync and
 # discard the buffer. Prevents unbounded memory growth when the firmware
 # sends malformed or truncated frames (cable noise, firmware hang).
@@ -191,11 +202,26 @@ class Camera:
         # attempt, and the current (exponentially growing) delay used to set it.
         self._network_reconnect_backoff: float = 0.0
         self._network_reconnect_delay: float = 0.0
+        # HTTP attempts in a row that gave no picture (see _try_http_fallback).
+        self._http_failures = 0
+        self._http_awaiting_first = False
+        # This USB camera keeps failing to open while the other one streams. Read by
+        # the GUI for its status text; see _track_uvc_attempt.
+        self.usb_conflict = False
+        self._uvc_attempt_started: float | None = None
+        self._uvc_open_source = None
+        self._uvc_stream_since = 0.0
+        self._uvc_failures = 0
+        self._uvc_failing_since = 0.0
+        self._uvc_frame_size: tuple[int, int] | None = None
+        self._uvc_try_mjpg = False
         # Steam Frame built-in eye camera (frame://left|right): which eye this
         # thread is subscribed to on the shared frame_eye_service, and the last
         # frame sequence number it consumed.
         self._frame_eye: str | None = None
         self._frame_eye_seq = 0
+        # PSVR2 Toolkit source (psvr2://): this thread's reader while it is in use.
+        self._psvr2: Psvr2Reader | None = None
 
     def __del__(self):
         if self.serial_connection is not None:
@@ -228,6 +254,8 @@ class Camera:
         return v
 
     def _release_cv2_camera(self) -> None:
+        with _uvc_streams_lock:
+            _uvc_streams.pop(id(self), None)
         cam = self.cv2_camera
         if cam is not None:
             try:
@@ -255,6 +283,17 @@ class Camera:
         if self._frame_eye is not None:
             self._frame_eye = None
             frame_eye_service.unsubscribe()
+
+    def _close_psvr2(self) -> None:
+        reader, self._psvr2 = self._psvr2, None
+        if reader is not None:
+            reader.close()
+
+    @property
+    def psvr2_problem(self) -> str:
+        """Why the PSVR2 source has no picture (psvr2_toolkit), else ""."""
+        reader = self._psvr2
+        return reader.problem if reader is not None else ""
 
     def _open_frame_eye(self, source) -> None:
         self._close_frame_eye()
@@ -295,32 +334,137 @@ class Camera:
             return str(value)
 
     def _negotiate_uvc_profile(self, cam) -> None:
-        """Prefer the profile high-FPS webcam applications normally request.
+        """Ask for MJPG: compressed, it needs far less USB bandwidth than the YUY2
+        DirectShow commonly picks. A driver may reject it; capture then stays
+        usable in the driver's own format.
 
-        Camera drivers are allowed to reject either property; capture remains
-        usable with the driver's fallback profile in that case.
+        Do not set CAP_PROP_FPS: on DirectShow that restarts the stream in the
+        first format OpenCV knows, which undoes MJPG on a camera that also has
+        YUY2. The camera runs at the driver's default rate for the format.
         """
         try:
             requested_fourcc = cv2.VideoWriter_fourcc(*"MJPG")
             fourcc_ok = cam.set(cv2.CAP_PROP_FOURCC, requested_fourcc)
-            fps_ok = cam.set(cv2.CAP_PROP_FPS, _UVC_REQUESTED_FPS)
             actual_fourcc = Camera._fourcc_name(cam.get(cv2.CAP_PROP_FOURCC))
             actual_width = cam.get(cv2.CAP_PROP_FRAME_WIDTH)
             actual_height = cam.get(cv2.CAP_PROP_FRAME_HEIGHT)
             actual_fps = cam.get(cv2.CAP_PROP_FPS)
             logger.info(
-                "UVC profile: %sx%s @ %s fps, format=%s (MJPG accepted=%s, FPS accepted=%s)",
+                "UVC profile: %sx%s @ %s fps, format=%s (MJPG accepted=%s)",
                 int(actual_width),
                 int(actual_height),
                 actual_fps,
                 actual_fourcc,
                 fourcc_ok,
-                fps_ok,
             )
         except Exception as exc:
             # Profile negotiation is an optimization, never a reason to reject
             # a camera that the backend already opened successfully.
-            logger.warning("Could not negotiate UVC MJPEG/FPS profile: %s", exc)
+            logger.warning("Could not request MJPG from the USB camera: %s", exc)
+
+    def _open_uvc_as_mjpg(self, cam, index: int) -> None:
+        """Open a Windows camera in compressed MJPG from the start, so it asks for
+        less USB bandwidth. The normal open starts in the driver's default format
+        first, which is the part that fails beside a busy camera. Keeps the
+        driver's frame rate: changing it would restart the stream as YUY2."""
+        width, height = self._uvc_frame_size or self._sibling_frame_size() or (640, 480)
+        cam.open(
+            index,
+            cv2.CAP_DSHOW,
+            [
+                cv2.CAP_PROP_FRAME_WIDTH,
+                width,
+                cv2.CAP_PROP_FRAME_HEIGHT,
+                height,
+                cv2.CAP_PROP_FOURCC,
+                cv2.VideoWriter_fourcc(*"MJPG"),
+            ],
+        )
+        if cam.isOpened():
+            logger.info(
+                "Opened USB camera %s beside the other one: %sx%s, format=%s",
+                index,
+                int(cam.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                self._fourcc_name(cam.get(cv2.CAP_PROP_FOURCC)),
+            )
+
+    def _streaming_siblings(self) -> "list[Camera]":
+        now = time.monotonic()
+        with _uvc_streams_lock:
+            others = [c for c in _uvc_streams.values() if c is not self]
+        return [
+            c
+            for c in others
+            if now - c.last_frame_time < _USB_STREAM_FRESH_S and c._uvc_open_source != self._uvc_open_source
+        ]
+
+    def _sibling_frame_size(self) -> tuple[int, int] | None:
+        return next((c._uvc_frame_size for c in self._streaming_siblings() if c._uvc_frame_size), None)
+
+    def _reset_usb_conflict(self) -> None:
+        self.usb_conflict = False
+        self._uvc_attempt_started = None
+        self._uvc_failures = 0
+        self._uvc_try_mjpg = False
+
+    def _track_uvc_attempt(self) -> None:
+        """Judge the USB open made in this loop, once its first read is done.
+
+        Sets usb_conflict only for a connected camera that failed several times
+        in a row while the other camera streamed through every attempt. Two
+        cameras that both work never get here with a failure."""
+        started = self._uvc_attempt_started
+        if started is None:
+            return
+        self._uvc_attempt_started = None
+        now = time.monotonic()
+        if self.camera_status != CameraState.DISCONNECTED:
+            self._reset_usb_conflict()
+            self._uvc_stream_since = now
+            with _uvc_streams_lock:
+                _uvc_streams[id(self)] = self
+            return
+        if not any(c._uvc_stream_since <= started for c in self._streaming_siblings()):
+            self._reset_usb_conflict()
+            return
+        if self._uvc_failures == 0:
+            self._uvc_failing_since = started
+        self._uvc_failures += 1
+        if self._uvc_failures < _USB_CONFLICT_FAILURES or now - self._uvc_failing_since < _USB_CONFLICT_SECONDS:
+            return
+        # Listing devices can disturb a running camera: check at 3, 6, 12... failures.
+        rounds, rest = divmod(self._uvc_failures, _USB_CONFLICT_FAILURES)
+        if rest == 0 and rounds & (rounds - 1) == 0:
+            present = uvc_source_present(self._uvc_open_source)
+            if present and not self.usb_conflict:
+                logger.warning(
+                    "USB camera %s is connected but failed to open %s times while the other camera was running. "
+                    "The USB connection may not have room for both, or another app may be using it.",
+                    self._uvc_open_source,
+                    self._uvc_failures,
+                )
+            self.usb_conflict = present
+        # Every other attempt asks for MJPG; the rest stay normal opens.
+        self._uvc_try_mjpg = self.usb_conflict and not self._uvc_try_mjpg
+
+    def _try_http_fallback(self, source) -> bool:
+        """Count a failed HTTP attempt. Now and then, try the address with the plain
+        reader: True when that works and is now the open camera, else log why not."""
+        self._http_failures += 1
+        since = self._http_failures - _HTTP_FALLBACK_AFTER
+        if since < 0 or since % _HTTP_FALLBACK_EVERY or self.cancellation_event.is_set():
+            return False
+        # A server with room for one client must see the failed connection close first.
+        self._release_cv2_camera()
+        capture, problem = open_mjpeg(str(source))
+        if capture is None:
+            logger.warning("Could not open %s: %s", source, problem)
+            return False
+        logger.info("FFmpeg could not read %s; using the plain MJPEG reader", source)
+        self.cv2_camera = capture
+        self.camera_status = CameraState.CONNECTING
+        return True
 
     def _bump_network_reconnect_backoff(self) -> None:
         """Grow the network reconnect backoff (exponential, capped at
@@ -369,6 +513,8 @@ class Camera:
                 self._release_cv2_camera()
                 self._close_serial_connection()
                 self._close_frame_eye()
+                self._close_psvr2()
+                self._reset_usb_conflict()
                 return
             # If things aren't open, retry until they are. Don't let read requests come in any earlier
             # than this, otherwise we can deadlock ourselves.
@@ -376,6 +522,36 @@ class Camera:
             if new_source is not None and new_source != "":
                 source_changed = new_source != self.current_capture_source
                 addr = str(new_source)
+                if source_changed:
+                    self._reset_usb_conflict()
+                    self._uvc_frame_size = None
+                    self._http_failures = 0
+                if is_psvr2_source(addr):
+                    # One picture with both eyes; Bigscreen mode gives each eye its half.
+                    if source_changed or self._psvr2 is None:
+                        self._release_cv2_camera()
+                        self._close_serial_connection()
+                        self._close_frame_eye()
+                        self._close_psvr2()
+                        self._reset_frame_stats()
+                        self.current_capture_source = new_source
+                        self.camera_status = CameraState.CONNECTING
+                        self._psvr2 = Psvr2Reader()
+                    item = self._psvr2.read(0.25, self.cancellation_event)
+                    if item is None:
+                        if self._psvr2.problem:
+                            self.camera_status = CameraState.DISCONNECTED
+                            self.last_frame_time = 0.0
+                        continue
+                    gray, capture_ts = item
+                    self.camera_status = CameraState.CONNECTED
+                    self._update_frame_rate(gray.nbytes)
+                    self.frame_number += 1
+                    self.push_image_to_queue(
+                        cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), self.frame_number, self.fps, capture_ts
+                    )
+                    continue
+                self._close_psvr2()
                 if is_quest_source(addr):
                     # The Quest runs the model and sends its passes (quest_link): no pictures here.
                     if source_changed:
@@ -510,6 +686,7 @@ class Camera:
                                     _name,
                                 )
                                 self.camera_status = CameraState.DISCONNECTED
+                                self._reset_usb_conflict()  # not connected: another problem
                                 # Back off for the same duration as the enum cache TTL so
                                 # we don't trigger a new pygrabber scan on every loop tick.
                                 self._uvc_not_found_backoff = time.monotonic() + 3.0
@@ -576,15 +753,22 @@ class Camera:
                             and isinstance(open_source, str)
                             and open_source.startswith("/dev/")
                         )
+                        use_mjpg = is_uvc and self._uvc_try_mjpg and _backend == cv2.CAP_DSHOW
+                        if is_uvc:
+                            self._uvc_open_source = open_source
+                            self._uvc_attempt_started = time.monotonic()
                         # https://github.com/opencv/opencv/blob/4.8.0/modules/videoio/include/opencv2/videoio.hpp#L803
                         try:
                             opened, open_started = False, time.monotonic()
                             if _is_network_source:
+                                self._http_awaiting_first = True
                                 # Bounded connect and read: OpenCV's default is 30 s, during
                                 # which this thread can't see a cancel or start its backoff.
                                 opened = cam.open(open_source, cv2.CAP_FFMPEG, _NETWORK_CAPTURE_TIMEOUTS)
+                            if use_mjpg:
+                                self._open_uvc_as_mjpg(cam, open_source)
                             # Not for a network open that timed out: that would wait again.
-                            if not opened and time.monotonic() - open_started < 1.0:
+                            elif not opened and time.monotonic() - open_started < 1.0:
                                 cam.open(open_source, _backend)
                         except cv2.error as e:
                             logger.warning("Failed to open capture source %s: %s", new_source, e)
@@ -594,11 +778,13 @@ class Camera:
                                 self._bump_network_reconnect_backoff()
                             self.cancellation_event.wait(WAIT_TIME)
                             continue
-                        if is_uvc and cam.isOpened():
+                        if is_uvc and cam.isOpened() and not use_mjpg:
                             self._negotiate_uvc_profile(cam)
                         # A network open can return without raising yet still not be
                         # connected (dead host / timed-out mDNS). Treat that as a failed
                         # attempt so the backoff applies instead of spinning on reopen.
+                        if _is_network_source and not cam.isOpened() and self._try_http_fallback(new_source):
+                            cam = self.cv2_camera
                         if _is_network_source and not cam.isOpened():
                             self.camera_status = CameraState.DISCONNECTED
                             self._release_cv2_camera()
@@ -626,6 +812,7 @@ class Camera:
                 self._release_cv2_camera()
                 self._close_serial_connection()
                 self._close_frame_eye()
+                self._close_psvr2()
                 self.current_capture_source = None
                 self.camera_status = CameraState.DISCONNECTED
                 self.cancellation_event.wait(WAIT_TIME)
@@ -644,6 +831,7 @@ class Camera:
                     self.get_serial_camera_picture(True)
                 else:
                     self.get_cv2_camera_picture(True)
+                    self._track_uvc_attempt()
                 if self.camera_status != CameraState.DISCONNECTED:
                     if not owns_status:
                         self.camera_status = CameraState.CONNECTED
@@ -677,6 +865,9 @@ class Camera:
                 raise RuntimeError("Problem while getting frame")
             frame_bytes = image.nbytes
             height, width = image.shape[:2]
+            self._uvc_frame_size = (int(width), int(height))
+            self._http_failures = 0
+            self._http_awaiting_first = False
             if int(width) > 680:
                 aspect_ratio = float(width) / float(height)
                 new_height = int(680 / aspect_ratio)
@@ -708,6 +899,8 @@ class Camera:
                     exc,
                 )
             self.camera_status = CameraState.DISCONNECTED
+            if is_http and self._http_awaiting_first and self._try_http_fallback(self.current_capture_source):
+                return
             # Clear the not-found backoff so we immediately attempt a reconnect rather
             # than waiting up to 3 s: the camera was working moments ago, so it's
             # very likely still present in the DirectShow enum list.

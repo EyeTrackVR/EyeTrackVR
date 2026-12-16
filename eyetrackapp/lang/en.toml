@@ -37,8 +37,6 @@ vrcft = "VRCFT Module Settings"
 setup_frame = "Steam Frame"
 # Sidebar header above the camera source fields
 camera_settings = "Camera settings"
-# Shared camera input hint (ETVR mode)
-source_hint = "Scan for cameras or enter a UVC index, COM port or URL."
 left_source_tip = "Where the left eye camera comes from. Pick from the list or type a USB camera number, a COM port or a web address."
 right_source_tip = "Where the right eye camera comes from. Same options as the left."
 # Label for the single shared source field (Bigscreen mode)
@@ -70,6 +68,10 @@ start_calibration = "Start Calibration"
 start_calibration_tip = "Calibrate your gaze. NEXT uses Smart Calib dots in your headset. Other trackers use a dot spiral."
 # Calibration button label while calibrating
 stop_calibration = "Stop Calibration"
+# Button: recenter gaze on both eyes
+recenter_btn = "Recenter Eyes"
+# Tooltip on the recenter button
+recenter_btn_tip = "Look straight ahead, then click to make where you're looking the center."
 preview_btn = "Preview in Headset"
 stop_preview = "Stop Preview"
 preview_btn_tip = "Shows your gaze as a ring in the headset so you can check tracking and calibration."
@@ -136,6 +138,8 @@ status_calibrating = "Calibrating"
 status_no_camera = "No camera selected"
 status_connecting = "Connecting..."
 status_reconnecting = "Reconnecting..."
+# A USB camera keeps failing to open while the other eye's camera streams
+status_usb_conflict = "This camera won't open while the other one is running. Try another USB port, or close other apps that use it."
 # Steam Frame eye camera connected but no frames (headset not worn)
 status_frame_waiting = "Waiting for the eye cameras (put the headset on)"
 status_quest_tracking = "Tracking on HMD"
@@ -149,6 +153,13 @@ quest_switch_stream = "{name} now sends its camera pictures instead of tracking.
 # Steam Frame eye cameras: SteamVR's eye tracker is off / not started yet
 status_frame_eye_tracking_off = "Eye tracking is off in SteamVR settings: turn it on to use the Frame's eye cameras"
 status_frame_not_ready = "Waiting for SteamVR eye tracking to start"
+# PSVR2 eye cameras through the PSVR2 Toolkit: why there is no picture
+status_psvr2_windows_only = "The PSVR2's eye cameras only work on Windows"
+status_psvr2_no_toolkit = "PSVR2 Toolkit not found. Install version 1.0.0 or newer, then start SteamVR."
+status_psvr2_not_running = "Waiting for the PSVR2: start SteamVR with the headset connected"
+status_psvr2_blocked = "Windows blocked access to the PSVR2 Toolkit. Start SteamVR without administrator rights."
+status_psvr2_no_pictures = "No eye pictures from the PSVR2. Put the headset on, and jailbreak it again if it was turned off."
+status_psvr2_incompatible = "This PSVR2 Toolkit version doesn't work with EyeTrackVR. Update both to the latest version."
 status_awaiting_crop = "Select a crop area"
 status_calibration = "Calibration"
 
@@ -247,7 +258,7 @@ center_dot_panel = "Look at the center dot"
 # Settings scaffolding: section headers, Advanced toggle, Reset/Delete
 # ---------------------------------------------------------------------------
 [settings_base]
-show_advanced = "Advanced settings  ›"
+show_advanced = "Advanced settings"
 advanced_page_title = "Advanced settings"
 advanced_notice_title = "Before you continue"
 advanced_notice_body = "Advanced settings are old tuning options and settings for advanced users. You should not need to touch most of them. Over time many of these will be removed entirely. The app's default settings are ideal for nearly all users."
@@ -264,6 +275,7 @@ section_osc_advanced = "Advanced OSC"
 section_tracking_algo = "Tracking algorithm"
 section_blink = "Blink algorithm"
 section_algo_advanced = "Advanced tracking algorithm"
+section_next_crop = "Camera crop (NEXT)"
 section_vrcft = "VRCFT Settings"
 
 # ---------------------------------------------------------------------------
@@ -297,7 +309,7 @@ eye_diff_threshold_tip = "How far apart the eyes must be before Outer Eye Fallof
 use_overlay_cal = "Use SteamVR overlay for calibration"
 use_overlay_cal_tip = "Calibrate inside the headset. Turn off to use the on-screen calibration instead."
 vr_dashboard = "SteamVR dashboard panel"
-vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Calibrate, Refine Expressions and foveated rendering."
+vr_dashboard_tip = "Adds an EyeTrackVR tab to the SteamVR dashboard for Calibrate, Recenter, Refine Expressions and foveated rendering."
 # Language selector (dropdown)
 language = "Language"
 language_tip = "Choose the app language. EyeTrackVR restarts to apply it."
@@ -389,6 +401,21 @@ min_blink_size_tip = "Calibration restarts if your eyelids moved less than this.
 [algo_advanced]
 ellipse_pupil_dilation = "Ellipse-based pupil dilation"
 ransac_thresh_add = "RANSAC threshold offset"
+
+# ---------------------------------------------------------------------------
+# Camera crop, flips and turns for NEXT (Algorithm page, Advanced)
+# ---------------------------------------------------------------------------
+[next_crop]
+enable = "Crop, flip or turn the camera pictures for NEXT"
+enable_tip = "Most headsets don't need this. When off, only camera rotation applies."
+hint = "Drag to crop. Run Smart Calib again after changes."
+no_picture = "No picture"
+turn_left = "Turn left"
+turn_right = "Turn right"
+flip_h = "Flip horizontally"
+flip_v = "Flip vertically"
+reset = "Reset"
+reset_tip = "Use the whole picture, without flips. The turn stays."
 
 # ---------------------------------------------------------------------------
 # Algo Settings tab chrome (advanced popup, eye preview)
@@ -503,8 +530,8 @@ setup_bad_download = "The download wasn't the expected file, so nothing was inst
 setup_write_failed = "Couldn't save PimaxMagic4All. Close any game using it and try again."
 setup_steamvr_running = "Close SteamVR, then press Set up again."
 setup_system_files_failed = "Not installed: the Windows prompt was declined or the copy failed. Press Set up to retry."
-setup_quad_views_failed = "PimaxMagic4All is ready, but Quad-Views-Foveated wasn't installed, so OpenXR games aren't covered. Press Set up to retry."
-quad_views_missing = "Set up adds support for OpenXR games."
+setup_quad_views_failed = "PimaxMagic4All is ready, but Quad-Views-Foveated couldn't be set up. Press Set up to retry."
+quad_views_missing = "Set up adds quad views for the OpenXR games that use them."
 method_label = "Method"
 method_auto = "Auto: {method}"
 method_inject = "PimaxMagic4All"
@@ -830,6 +857,8 @@ mode_frame_desc = "The Steam Frame's built-in eye cameras. Nothing to plug in."
 cameras_title = "Connect your cameras"
 cameras_intro_etvr = "Choose the camera for each eye."
 cameras_intro_bigscreen = "Choose your headset's eye camera."
+# {source}: the PSVR2 entry in the camera list
+cameras_intro_psvr2 = "For a PSVR2, keep \"{source}\": it needs the PSVR2 Toolkit 1.0.0 or newer and a jailbroken headset. For another headset, choose its eye camera."
 cameras_intro_frame = "Your Steam Frame's own eye cameras are used. There is nothing to connect: press Next."
 cameras_searching = "Searching for cameras..."
 cameras_found = "Cameras found: {count}"
@@ -865,7 +894,7 @@ foveation_openxr_ok = "OpenXR games on {runtime}, through EyeTrackVR's OpenXR la
 foveation_openxr_steamvr = "OpenXR games on SteamVR, through the SteamVR driver"
 foveation_openxr_missing = "OpenXR: no runtime is active"
 foveation_linux_hint = "On Linux, OpenXR games that read eye tracking themselves follow your eyes. PimaxMagic4All and Quad-Views-Foveated are Windows only."
-done_title = "You're all set"
+done_title = "You're all set!"
 done_headset = "Headset: {headset}"
 done_camera = "Camera: {camera}"
 done_left = "Left eye: {camera}"
@@ -885,20 +914,20 @@ done_restart_language = "Restart EyeTrackVR to show the rest of the app in the n
 title = "EyeTrackVR update"
 available = "{version} is available"
 installed = "You have {version}."
-prerelease_note = "This is a pre-release (beta) version."
+prerelease_note = "This is a beta version."
 install = "Update now"
-install_hint = "Update now downloads the installer, closes EyeTrackVR, installs and starts it again. Windows asks for permission once."
+install_hint = "EyeTrackVR will close, update and start again. Windows will ask for permission."
 open_page = "Open download page"
 later = "Later"
 skip = "Skip this version"
 cancel = "Cancel"
 downloading = "Downloading… {percent}%"
-download_failed = "The update could not be downloaded or did not pass its check. Try again, or use the download page."
-installing = "Starting the installer… EyeTrackVR will close."
-check_failed = "Could not check for updates. Check your internet connection and try again."
-up_to_date = "You have the newest version ({version})."
+download_failed = "The update failed. Try again, or use the download page."
+installing = "Closing EyeTrackVR to install the update…"
+check_failed = "Couldn't check for updates. Check your internet connection."
+up_to_date = "You're up to date ({version})."
 # Update now while SteamVR runs: it holds the driver files open
-close_steamvr = "Close SteamVR first: the update replaces files SteamVR is using. Then press Update now again."
+close_steamvr = "Close SteamVR, then press Update now again. The update can't install while SteamVR is running."
 
 # ---------------------------------------------------------------------------
 # SteamVR dashboard panel (General Settings > SteamVR dashboard panel). The
@@ -906,6 +935,9 @@ close_steamvr = "Close SteamVR first: the update replaces files SteamVR is using
 # ---------------------------------------------------------------------------
 [dashboard]
 calibrate = "Calibrate"
+recenter = "Recenter"
+# The recenter button for the 2 seconds after it is pressed
+recenter_wait = "Look straight ahead"
 # One button: it starts the guided expression refinement, or clears the stored one
 refine = "Refine Expressions"
 refine_clear = "Clear Refinement"
