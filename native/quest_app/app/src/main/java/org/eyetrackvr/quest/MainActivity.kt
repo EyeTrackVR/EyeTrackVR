@@ -37,7 +37,7 @@ import android.widget.TextView
  * work happens in [TrackerService].
  */
 class MainActivity : Activity() {
-    private enum class Screen { MODE, CAMERAS, PC, CALIBRATE, STATUS }
+    private enum class Screen { MODE, CAMERAS, FACE, PC, CALIBRATE, STATUS }
 
     private lateinit var settings: Settings
     private val handler = Handler(Looper.getMainLooper())
@@ -269,10 +269,22 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun steps(): List<Screen> = when (settings.mode) {
-        Mode.PC -> listOf(Screen.MODE, Screen.CAMERAS, Screen.PC)
-        Mode.STANDALONE -> listOf(Screen.MODE, Screen.CAMERAS, Screen.CALIBRATE)
-        else -> listOf(Screen.MODE, Screen.CAMERAS)
+    private fun steps(): List<Screen> {
+        // The face camera step only with more cameras than eyes (and while it is open, should one go).
+        val face = (service?.cameras?.size ?: 0) > 2 || screen == Screen.FACE
+        val cameras = if (face) listOf(Screen.CAMERAS, Screen.FACE) else listOf(Screen.CAMERAS)
+        return listOf(Screen.MODE) + cameras + when (settings.mode) {
+            Mode.PC -> listOf(Screen.PC)
+            Mode.STANDALONE -> listOf(Screen.CALIBRATE)
+            else -> emptyList<Screen>()
+        }
+    }
+
+    /** The step after [step], decided now: a camera may have come or gone since its page opened. */
+    private fun forward(step: Screen) {
+        val steps = steps()
+        val next = steps.getOrNull(steps.indexOf(step) + 1)
+        if (next == null) finishSetup() else show(next)
     }
 
     /** One wizard step. Returns its Next (or Finish) button. */
@@ -305,6 +317,7 @@ class MainActivity : Activity() {
         when (next) {
             Screen.MODE -> showMode()
             Screen.CAMERAS -> showCameras()
+            Screen.FACE -> showFace()
             Screen.PC -> showPc()
             Screen.CALIBRATE -> showCalibrate()
             Screen.STATUS -> showStatus()
@@ -365,13 +378,8 @@ class MainActivity : Activity() {
             }
         }
 
-        val next = wizardPage(Screen.CAMERAS, R.string.cameras_title, onNext = {
-            when (settings.mode) {
-                Mode.PC -> show(Screen.PC)
-                Mode.STANDALONE -> show(Screen.CALIBRATE)
-                else -> finishSetup()
-            }
-        }) {
+        val built = steps()
+        val next = wizardPage(Screen.CAMERAS, R.string.cameras_title, onNext = { forward(Screen.CAMERAS) }) {
             addView(label(getString(if (tracks) R.string.cameras_intro_track else R.string.cameras_intro_stream)))
             // As wide as the two eyes, so Swap sits centred under them.
             add(LinearLayout(this@MainActivity).apply {
@@ -405,7 +413,12 @@ class MainActivity : Activity() {
         tickMs = PREVIEW_TICK_MS
         val drawn = arrayOfNulls<Frame>(2)
         val drawnRotation = IntArray(2)
-        onTick = {
+        onTick = tick@{
+            // A third camera plugged in adds the face step: the header and Next/Finish change with it.
+            if (steps() != built) {
+                show(Screen.CAMERAS)
+                return@tick
+            }
             val s = service!!
             var any = false
             val plugged = s.cameras
@@ -421,35 +434,118 @@ class MainActivity : Activity() {
                 val camera = plugged.firstOrNull { it.key == settings.cameraKey(side) }
                 val frame = s.hub.latest(side)
                 val fps = s.hub.fps(side)
-                val caption = when {
-                    camera == null -> getString(R.string.camera_none)
-                    s.cameraError(side) != null -> s.cameraError(side)
-                    fps <= 0f && camera.uvc && cameraBlocked() ->
-                        getString(R.string.camera_blocked)
-                    fps <= 0f -> s.cameraStatus(side) ?: getString(R.string.camera_waiting)
-                    else -> getString(R.string.camera_fps, camera.label, fps.toInt())
-                }
-                if (captions[side].text.toString() != caption) captions[side].text = caption
+                val text = caption(s, side, camera, fps)
+                if (captions[side].text.toString() != text) captions[side].text = text
                 val shown = if (frame != null && fps > 0f) frame else null
                 if (shown != null) any = true
                 val rotation = if (tracks) settings.rotation(side) else 0
                 if (shown === drawn[side] && rotation == drawnRotation[side] && previews[side].drawable != null) continue
                 drawn[side] = shown
                 drawnRotation[side] = rotation
-                if (shown != null) {
-                    resizers[side].resize(shown, rotation, plane)
-                    for (i in pixels.indices) {
-                        val v = plane[i].toInt().coerceIn(0, 255)
-                        pixels[i] = Color.rgb(v, v, v)
-                    }
-                    bitmap[side].setPixels(pixels, 0, PREVIEW, 0, 0, PREVIEW, PREVIEW)
-                } else {
-                    bitmap[side].eraseColor(SURFACE)
-                }
-                previews[side].setImageBitmap(bitmap[side])
-                previews[side].invalidate()
+                paint(shown, rotation, resizers[side], plane, pixels, bitmap[side], previews[side])
             }
             next.isEnabled = any
+        }
+    }
+
+    /** What a camera of [slot] is doing, under its preview. */
+    private fun caption(s: TrackerService, slot: Int, camera: CameraDevice?, fps: Float): String {
+        val error = s.cameraError(slot)
+        return when {
+            camera == null -> getString(R.string.camera_none)
+            error != null -> error
+            fps <= 0f && camera.uvc && cameraBlocked() -> getString(R.string.camera_blocked)
+            fps <= 0f -> s.cameraStatus(slot) ?: getString(R.string.camera_waiting)
+            else -> getString(R.string.camera_fps, camera.label, fps.toInt())
+        }
+    }
+
+    /** Draws [frame] (null: nothing) into a PREVIEW x PREVIEW preview. */
+    private fun paint(
+        frame: Frame?, rotation: Int, resizer: AreaResizer, plane: FloatArray, pixels: IntArray,
+        bitmap: Bitmap, view: ImageView,
+    ) {
+        if (frame != null) {
+            resizer.resize(frame, rotation, plane)
+            for (i in pixels.indices) {
+                val v = plane[i].toInt().coerceIn(0, 255)
+                pixels[i] = Color.rgb(v, v, v)
+            }
+            bitmap.setPixels(pixels, 0, PREVIEW, 0, 0, PREVIEW, PREVIEW)
+        } else {
+            bitmap.eraseColor(SURFACE)
+        }
+        view.setImageBitmap(bitmap)
+        view.invalidate()
+    }
+
+    private var address: String? = null
+    private var addressMs = 0L
+
+    private fun faceUrl(): String {
+        // Looked up every few seconds, not on every tick.
+        val now = System.currentTimeMillis()
+        if (now - addressMs > 3000) {
+            address = MjpegServer.localAddress()
+            addressMs = now
+        }
+        return getString(R.string.face_url, address ?: "<headset IP>", MJPEG_PORT)
+    }
+
+    private fun showFace() {
+        val preview = ImageView(this)
+        val status = label(muted = true, small = true)
+        val url = label(small = true)
+        val bitmap = Bitmap.createBitmap(PREVIEW, PREVIEW, Bitmap.Config.ARGB_8888)
+        val resizer = AreaResizer(PREVIEW)
+        val plane = FloatArray(PREVIEW * PREVIEW)
+        val pixels = IntArray(PREVIEW * PREVIEW)
+        // "none" first, then the cameras neither eye uses.
+        var keys = listOf(CAMERA_NONE)
+        var listed: List<String>? = null
+        fun chosen() = keys.indexOf(settings.cameraKey(FACE)).coerceAtLeast(0)
+        val picker = dropdown { position ->
+            if (position != chosen() && position < keys.size) service?.selectCamera(FACE, keys[position])
+        }
+
+        wizardPage(Screen.FACE, R.string.face_title, onNext = { forward(Screen.FACE) }) {
+            addView(label(getString(R.string.face_intro)))
+            add(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(picker, LinearLayout.LayoutParams(dp(EYE), WRAP))
+                preview.background = fill(SURFACE, BORDER)
+                preview.setPadding(dp(1), dp(1), dp(1), dp(1))
+                addView(preview, LinearLayout.LayoutParams(dp(EYE), dp(EYE)).apply { topMargin = dp(8) })
+                addView(status, LinearLayout.LayoutParams(dp(EYE), WRAP).apply { topMargin = dp(4) })
+            }, top = 12)
+            add(url, top = 10, width = MATCH)
+        }
+
+        tickMs = PREVIEW_TICK_MS
+        var drawn: Frame? = null
+        onTick = {
+            val s = service!!
+            val eyes = setOf(settings.cameraKey(LEFT), settings.cameraKey(RIGHT))
+            val free = s.cameras.filter { it.key !in eyes }
+            val now = free.map { "${it.key} ${it.label}" }
+            if (now != listed) {
+                listed = now
+                keys = listOf(CAMERA_NONE) + free.map { it.key }
+                picker.adapter = choices(listOf(getString(R.string.camera_choice_none)) + free.map { it.label })
+            }
+            if (picker.selectedItemPosition != chosen()) picker.setSelection(chosen())
+            val camera = free.firstOrNull { it.key == settings.cameraKey(FACE) }
+            val fps = s.faceHub.fps(0)
+            val text = caption(s, FACE, camera, fps)
+            if (status.text.toString() != text) status.text = text
+            val streaming = if (camera != null) faceUrl() else ""
+            if (url.text.toString() != streaming) url.text = streaming
+            val frame = s.faceHub.latest(0)
+            val shown = if (frame != null && fps > 0f) frame else null
+            if (shown !== drawn || preview.drawable == null) {
+                drawn = shown
+                paint(shown, 0, resizer, plane, pixels, bitmap, preview)
+            }
         }
     }
 
@@ -545,6 +641,7 @@ class MainActivity : Activity() {
         val headline = label()
         val hint = label(muted = true, small = true)
         val rates = label(muted = true, small = true)
+        val face = label(muted = true, small = true)
         val mode = settings.mode
         page(
             header = null,
@@ -564,12 +661,15 @@ class MainActivity : Activity() {
             addView(headline)
             add(hint, top = 4, width = MATCH)
             add(rates, top = 10)
+            add(face, top = 4, width = MATCH)
         }
         onTick = {
             val s = service!!
             val left = s.hub.fps(LEFT).toInt()
             val right = s.hub.fps(RIGHT).toInt()
             rates.text = getString(R.string.status_fps, left, right)
+            val faceText = if (s.mjpeg.running) getString(R.string.status_face, s.faceHub.fps(0).toInt(), faceUrl()) else ""
+            if (face.text.toString() != faceText) face.text = faceText
             val error = s.trackerError
             headline.setTextColor(if (error != null) DANGER else FG)
             when {

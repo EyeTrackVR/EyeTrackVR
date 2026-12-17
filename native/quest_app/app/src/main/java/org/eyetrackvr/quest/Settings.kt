@@ -14,6 +14,10 @@ object Mode {
 /** The camera key of an eye the user chose to leave without a camera. */
 const val CAMERA_NONE = "none"
 
+/** The face camera's slot, after the two eyes: it has a camera key, nothing else. */
+const val FACE = 2
+private val SLOT_NAMES = arrayOf("left", "right", "face")
+
 class Settings(context: Context) {
     val prefs: SharedPreferences = context.getSharedPreferences("etvr", Context.MODE_PRIVATE)
 
@@ -30,10 +34,13 @@ class Settings(context: Context) {
         get() = prefs.getString("pc_name", "") ?: ""
         set(value) = prefs.edit().putString("pc_name", value).apply()
 
-    /** The camera of an eye: its key, [CAMERA_NONE], or empty to take whichever is free. */
-    fun cameraKey(side: Int): String = prefs.getString("camera_${SIDE_NAMES[side]}", "") ?: ""
+    /**
+     * The camera of an eye or of [FACE]: its key, [CAMERA_NONE], or empty to
+     * take whichever is free (an eye) or none (the face).
+     */
+    fun cameraKey(slot: Int): String = prefs.getString("camera_${SLOT_NAMES[slot]}", "") ?: ""
 
-    fun setCameraKey(side: Int, key: String) = prefs.edit().putString("camera_${SIDE_NAMES[side]}", key).apply()
+    fun setCameraKey(slot: Int, key: String) = prefs.edit().putString("camera_${SLOT_NAMES[slot]}", key).apply()
 
     fun rotation(side: Int): Int = prefs.getInt("rotation_${SIDE_NAMES[side]}", 0)
 

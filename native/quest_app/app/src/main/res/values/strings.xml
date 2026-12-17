@@ -33,6 +33,10 @@
     <string name="swap">Swap</string>
     <string name="rotate">Rotate</string>
 
+    <string name="face_title">Face camera</string>
+    <string name="face_intro">Optional: choose a face camera. The headset serves it as an MJPEG stream for face tracking on your PC.</string>
+    <string name="face_url">Stream: http://%1$s:%2$d/</string>
+
     <string name="pc_title">Your PC</string>
     <string name="pc_intro">Open EyeTrackVR on your PC, on the same Wi-Fi as this headset. Then choose your PC here.</string>
     <string name="pc_searching">Searching for your PC…</string>
@@ -57,6 +61,7 @@
     <string name="status_standalone_hint">In VRChat: Action Menu → Options → OSC → Enabled.</string>
     <string name="status_error">Tracking failed: %1$s</string>
     <string name="status_fps">Left %1$d fps · Right %2$d fps</string>
+    <string name="status_face">Face %1$d fps · %2$s</string>
     <string name="status_calibrate">Calibrate</string>
     <string name="status_setup">Setup wizard</string>
     <string name="status_stop">Stop and close</string>

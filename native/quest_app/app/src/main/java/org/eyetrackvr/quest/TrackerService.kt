@@ -31,6 +31,8 @@ class TrackerService : Service() {
     lateinit var link: PcLink
         private set
     val hub = FrameHub()
+    /** The face camera, as side 0 of a hub of its own. */
+    val faceHub = FrameHub()
 
     /** USB cameras plugged in now. */
     @Volatile var cameras: List<CameraDevice> = emptyList()
@@ -44,9 +46,11 @@ class TrackerService : Service() {
         private set
 
     private val stream = StreamServer(hub)
+    val mjpeg = MjpegServer(faceHub)
     private val main = Handler(Looper.getMainLooper())
-    private val sources = arrayOfNulls<CameraSource>(2)
-    private val sourceIds = arrayOf("", "")
+    // Left, right, face.
+    private val sources = arrayOfNulls<CameraSource>(3)
+    private val sourceIds = arrayOf("", "", "")
     private lateinit var usbWatcher: UsbWatcher
     private var wifiLock: WifiManager.WifiLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -90,8 +94,9 @@ class TrackerService : Service() {
         stopCalibration()
         usbWatcher.stop()
         main.removeCallbacksAndMessages(null)
-        for (side in 0..1) stopSource(side)
+        for (slot in 0..FACE) stopSource(slot)
         stream.stop()
+        mjpeg.stop()
         link.stop()
         runCatching { wifiLock?.release() }
         runCatching { multicastLock?.release() }
@@ -121,21 +126,32 @@ class TrackerService : Service() {
         val found = CameraDevices.list(this)
         cameras = found
         // A side without a camera takes the first one the other side is not using,
-        // unless the user left that eye without one (single-eye tracking).
+        // unless the user left that eye without one (single-eye tracking). The face camera is never taken.
+        val face = settings.cameraKey(FACE)
         for (side in 0..1) {
             val key = settings.cameraKey(side)
             if (key == CAMERA_NONE || found.any { it.key == key }) continue
             val other = settings.cameraKey(1 - side)
-            found.firstOrNull { it.key != other }?.let { settings.setCameraKey(side, it.key) }
+            found.firstOrNull { it.key != other && it.key != face }?.let { settings.setCameraKey(side, it.key) }
         }
-        for (side in 0..1) {
-            val camera = found.firstOrNull { it.key == settings.cameraKey(side) }
+        // The face first: a camera an eye just took from it is closed before the eye opens it.
+        for (slot in intArrayOf(FACE, LEFT, RIGHT)) {
+            val key = settings.cameraKey(slot)
+            // A camera has one user: an eye wins over the face.
+            val taken = slot == FACE && (key == settings.cameraKey(LEFT) || key == settings.cameraKey(RIGHT))
+            val camera = if (taken) null else found.firstOrNull { it.key == key }
             val id = if (camera == null) "" else "${camera.key}|${camera.device.deviceName}"
-            if (id == sourceIds[side]) continue
-            stopSource(side)
-            sourceIds[side] = id
+            if (id == sourceIds[slot]) continue
+            stopSource(slot)
+            sourceIds[slot] = id
             if (camera == null) continue
-            startSource(side, camera)
+            startSource(slot, camera)
+        }
+        // The face stream does not depend on where the eyes are tracked.
+        if (sources[FACE] != null) {
+            runCatching { mjpeg.start() }.onFailure { Log.w(TAG, "Cannot serve the face camera", it) }
+        } else {
+            mjpeg.stop()
         }
 
         val mode = settings.mode
@@ -153,14 +169,14 @@ class TrackerService : Service() {
         }
     }
 
-    private fun startSource(side: Int, camera: CameraDevice) {
-        val onFrame = { frame: Frame -> hub.put(side, frame) }
+    private fun startSource(slot: Int, camera: CameraDevice) {
+        val onFrame = { frame: Frame -> if (slot == FACE) faceHub.put(0, frame) else hub.put(slot, frame) }
         val source = when {
             camera.bulk -> UvcBulkSource(this, camera, onFrame)
             camera.uvc -> UvcSource(this, camera, onFrame)
             else -> SerialSource(this, camera, onFrame)
         }
-        sources[side] = source
+        sources[slot] = source
         try {
             source.start()
         } catch (e: Exception) {
@@ -168,34 +184,36 @@ class TrackerService : Service() {
         }
     }
 
-    private fun stopSource(side: Int) {
-        runCatching { sources[side]?.stop() }
-        sources[side] = null
-        sourceIds[side] = ""
-        hub.clear(side)
+    private fun stopSource(slot: Int) {
+        runCatching { sources[slot]?.stop() }
+        sources[slot] = null
+        sourceIds[slot] = ""
+        if (slot == FACE) faceHub.clear(0) else hub.clear(slot)
     }
 
-    fun cameraError(side: Int): String? = sources[side]?.error
+    fun cameraError(slot: Int): String? = sources[slot]?.error
 
-    fun cameraStatus(side: Int): String? = sources[side]?.status
+    fun cameraStatus(slot: Int): String? = sources[slot]?.status
 
     /**
      * The user's choice of camera for an eye ([CAMERA_NONE] for none). A camera
      * the other eye was using changes places with this eye's.
      */
-    fun selectCamera(side: Int, key: String) {
-        val previous = settings.cameraKey(side)
+    fun selectCamera(slot: Int, key: String) {
+        val previous = settings.cameraKey(slot)
         if (key == previous) return
-        if (key != CAMERA_NONE && settings.cameraKey(1 - side) == key) {
+        if (slot != FACE && key != CAMERA_NONE && settings.cameraKey(1 - slot) == key) {
             swapCameras()
             return
         }
-        settings.setCameraKey(side, key)
+        // An eye takes its camera from the face (the face is only offered free ones).
+        if (slot != FACE && key == settings.cameraKey(FACE)) settings.setCameraKey(FACE, CAMERA_NONE)
+        settings.setCameraKey(slot, key)
         refresh()
     }
 
     fun restartCameras() {
-        for (side in 0..1) stopSource(side)
+        for (slot in 0..FACE) stopSource(slot)
         refresh()
     }
 
