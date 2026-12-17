@@ -1123,7 +1123,8 @@ def test_rotation_pictures_shrink_so_the_turn_buttons_stay_in_view(tk_root):
 
     resize(900)
     assert w._preview_box == sw._PREVIEW_BOX and buttons_in_view()
-    exact = 900 - (page.winfo_height() - page.winfo_reqheight())  # the page fits to the pixel
+    # The page fits to the pixel. From the real height: a small screen (CI) caps the window below 900
+    exact = top.winfo_height() - (page.winfo_height() - page.winfo_reqheight())
 
     resize(exact - 30)
     assert w._preview_box == sw._PREVIEW_BOX - 30 and buttons_in_view()

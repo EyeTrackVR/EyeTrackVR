@@ -3,6 +3,7 @@
 
 import os
 import logging
+import ntpath
 import time
 from collections import deque
 import numpy as np
@@ -178,7 +179,8 @@ def model_file_for_variant(variant: str) -> str:
 def calibration_model_name(model_path):
     if not isinstance(model_path, str) or not model_path:
         return None
-    return os.path.basename(model_path).replace(".fp16", "")
+    # ntpath splits on both / and \, so the name is the same on every system
+    return ntpath.basename(model_path).replace(".fp16", "")
 
 
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
