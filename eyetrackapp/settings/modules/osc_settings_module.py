@@ -4,9 +4,18 @@ from settings.modules.base_module import BaseSettingsModule, BaseValidationModel
 import tkinter as tk
 from tkinter import ttk
 
+import ui_theme
+from osc import babble_input
 from utils.tooltips import attach_tooltip
 
 from localization import tr
+
+# Babble input state -> its text
+_BABBLE_STATUS = {
+    babble_input.WAITING: "osc.babble_waiting",
+    babble_input.RECEIVING: "osc.babble_receiving",
+    babble_input.BLOCKED: "osc.babble_blocked",
+}
 
 
 class OSCValidationModel(BaseValidationModel):
@@ -17,6 +26,7 @@ class OSCValidationModel(BaseValidationModel):
     gui_osc_vrcft_v2: bool
     gui_pyvrcft: bool
     gui_use_module: bool
+    gui_babble: bool
 
     @model_validator(mode="after")
     def check_osc_vrcft_versions(self):
@@ -49,6 +59,7 @@ class OSCSettingsModule(BaseSettingsModule):
         self.gui_osc_vrcft_v2 = f"-OSCVRCFTV2{widget_id}-"
         self.gui_pyvrcft = f"-OSCPYVRCFT{widget_id}-"
         self.gui_use_module = f"-OSCUSEMODULE{widget_id}-"
+        self.gui_babble = f"-OSCBABBLE{widget_id}-"
 
     def get_values_map(self) -> dict:
         values = {}
@@ -88,16 +99,44 @@ class OSCSettingsModule(BaseSettingsModule):
         osc_bar.grid(row=0, column=0, sticky="w", pady=2)
         mode_var = tk.StringVar(value=osc_out_initial)
         self.tk_vars[self.gui_osc_output_mode] = mode_var
-        # pyVRCFT here; VRC Native is the same choice, under Advanced (build_advanced)
+        # VRC Native is the same choice, under Advanced (build_advanced)
         pyvrcft_rb = ttk.Radiobutton(osc_bar, text=tr("osc.mode_pyvrcft"), variable=mode_var, value="pyvrcft")
         pyvrcft_rb.pack(side="left", padx=(8, 4))
         attach_tooltip(pyvrcft_rb, tr("osc.mode_pyvrcft_tip"))
+        # Through the ETVR module in the VRCFaceTracking app, for people who run it for their mouth
+        vrcft_rb = ttk.Radiobutton(osc_bar, text=tr("osc.mode_vrcft"), variable=mode_var, value="vrcft_v2")
+        vrcft_rb.pack(side="left", padx=4)
+        attach_tooltip(vrcft_rb, tr("osc.mode_vrcft_tip"))
 
         ros_var = tk.BooleanVar(value=bool(self.config.gui_ROSC))
         self.tk_vars[self.gui_ROSC] = ros_var
         receive_cb = ttk.Checkbutton(osc_bar, text=tr("osc.receive"), variable=ros_var)
         receive_cb.pack(side="left", padx=(24, 8))
         attach_tooltip(receive_cb, tr("osc.receive_tip"))
+
+        babble_bar = ttk.Frame(parent)
+        babble_bar.grid(row=1, column=0, sticky="w", pady=2)
+        babble_var = tk.BooleanVar(value=bool(self.config.gui_babble))
+        self.tk_vars[self.gui_babble] = babble_var
+        babble_cb = ttk.Checkbutton(babble_bar, text=tr("osc.babble"), variable=babble_var)
+        babble_cb.pack(side="left", padx=8)
+        attach_tooltip(babble_cb, tr("osc.babble_tip"))
+        status = ttk.Label(babble_bar, foreground=ui_theme.color("muted"))
+        status.pack(side="left", padx=8)
+
+        def sync_mode(*_args):
+            # Only the pyVRCFT output can send a mouth
+            babble_cb.configure(state="normal" if mode_var.get() == "pyvrcft" else "disabled")
+
+        def sync_status():
+            if status.winfo_ismapped():
+                key = _BABBLE_STATUS.get(babble_input.status())
+                status.configure(text=tr(key, port=self.config.gui_babble_port) if key else "")
+            status.after(500, sync_status)
+
+        mode_var.trace_add("write", sync_mode)
+        sync_mode()
+        sync_status()
 
     def build_advanced(self, parent):
         # The other output mode: one choice with pyVRCFT (same variable)

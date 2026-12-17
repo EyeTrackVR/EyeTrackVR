@@ -16,6 +16,7 @@ from .expressions import (
     compute_legacy_lid_bits,
     compute_legacy_outputs,
     compute_outputs,
+    is_eye_param,
     native_eyelids_relevant,
     native_gaze_relevant,
 )
@@ -75,6 +76,8 @@ class VRCFTClient:
         force_relevant: bool = False,
         bool_threshold: float = 0.5,
         native_face: bool = True,
+        send_eyes: bool = True,
+        send_face: bool = True,
     ):
         self.send_host = send_host
         self.send_port = send_port
@@ -85,6 +88,10 @@ class VRCFTClient:
         self.bool_threshold = bool_threshold
         # Send /tracking/face/v1 to avatars that accept it
         self.native_face = native_face
+        # What update_tracking() sends: eyes and brows, and the rest of the face. Off leaves it to another app
+        # (/tracking/face/v1 is one packet for the whole face and stays whole)
+        self.send_eyes = send_eyes
+        self.send_face = send_face
 
         # Callbacks (assign your own)
         self.on_avatar_change = None  # fn(AvatarInfo)
@@ -178,12 +185,19 @@ class VRCFTClient:
     def _compute_tracking(self, data: UnifiedTrackingData):
         # Run the expression pipeline for one frame (no lock held)
         params, native = compute_outputs(data, face_v1=self.native_face and self._native_face_ok)
-        # Legacy v1 eye params (bare names, no "v2/" prefix) for older avatars
-        legacy = compute_legacy_outputs(data)
-        # The bits and toggles of its packed eyelids; bools are sent as-is
-        lid_bits, bools = compute_legacy_lid_bits(data)
-        if data.eye_tracking_active is not None:
-            bools["EyeTrackingActive"] = data.eye_tracking_active
+        send_eyes, send_face = self.send_eyes, self.send_face
+        if not (send_eyes and send_face):
+            params = {name: value for name, value in params.items() if (send_eyes if is_eye_param(name) else send_face)}
+        if send_eyes:
+            # Legacy v1 eye params (bare names, no "v2/" prefix) for older avatars
+            legacy = compute_legacy_outputs(data)
+            # The bits and toggles of its packed eyelids; bools are sent as-is
+            lid_bits, bools = compute_legacy_lid_bits(data)
+            if data.eye_tracking_active is not None:
+                bools["EyeTrackingActive"] = data.eye_tracking_active
+        else:
+            legacy, lid_bits, bools = {}, {}, {}
+            native = {address: value for address, value in native.items() if address == FACE_V1_ADDRESS}
         if data.expression_tracking_active is not None:
             bools["ExpressionTrackingActive"] = data.expression_tracking_active
             bools["LipTrackingActive"] = data.expression_tracking_active
@@ -197,10 +211,12 @@ class VRCFTClient:
         for key, value in legacy.items():
             self._store_value(key, float(value))
         self._binary_values.update(lid_bits)
-        if self._native_gaze_ok:
-            self._store_direct("/tracking/eye/LeftRightPitchYaw", native["/tracking/eye/LeftRightPitchYaw"])
-        if self._native_lids_ok:
-            self._store_direct("/tracking/eye/EyesClosedAmount", native["/tracking/eye/EyesClosedAmount"])
+        for address, relevant in (
+            ("/tracking/eye/LeftRightPitchYaw", self._native_gaze_ok),
+            ("/tracking/eye/EyesClosedAmount", self._native_lids_ok),
+        ):
+            if relevant and address in native:
+                self._store_direct(address, native[address])
         # The gate may have opened since _compute_tracking skipped the payload
         if self.native_face and self._native_face_ok and FACE_V1_ADDRESS in native:
             self._store_direct(FACE_V1_ADDRESS, native[FACE_V1_ADDRESS])

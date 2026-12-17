@@ -425,6 +425,13 @@ class EyeTrackSettingsConfig(BaseModel):
     gui_EyebrowThresholdLowering: float = 0.15
     gui_OutputMultiplier: float = 1
     gui_use_module: bool = False
+    # Offer to send through VRCFaceTracking when it runs next to the pyVRCFT output; No turns it off
+    gui_vrcft_offer: bool = True
+    # With the pyVRCFT output: take Project Babble's mouth tracking on its OSC port and send it with the eyes
+    gui_babble: bool = False
+    gui_babble_port: int = 8888
+    # Offer that when the Babble app runs without VRCFaceTracking; No turns it off
+    gui_babble_offer: bool = True
     gui_use_gpu: bool = True  # simple checkbox vs drop down with cuda, openvino etc
 
     gui_openvr_autostart: bool = False

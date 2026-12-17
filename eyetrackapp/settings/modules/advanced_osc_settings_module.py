@@ -19,6 +19,7 @@ class AdvancedOSCValidationModel(BaseValidationModel):
     gui_osc_receiver_port: Port
     gui_osc_recenter_address: str
     gui_osc_recalibrate_address: str
+    gui_babble_port: Port
 
     @field_validator("gui_osc_address", mode="before")
     @classmethod
@@ -38,6 +39,7 @@ class AdvancedOSCSettingsModule(BaseSettingsModule):
         self.gui_osc_receiver_port = f"OSCRECEIVERPORT{widget_id}-"
         self.gui_osc_recenter_address = f"OSCRECENTERADDRESS{widget_id}-"
         self.gui_osc_recalibrate_address = f"OSCRECALIBRATEADDRESS{widget_id}-"
+        self.gui_babble_port = f"-BABBLEPORT{widget_id}-"
 
     def build(self, parent):
         parent.columnconfigure(1, weight=1)
@@ -67,7 +69,7 @@ class AdvancedOSCSettingsModule(BaseSettingsModule):
                     self.config.gui_osc_recalibrate_address,
                     28,
                 ),
-                None,
+                (tr("osc_advanced.babble_port"), self.gui_babble_port, self.config.gui_babble_port, 10),
             ),
         ]
         for row, (left, right) in enumerate(paired_fields):

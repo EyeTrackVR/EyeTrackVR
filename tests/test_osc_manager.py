@@ -9,6 +9,7 @@ import pytest
 
 from eye import EyeId
 from osc import osc as osc_module
+from osc import vrcft_app
 from osc.osc import (
     SafeOSCClient,
     _DROP,
@@ -238,7 +239,9 @@ SENDER_CHANGES = [
     ("gui_foveation_gaze", False, lambda s: s.foveation_client is None),
     # Read only when pyVRCFT starts (native face / its receive port): the restart is the contract
     ("gui_pyvrcft_native_face", False, lambda s: True),
-    ("gui_osc_receiver_port", 9102, lambda s: True),
+    ("gui_osc_oscquery", False, lambda s: True),
+    ("gui_babble", True, lambda s: True),
+    ("gui_babble_port", 9102, lambda s: True),
 ]
 
 
@@ -290,12 +293,13 @@ def test_changed_receive_setting_rebinds_the_receiver(main_config, monkeypatch, 
 
 
 def test_rosc_toggle_releases_and_reclaims_receiver_port(main_config, monkeypatch):
-    # pyVRCFT binds the receive port only while ROSC is off
+    # With the auto port off, pyVRCFT binds the receive port while ROSC is off
     no_pyvrcft_discovery(monkeypatch)
     no_multicast(monkeypatch)
     s = main_config.settings
     s.gui_pyvrcft = True
     s.gui_ROSC = False
+    s.gui_osc_oscquery = False
     use_free_ports(s)
 
     def started_client():
@@ -325,6 +329,36 @@ def test_rosc_toggle_releases_and_reclaims_receiver_port(main_config, monkeypatc
             third = started_client()
             assert third.recv_port == s.gui_osc_receiver_port
             assert third._recv_sock is not None
+
+
+@pytest.mark.parametrize("receive", [False, True])
+def test_the_receiver_port_stays_free_for_vrcfacetracking(main_config, monkeypatch, receive):
+    no_pyvrcft_discovery(monkeypatch)
+    no_multicast(monkeypatch)
+    s = main_config.settings
+    s.gui_pyvrcft = True
+    s.gui_ROSC = receive
+    use_free_ports(s)
+    with running_manager(main_config) as (manager, _queue):
+        assert wait_for(lambda: manager.osc_sender.pyvrcft_sender.client is not None)
+        assert wait_for(lambda: manager.osc_sender.pyvrcft_sender.client._threads)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as vrcft:
+            vrcft.bind((LOCALHOST, s.gui_osc_receiver_port))
+
+
+def test_vrcft_output_settings_send_to_the_module_only(main_config, monkeypatch):
+    no_pyvrcft_discovery(monkeypatch)
+    main_config.settings.gui_pyvrcft = True
+    use_free_ports(main_config.settings)
+    with running_manager(main_config) as (manager, msg_queue):
+        for key, value in vrcft_app.OUTPUT_SETTINGS.items():
+            setattr(main_config.settings, key, value)
+        manager.update(vrcft_app.OUTPUT_SETTINGS)
+        msg_queue.put(eye_msg(x=0.4))
+        wait_until_sent(msg_queue)
+        sender = manager.osc_sender
+        assert sender.pyvrcft_sender.client is None and sender.vrc_client.messages == []
+        assert ("/avatar/parameters/v2/EyeX", 0.4) in sender.vrcft_client.messages
 
 
 def test_manager_forwards_avatar_signals_to_pyvrcft(main_config):

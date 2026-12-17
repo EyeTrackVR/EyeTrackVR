@@ -77,19 +77,24 @@ def _same_path(a: str, b: str) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _linux_process_running(name: str) -> bool:
+    # name as the kernel keeps it: the first 15 characters
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                with open(f"/proc/{pid}/comm", "rb") as comm:
+                    if comm.read().strip() == name.encode():
+                        return True
+            except OSError:
+                continue
+    return False
+
+
 def _vrserver_running() -> bool:
     # Whether SteamVR's server process exists
     try:
         if sys.platform.startswith("linux"):
-            for pid in os.listdir("/proc"):
-                if pid.isdigit():
-                    try:
-                        with open(f"/proc/{pid}/comm", "rb") as comm:
-                            if comm.read().strip() == b"vrserver":
-                                return True
-                    except OSError:
-                        continue
-            return False
+            return _linux_process_running("vrserver")
         if sys.platform == "win32":
             return _windows_process_running("vrserver.exe")
     except Exception:

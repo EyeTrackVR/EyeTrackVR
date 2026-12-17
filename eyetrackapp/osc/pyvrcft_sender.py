@@ -2,6 +2,7 @@
 
 import logging
 import math
+import threading
 
 from eye import EyeId
 from osc.osc_message import OSCMessage
@@ -40,6 +41,21 @@ def dilation_to_mm(dilation: float) -> float:
     return IRIS_DIAMETER_MM * (PUPIL_RATIO_MIN + d * (PUPIL_RATIO_MAX - PUPIL_RATIO_MIN))
 
 
+def receive_port(config) -> int:
+    # Port pyVRCFT listens on for avatar changes; 0 = any free port, with OSCQuery reporting the changes
+    # The fixed port is VRCFaceTracking's default too, so it is taken only with the auto port turned off
+    if config.gui_ROSC or getattr(config, "gui_osc_oscquery", True):
+        return 0
+    try:
+        port = int(config.gui_osc_receiver_port)
+    except (TypeError, ValueError, OverflowError):
+        port = -1
+    if 1 <= port <= 65535:
+        return port
+    logger.warning("pyVRCFT: invalid OSC receiver port %r; relying on OSCQuery only", config.gui_osc_receiver_port)
+    return 0
+
+
 class PyVRCFTSender:
     def __init__(self):
         self.client: VRCFTClient | None = None
@@ -49,28 +65,22 @@ class PyVRCFTSender:
         self.is_single_eye = False
         # Eyes that have delivered data (see _mirror_eye)
         self._eyes_seen: set = set()
+        # Eyes and Babble's mouth (output_face) arrive on threads of their own
+        self._lock = threading.Lock()
 
     def start(self, config, send_host=None):
         # Spin up the embedded VRCFT client's background threads
-        try:
-            recv_port = int(config.gui_osc_receiver_port)
-        except (TypeError, ValueError, OverflowError):
-            recv_port = -1
-        if not 1 <= recv_port <= 65535:
-            logger.warning(
-                "pyVRCFT: invalid OSC receiver port %r; relying on OSCQuery only",
-                config.gui_osc_receiver_port,
-            )
-            recv_port = 0
-        # OSCManager restarts this sender whenever gui_ROSC toggles, so this decision is re-made at runtime too
-        if config.gui_ROSC:
-            recv_port = 0
+        # OSCManager restarts this sender whenever the port changes
+        recv_port = receive_port(config)
         send_host = str(send_host if send_host is not None else config.gui_osc_address)
         self.client = VRCFTClient(
             send_host=send_host,
             send_port=int(config.gui_osc_port),
             recv_port=recv_port,
             native_face=bool(config.gui_pyvrcft_native_face),
+            # Each starts with its first data: what nothing here tracks is left to VRChat or another app
+            send_eyes=False,
+            send_face=False,
         )
         # Map normalized calibrated gaze to true FOV angles on the native /tracking/eye/LeftRightPitchYaw endpoint
         self.data.gaze_yaw_max_deg = float(config.gui_gaze_yaw_max_deg)
@@ -79,11 +89,10 @@ class PyVRCFTSender:
 
         self.client.start()
         logger.info(
-            "pyVRCFT sender started -> %s:%s (recv :%s%s)",
+            "pyVRCFT sender started -> %s:%s (avatar changes from %s)",
             send_host,
             config.gui_osc_port,
-            recv_port,
-            " [OSCQuery-only, ROSC owns receiver]" if config.gui_ROSC else "",
+            f"port {recv_port}" if recv_port else "OSCQuery",
         )
 
     def stop(self):
@@ -134,14 +143,16 @@ class PyVRCFTSender:
             sides = [(self.data.eye.left, "Left")]
         elif eye_id == EyeId.RIGHT:
             sides = [(self.data.eye.right, "Right")]
-        for eye, side in sides:
-            self._apply_eye(eye, eye_info, openness, native_openness)
-            self._set_shape(f"EyeWide{side}", wide)
-            self._set_shape(f"EyeSquint{side}", squeeze)
-            self._set_shape(f"CheekSquint{side}", squeeze)
+        with self._lock:
+            for eye, side in sides:
+                self._apply_eye(eye, eye_info, openness, native_openness)
+                self._set_shape(f"EyeWide{side}", wide)
+                self._set_shape(f"EyeSquint{side}", squeeze)
+                self._set_shape(f"CheekSquint{side}", squeeze)
 
-        # Marks the shared frame dirty; the port's send thread recomputes the full parameter set once per tick
-        self.client.update_tracking(self.data)
+            # Marks the shared frame dirty; the port's send thread recomputes the full parameter set once per tick
+            self.client.send_eyes = True
+            self.client.update_tracking(self.data)
 
     def output_eyebrow_info(self, eye_id, brow_val: float, main_config):
         if self.client is None:
@@ -157,9 +168,23 @@ class PyVRCFTSender:
             for s, on in (("Left", is_single or eye_id == EyeId.LEFT), ("Right", is_single or eye_id == EyeId.RIGHT))
             if on
         ]
-        for side in sides:
-            self._set_shape(f"BrowInnerUp{side}", up)
-            self._set_shape(f"BrowOuterUp{side}", up)
-            self._set_shape(f"BrowLowerer{side}", down)
-            self._set_shape(f"BrowPinch{side}", down)
-        self.client.update_tracking(self.data)
+        with self._lock:
+            for side in sides:
+                self._set_shape(f"BrowInnerUp{side}", up)
+                self._set_shape(f"BrowOuterUp{side}", up)
+                self._set_shape(f"BrowLowerer{side}", down)
+                self._set_shape(f"BrowPinch{side}", down)
+            self.client.send_eyes = True
+            self.client.update_tracking(self.data)
+
+    def output_face(self, shapes: dict, active: bool) -> None:
+        # Babble's mouth shapes; active False once it stops sending
+        client = self.client
+        if client is None:
+            return
+        with self._lock:
+            for name, value in shapes.items():
+                self._set_shape(name, value)
+            self.data.expression_tracking_active = active
+            client.send_face = True
+            client.update_tracking(self.data)

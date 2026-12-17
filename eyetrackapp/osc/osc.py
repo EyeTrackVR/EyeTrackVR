@@ -16,9 +16,10 @@ from config import EyeTrackConfig
 from osc.osc_message import OSCMessage, OSCMessageType
 from osc.vrcft_module_messenger import VRCFTModuleSender
 from osc.vrchat_osc_sender import VRChatOSCSender
-from osc.pyvrcft_sender import PyVRCFTSender
+from osc.pyvrcft_sender import PyVRCFTSender, receive_port
 from osc.foveation_gaze_sender import FOVEATION_HOST, FOVEATION_PORT, FoveationGazeSender
 from osc.oscquery import LOOPBACK, OSCQueryAdvertiser
+from osc.babble_input import BabbleInput
 from osc import streaming_target
 from utils import gaze_preview
 import queue
@@ -235,9 +236,9 @@ class OSCManager:
             bool(s.gui_pyvrcft),
             bool(s.gui_pyvrcft_native_face),
             str(s.gui_osc_address).strip(),
-            _sig_port(s.gui_osc_receiver_port),
-            # pyVRCFT binds the receiver port only while ROSC is off
-            bool(s.gui_ROSC),
+            receive_port(s),
+            bool(s.gui_babble),
+            _sig_port(s.gui_babble_port),
             bool(s.gui_foveation_gaze),
         )
 
@@ -319,6 +320,9 @@ class OSCManager:
             "gui_osc_address",
             "gui_osc_receiver_port",
             "gui_ROSC",
+            "gui_osc_oscquery",
+            "gui_babble",
+            "gui_babble_port",
             "gui_foveation_gaze",
         }
     )
@@ -459,6 +463,12 @@ class OSCSender:
                 logger.exception("Failed to start pyVRCFT sender; no eye OSC output this run")
                 use_pyvrcft = False
 
+        # With pyVRCFT only: in the VRCFaceTracking output its own Babble module needs the port
+        babble = None
+        if use_pyvrcft and self.config.gui_babble:
+            babble = BabbleInput(self.config.gui_babble_port, self.pyvrcft_sender.output_face)
+            babble.start()
+
         # Foveated rendering tools (PimaxMagic4All) read gaze on this PC, independent of the VRChat output mode above
         from ovr import foveation_support
 
@@ -541,6 +551,8 @@ class OSCSender:
                     # Lets callers (tests) wait on msg_queue.join() for delivery
                     self.msg_queue.task_done()
         finally:
+            if babble is not None:
+                babble.stop()
             if use_pyvrcft:
                 self.pyvrcft_sender.stop()
             if use_foveation:

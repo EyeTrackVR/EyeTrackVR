@@ -626,6 +626,15 @@ def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
     }
 
 
+# The v2 params an eye tracker drives; every v1 param here is an eye param
+_EYE_PARAM_PREFIXES = ("v2/Eye", "v2/Pupil", "v2/Brow", "v2/CheekSquint")
+
+
+def is_eye_param(name: str) -> bool:
+    # False for the mouth, jaw, tongue, nose and head: a face tracker's
+    return not name.startswith("v2/") or name.startswith(_EYE_PARAM_PREFIXES)
+
+
 # -- Native-endpoint relevance VRCFT only sends the native endpoints when the avatar has no FT eye params of the corresponding kind --
 
 

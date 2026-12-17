@@ -7,9 +7,10 @@ import pytest
 
 from eye import EyeId
 from osc.osc_message import OSCMessage, OSCMessageType
-from osc.pyvrcft_sender import PyVRCFTSender, dilation_to_mm, lid_to_unified
+from osc.pyvrcft_sender import PyVRCFTSender, dilation_to_mm, lid_to_unified, receive_port
 from pyvrcft import FACE_V1_KEYS, UnifiedTrackingData, VRCFTClient, compute_outputs
 from pyvrcft.avatar import AvatarInfo, AvatarParameter
+from pyvrcft.expressions import is_eye_param
 from tests import EyeInfoMock
 from tests.osc_helpers import wire
 
@@ -244,10 +245,11 @@ def test_single_eye_brow_drives_both_sides_and_nan_holds(sender):
 @pytest.mark.parametrize(
     "overrides, recv_port",
     [
-        ({}, 9001),
-        ({"gui_ROSC": True}, 0),  # EyeTrackVR's own receiver owns the port
-        ({"gui_osc_receiver_port": "abc"}, 0),
-        ({"gui_osc_receiver_port": 70000}, 0),
+        ({}, 0),  # 9001 is VRCFaceTracking's default too
+        ({"gui_osc_oscquery": False}, 9001),
+        ({"gui_osc_oscquery": False, "gui_ROSC": True}, 0),  # EyeTrackVR's own receiver owns the port
+        ({"gui_osc_oscquery": False, "gui_osc_receiver_port": "abc"}, 0),
+        ({"gui_osc_oscquery": False, "gui_osc_receiver_port": 70000}, 0),
     ],
 )
 def test_start_builds_the_client_from_settings(eyetrack_settings_config, overrides, recv_port):
@@ -260,7 +262,9 @@ def test_start_builds_the_client_from_settings(eyetrack_settings_config, overrid
         sender.start(settings, send_host="10.0.0.5")
     client = sender.client
     assert (client.send_host, client.send_port, client.recv_port) == ("10.0.0.5", settings.gui_osc_port, recv_port)
+    assert receive_port(settings) == recv_port
     assert client.native_face is False
+    assert (client.send_eyes, client.send_face) == (False, False)  # until there is data
     assert (sender.data.gaze_yaw_max_deg, sender.data.gaze_pitch_up_deg) == (
         settings.gui_gaze_yaw_max_deg,
         settings.gui_gaze_pitch_up_deg,
@@ -268,6 +272,39 @@ def test_start_builds_the_client_from_settings(eyetrack_settings_config, overrid
     with mock.patch.object(VRCFTClient, "stop"):
         sender.stop()
     assert sender.client is None
+
+
+# ---------------------------------------------------- next to a face tracker
+
+
+def test_only_params_the_eyes_drive_are_sent(sender):
+    # An avatar load sends every matched param once: a mouth param among them would reset VRCFaceTracking's mouth
+    client = sender.client
+    client.send_eyes, client.send_face, client.force_relevant = False, False, False
+    names = list(compute_outputs(UnifiedTrackingData())[0])
+    params = [AvatarParameter(name=n, address=f"/avatar/parameters/{n}", type=float) for n in names]
+    client.avatar = AvatarInfo(id="avtr_face", name="t", parameters=params)
+    sender.output_osc_info(_eye(EyeId.LEFT, 0.5, x=0.3, y=-0.2, squeeze=0.4), BOTH, NOT_INVERTED)
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.9, x=0.1, y=0.2, squeeze=0.2), BOTH, NOT_INVERTED)
+    sender.output_eyebrow_info(EyeId.LEFT, 0.9, BOTH)
+    sender.output_eyebrow_info(EyeId.RIGHT, 0.1, BOTH)
+    sent = {address.removeprefix("/avatar/parameters/") for address in wire(client)}
+    face = (
+        "v2/Jaw",
+        "v2/Mouth",
+        "v2/Lip",
+        "v2/Tongue",
+        "v2/Smile",
+        "v2/Nose",
+        "v2/Head",
+        "v2/CheekPuff",
+        "v2/CheekSuck",
+    )
+    assert not [name for name in sent if name.startswith(face)]
+    # Nothing the eyes and brows move was left out
+    still = compute_outputs(UnifiedTrackingData())[0]
+    moved = {name for name, value in compute_outputs(sender.data)[0].items() if value != still[name]}
+    assert moved <= sent and all(map(is_eye_param, moved))
 
 
 # ------------------------------------------------------------------ pupils

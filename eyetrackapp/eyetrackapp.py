@@ -73,6 +73,7 @@ from quest_link import discover_quest_sources
 from settings.vrcft_module_settings import VRCFTSettingsWidget
 from settings.general_settings_widget import SettingsWidget
 from settings.algo_settings_widget import AlgoSettingsWidget
+from osc import babble_input, vrcft_app
 from osc.osc import OSCManager
 from osc.osc_message import OSCMessage
 import calibration_state
@@ -434,6 +435,11 @@ def main():
             # The Quest app changing between tracking and streaming: the already asked about, and when to look next
             self._quest_switch_seen = None
             self._quest_switch_next = 0.0
+            # Other face tracking apps running (_check_face_apps): when to look next, whether a question is open,
+            # and the questions closed without an answer (asked again on the next start)
+            self._face_apps_next = 0.0
+            self._face_apps_asking = False
+            self._face_apps_later = set()
 
             nav = ttk.Frame(self.root)
             self._nav = nav
@@ -1784,6 +1790,64 @@ def main():
                 var.set("" if source is None else str(source))
             self.apply_camera_inputs()
 
+        def _check_face_apps(self):
+            # Ask once when VRCFaceTracking runs next to the pyVRCFT output (both send to VRChat), or Babble without it
+            now = time.monotonic()
+            if now < self._face_apps_next or self._face_apps_asking:
+                return
+            self._face_apps_next = now + vrcft_app.CHECK_INTERVAL_S
+            # Not while minimized or in the tray: nobody would see the question
+            if self.current_page != "tracking" or not self.root.winfo_viewable():
+                return
+            if vrcft_app.should_offer(config.settings):
+                offer = self._offer_vrcft
+            elif babble_input.should_offer(config.settings):
+                offer = self._offer_babble
+            else:
+                return
+            if offer in self._face_apps_later:
+                return
+            self._face_apps_asking = True
+            # Outside the tick: the dialog waits for its answer and the tick must keep running
+            self.root.after(0, self._ask_face_app, offer)
+
+        def _offer_vrcft(self):
+            title = tr("osc.vrcft_offer_title")
+            module = "\n\n" + tr("osc.vrcft_offer_module") if vrcft_app.module_missing() else ""
+            if babble_input.app_running():
+                # Babble's mouth can go either way. Its port is free once VRCFaceTracking is closed
+                return (
+                    title,
+                    tr("osc.vrcft_offer_babble") + module,
+                    {"gui_babble": True, "gui_vrcft_offer": False},
+                    vrcft_app.OUTPUT_SETTINGS,
+                    tr("osc.vrcft_use_etvr"),
+                    tr("osc.vrcft_use_vrcft"),
+                )
+            return title, tr("osc.vrcft_offer") + module, vrcft_app.OUTPUT_SETTINGS, {"gui_vrcft_offer": False}
+
+        def _offer_babble(self):
+            return (
+                tr("osc.babble_offer_title"),
+                tr("osc.babble_offer"),
+                {"gui_babble": True},
+                {"gui_babble_offer": False},
+            )
+
+        def _ask_face_app(self, offer):
+            # offer() -> title, message, settings for Yes, settings for No, and the button texts if not Yes and No
+            import ui_dialog
+
+            try:
+                title, message, yes, no, *labels = offer()
+                answer = ui_dialog.ask_yes_no_later(self.root, title, message, *labels)
+                if answer is None:
+                    self._face_apps_later.add(offer)
+                else:
+                    config.update(yes if answer else no, save=True)
+            finally:
+                self._face_apps_asking = False
+
         def _tick_body(self):
             # One UI frame
             if osc_recalibrate_pending.is_set():
@@ -1805,6 +1869,7 @@ def main():
             self._background_tick()
             if not self._tracking_paused:
                 self._check_quest_switch()
+            self._check_face_apps()
             try:
                 has_focus = self.root.focus_displayof() is not None
             except KeyError:

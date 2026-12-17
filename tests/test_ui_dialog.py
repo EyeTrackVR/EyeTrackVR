@@ -50,6 +50,28 @@ def test_escape_and_closing_the_window_mean_no(root):
     assert ui_dialog.ask_yes_no(root, "Delete config", "Delete?") is False
 
 
+def test_a_question_for_later_tells_closing_from_no(root):
+    for act, answer in (
+        (lambda d: _buttons(d)[-1].invoke(), True),
+        (lambda d: _buttons(d)[0].invoke(), False),
+        (lambda d: d.event_generate("<Escape>"), None),
+        (lambda d: d.tk.call(d.protocol("WM_DELETE_WINDOW")), None),
+    ):
+        _answer_with(root, act)
+        assert ui_dialog.ask_yes_no_later(root, "Babble is running", "Turn this on?") is answer
+
+
+def test_a_question_can_name_its_two_choices(root):
+    def check(dialog):
+        buttons = _buttons(dialog)
+        assert [str(b.cget("text")) for b in buttons] == ["Use VRCFaceTracking", "Use EyeTrackVR"]
+        buttons[0].invoke()
+
+    _answer_with(root, check)
+    question = ("VRCFaceTracking is running", "Which one?", "Use EyeTrackVR", "Use VRCFaceTracking")
+    assert ui_dialog.ask_yes_no_later(root, *question) is False
+
+
 def test_message_has_one_button_and_closes(root):
     def check(dialog):
         buttons = _buttons(dialog)

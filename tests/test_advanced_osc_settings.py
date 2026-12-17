@@ -13,6 +13,7 @@ def _adv_model(**overrides):
         gui_osc_receiver_port="9001",
         gui_osc_recenter_address="/avatar/parameters/etvr_recenter",
         gui_osc_recalibrate_address="/avatar/parameters/etvr_recalibrate",
+        gui_babble_port="8888",
     )
     values.update(overrides)
     return AdvancedOSCValidationModel(**values)

@@ -19,6 +19,12 @@ def ask_yes_no(parent, title: str, message: str, destructive: bool = False) -> b
     return bool(_show(parent, title, message, buttons, default=0 if destructive else 1))
 
 
+def ask_yes_no_later(parent, title: str, message: str, yes: str = "", no: str = "") -> bool | None:
+    # Yes or No, or the two choices named by yes and no; closing the window or Escape is None: not answered yet
+    buttons = ((no or tr("dialog.no"), False), (yes or tr("dialog.yes"), True))
+    return _show(parent, title, message, buttons, closed=None)
+
+
 def ask_confirm(parent, title: str, heading: str, message: str, confirm: str) -> bool:
     # A question about something that cannot be undone
     buttons = ((tr("dialog.cancel"), False), (confirm, True))
@@ -34,8 +40,8 @@ show_warning = show_info
 show_error = show_info
 
 
-def _show(parent, title: str, message: str, buttons, default: int = -1, heading: str = "") -> object:
-    # buttons: pairs, left to right. default is highlighted and answers Return
+def _show(parent, title: str, message: str, buttons, default: int = -1, heading: str = "", closed=False) -> object:
+    # buttons: pairs, left to right. default is highlighted and answers Return; closed is the answer without a button
     default = default % len(buttons)
     master = _master(parent)
     window = tk.Toplevel(master)
@@ -46,7 +52,7 @@ def _show(parent, title: str, message: str, buttons, default: int = -1, heading:
         window.transient(master.winfo_toplevel())
     except tk.TclError:
         pass
-    result = {"value": buttons[0][1]}
+    result = {"value": closed}
 
     def answer(value):
         result["value"] = value
@@ -72,8 +78,8 @@ def _show(parent, title: str, message: str, buttons, default: int = -1, heading:
         button.pack(side="left", padx=(0 if index == 0 else 8, 0))
         if is_default:
             focus = button
-    window.protocol("WM_DELETE_WINDOW", lambda: answer(buttons[0][1]))
-    window.bind("<Escape>", lambda _e: answer(buttons[0][1]))
+    window.protocol("WM_DELETE_WINDOW", lambda: answer(closed))
+    window.bind("<Escape>", lambda _e: answer(closed))
     # Return answers the default
     window.answer_default = lambda: answer(buttons[default][1])
     window.bind("<Return>", lambda _e: window.answer_default())

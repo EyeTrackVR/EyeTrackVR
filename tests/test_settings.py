@@ -13,7 +13,9 @@ from settings.modules.advanced_osc_settings_module import AdvancedOSCSettingsMod
 from settings.modules.base_module import BaseSettingsModule, BaseValidationModel
 from settings.modules.blink_algo_module import BlinkAlgoSettingsModule
 from settings.modules.general_settings_module import GeneralSettingsModule
+from settings.modules.osc_settings_module import OSCSettingsModule
 from settings.modules.vrcft_settings_module import VRCFTSettingsModule
+from osc import vrcft_app
 from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
 # ------------------------------------------------------------------ a page of two small modules
@@ -288,3 +290,28 @@ def test_a_port_field_takes_1_to_65535(module_class, field, port, ok):
         assert not result.errors and result.changes in ({}, {field: port})
     else:
         assert result.changes is None and [e["loc"] for e in result.errors] == [(field,)]
+
+
+def test_the_vrcfacetracking_output_button_saves_its_settings(tk_root):  # noqa: F811
+    from tkinter import ttk
+
+    config = EyeTrackSettingsConfig()
+    module = OSCSettingsModule(config, 0)
+    frame = ttk.Frame(tk_root)
+    module.build(frame)
+    module.build_advanced(ttk.Frame(tk_root))
+    assert module.validate(module.get_values_map()).changes == {}
+    bar = frame.winfo_children()[0]
+    [button] = [
+        b for b in bar.winfo_children() if isinstance(b, ttk.Radiobutton) and str(b.cget("value")) == "vrcft_v2"
+    ]
+    button.invoke()
+    changes = module.validate(module.get_values_map()).changes
+    assert {**config.model_dump(), **changes}.items() >= vrcft_app.OUTPUT_SETTINGS.items()
+    assert set(changes) <= set(vrcft_app.OUTPUT_SETTINGS)
+    # Switched elsewhere (the prompt): the button follows
+    module.tk_vars[module.gui_osc_output_mode].set("pyvrcft")
+    for key, value in vrcft_app.OUTPUT_SETTINGS.items():
+        setattr(config, key, value)
+    module.apply_external_changes(vrcft_app.OUTPUT_SETTINGS)
+    assert module.tk_vars[module.gui_osc_output_mode].get() == "vrcft_v2"
