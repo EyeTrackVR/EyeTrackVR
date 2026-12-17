@@ -28,10 +28,7 @@ class CalibrationEllipse:
         self.fitted = False
 
     def init_from_save(self, evecs, axes):
-        """
-        Initialize from save.
-        NOTE: We ignore the saved 'evecs' rotation to ensure strict axis alignment.
-        """
+        # Initialize from save
         try:
             axes_array = np.asarray(axes, dtype=float)
 
@@ -56,9 +53,7 @@ class CalibrationEllipse:
             return False
 
     def fit_ellipse(self):
-        """
-        Fits an axis-aligned ellipse (no rotation) using standard deviation.
-        """
+        # Fits an axis-aligned ellipse (no rotation) using standard deviation
         N = len(self.xs)
         if N < 2:
             logger.warning("Need >= 2 samples to fit the calibration ellipse.")
@@ -121,11 +116,10 @@ class CalibrationEllipse:
         norm_x = dx / rx
         norm_y = dy / ry
 
-        # --- APPLY FLIPS ---
-        # If flip_x is True: Inverts the sign.
+        # --- APPLY FLIPS --- If flip_x is True: Inverts the sign
         final_x = -norm_x if self.flip_x else norm_x
 
-        # If flip_y is False: Inverts Screen Y (so Up is Positive).
+        # If flip_y is False: Inverts Screen Y (so Up is Positive)
         final_y = norm_y if self.flip_y else -norm_y
 
         if clip:

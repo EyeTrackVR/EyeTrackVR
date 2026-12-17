@@ -1,5 +1,4 @@
-"""pyVRCFT avatar parameter lookup (pyvrcft/avatar.py): VRChat's OSCQuery /avatar
-tree (preferred) and the avatar config JSON VRChat writes to disk (fallback)."""
+# pyVRCFT avatar parameter lookup
 
 import json
 import os
@@ -19,7 +18,7 @@ def _main_thread_gc():
 
 @pytest.fixture
 def vrchat_osc_dir(tmp_path, monkeypatch):
-    """VRChat's OSC folder under a fake home, at this platform's location."""
+    # VRChat's OSC folder under a fake home, at this platform's location
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     if os.name == "nt":
         osc_dir = tmp_path / "AppData/LocalLow/VRChat/VRChat/OSC"
@@ -109,7 +108,7 @@ def test_bad_oscquery_answer_is_no_avatar(body):
 
 
 def test_oscquery_fetch_ignores_a_configured_proxy(monkeypatch):
-    """VRChat's OSCQuery server is on loopback; a system or environment proxy must not get the request."""
+    # VRChat's OSCQuery server is on loopback; a system or environment proxy must not get the request
     dead_proxy = f"http://{LOCALHOST}:{free_udp_port()}"
     for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
         monkeypatch.setenv(name, dead_proxy)
@@ -125,7 +124,7 @@ def test_oscquery_fetch_ignores_a_configured_proxy(monkeypatch):
 
 def test_vrchat_not_listening_is_no_avatar():
     port = free_udp_port()  # nothing listens on this TCP port either, in practice
-    # Short timeouts: Windows takes 2 s to refuse a loopback connection.
+    # Short timeouts: Windows takes 2 s to refuse a loopback connection
     assert pyavatar.fetch_avatar_oscquery(LOCALHOST, port, timeout=0.2) is None
     assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, port, timeout=0.2) is None
 

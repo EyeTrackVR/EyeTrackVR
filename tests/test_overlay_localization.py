@@ -1,7 +1,4 @@
-"""The in-VR overlay and the data-collection voice prompts follow the app's
-UI language: every lang/*.toml carries the prompt table, every prompt the
-session uses exists, and the overlay is launched in the app's language. (That the
-bundled overlay knows every shipped language: test_overlay_binaries.py.)"""
+# The in-VR overlay and the data-collection voice prompts follow the app's UI language
 
 import tomllib
 from pathlib import Path
@@ -32,7 +29,7 @@ def test_every_language_translates_every_prompt():
         for key, value in table.items():
             assert value.strip(), f"{code}: empty {key}"
             if key.endswith("_panel"):
-                # Overlay card: a title and at most one subtitle line.
+                # Overlay card: a title and at most one subtitle line
                 assert value.count("\n") <= 1, f"{code}: {key}"
 
 
@@ -57,7 +54,7 @@ def test_session_prompt_keys_exist():
         "center_dot_panel",
     }
     assert keys <= set(en), sorted(keys - set(en))
-    # Labels name the training files and must stay English and unique.
+    # Labels name the training files and must stay English and unique
     labels = [label for _code, label, _key in data_collection.PROMPT_DATA]
     assert len(set(labels)) == len(labels)
     assert all(label.isascii() for label in labels)

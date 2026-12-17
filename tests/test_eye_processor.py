@@ -1,7 +1,4 @@
-"""EyeProcessor: the order the enabled trackers are tried in and the same-frame
-fallback when one fails, runners freed when their tracker is turned off,
-frames LEAP has no result for, pupil axes for dilation, and which eyebrow
-model reports while NEXT is the tracker."""
+# EyeProcessor: the order the enabled trackers are tried in and the same-frame fallback when one fails
 
 import math
 from types import SimpleNamespace
@@ -14,7 +11,7 @@ from eye import EyeId, EyeInfoOrigin
 from eye_processor import EyeProcessor
 
 CLASSICAL = ("AHRAC", "DADDY", "LEAP", "RANSAC3D")
-# The method each tracker runs as, in the order they are tried.
+# The method each tracker runs as, in the order they are tried
 METHODS = ("AHRACM", "DADDYM", "LEAPM", "RANSAC3DM")
 
 
@@ -40,8 +37,7 @@ class _Runner:
 
 @pytest.fixture
 def trackers(monkeypatch):
-    """Each tracker method replaced by one that records it ran and fails
-    unless its name is in ``trackers.working``; model-backed runners stubbed."""
+    # Each tracker method replaced by one that records it ran and fails unless its name is in trackers.working
     for runner in ("External_Run_DADDY", "External_Run_LEAP", "External_Run_NEXT"):
         monkeypatch.setattr(eye_processor_module, runner, _Runner)
     state = SimpleNamespace(ran=[], working=set())
@@ -75,7 +71,7 @@ def _frame(proc):
     proc.ALGOSELECT()
 
 
-# ── tracker order and fallback ───────────────────────────────────────────────
+# -- tracker order and fallback --
 
 
 def test_failing_trackers_fall_through_in_order_within_one_frame(trackers):
@@ -177,7 +173,7 @@ def test_processor_does_not_allocate_unused_per_eye_sessions(monkeypatch, varian
     assert len(asked) == 2
 
 
-# ── LEAP frames without a result ─────────────────────────────────────────────
+# -- LEAP frames without a result --
 
 
 def test_leapm_skips_update_when_leap_has_no_result():
@@ -199,7 +195,7 @@ def test_leapm_skips_update_when_leap_has_no_result():
     assert proc.current_algorithm == EyeInfoOrigin.LEAP
 
 
-# ── pupil axes for dilation ──────────────────────────────────────────────────
+# -- pupil axes for dilation --
 
 
 def test_dilation_axes_follow_radius_for_non_ransac_trackers():
@@ -210,7 +206,7 @@ def test_dilation_axes_follow_radius_for_non_ransac_trackers():
     proc._ensure_pupil_axes_for_dilation()
     assert (proc.pupil_width, proc.pupil_height) == (30.0, 12.0)
 
-    # Switching tracker: stale RANSAC axes must not freeze the input.
+    # Switching tracker: stale RANSAC axes must not freeze the input
     proc.current_algorithm = EyeInfoOrigin.HSF
     proc._ensure_pupil_axes_for_dilation()
     assert (proc.pupil_width, proc.pupil_height) == (14.0, 14.0)
@@ -228,7 +224,7 @@ def test_a_missing_radius_gives_a_default_pupil_size(radius):
     assert (proc.pupil_width, proc.pupil_height) == (20.0, 20.0)
 
 
-# ── eyebrow: only NEXT reports one ───────────────────────────────────────────
+# -- eyebrow: only NEXT reports one --
 
 
 @pytest.mark.parametrize("next_on,expected", [(True, 0.77), (False, None)])

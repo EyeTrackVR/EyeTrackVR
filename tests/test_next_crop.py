@@ -1,4 +1,4 @@
-"""The optional crop, flips and turns of the camera pictures for NEXT."""
+# The optional crop, flips and turns of the camera pictures for NEXT
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -26,10 +26,21 @@ def picture(height=40, width=60):
 def test_off_by_default_and_the_frame_is_untouched():
     settings, camera = EyeTrackSettingsConfig(), EyeTrackCameraConfig()
     assert settings.gui_next_crop_enabled is False
-    camera.next_crop, camera.next_flip_h = [0.1, 0.1, 0.5, 0.5], True
+    camera.next_crop, camera.next_flip_v = [0.1, 0.1, 0.5, 0.5], True
     assert next_view(settings, camera) is None
     raw = picture()
     assert eye_frame(raw, "standard", True, 0, next_view(settings, camera)) is raw
+
+
+def test_the_mirror_applies_on_its_own_like_the_rotation():
+    settings, camera = EyeTrackSettingsConfig(), EyeTrackCameraConfig()
+    camera.next_crop, camera.next_flip_h, camera.next_flip_v = [0.1, 0.1, 0.5, 0.5], True, True
+    assert next_view(settings, camera) == NextView(None, True, False)
+    settings.gui_next_crop_enabled = True
+    assert next_view(settings, camera) == NextView((0.1, 0.1, 0.5, 0.5), True, True)
+    settings.gui_next_crop_enabled = False
+    camera.capture_source = "hmd://left"
+    assert next_view(settings, camera) is None
 
 
 def test_on_with_nothing_set_is_the_same_as_off():
@@ -49,7 +60,7 @@ def test_invalid_crop_values_are_ignored():
 @pytest.mark.parametrize("bad", ["[0, 0, NaN, 1]", "[0, 0, true, 0.5]", "[0.2, 0.3]"])
 def test_invalid_saved_crop_does_not_cost_other_camera_settings(tmp_path, bad):
     path = tmp_path / "settings.json"
-    path.write_text('{"left_eye":{"rotation_angle":90,"next_crop":' + bad + '}}', encoding="utf-8")
+    path.write_text('{"left_eye":{"rotation_angle":90,"next_crop":' + bad + "}}", encoding="utf-8")
     config, dropped = EyeTrackConfig._load_file(str(path))
     assert dropped == ["left_eye.next_crop"]
     assert config.left_eye.rotation_angle == 90
@@ -66,7 +77,7 @@ def test_a_crop_is_kept_in_the_picture():
 @pytest.mark.parametrize("flip_h", (False, True))
 @pytest.mark.parametrize("flip_v", (False, True))
 def test_next_gets_what_is_in_the_box(turn, flip_h, flip_v):
-    """The box drawn on the picture as seen is the picture NEXT gets."""
+    # The box drawn on the picture as seen is the picture NEXT gets
     raw = picture()
     seen = eye_frame(raw, "standard", True, turn, NextView(None, flip_h, flip_v))
     box = (0.1, 0.2, 0.5, 0.3)
@@ -79,6 +90,20 @@ def test_next_gets_what_is_in_the_box(turn, flip_h, flip_v):
     )
 
 
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("flip_h", (False, True))
+@pytest.mark.parametrize("flip_v", (False, True))
+@pytest.mark.parametrize("gray", (False, True))
+def test_flips_come_after_the_turn_and_leave_the_cameras_frame_alone(turn, flip_h, flip_v, gray):
+    raw = picture(40, 40)[:, :, 0] if gray else picture()
+    before = raw.copy()
+    expected = np.rot90(raw, turn // 90)
+    expected = expected[:, ::-1] if flip_h else expected
+    expected = expected[::-1] if flip_v else expected
+    np.testing.assert_array_equal(eye_frame(raw, "standard", True, turn, NextView(None, flip_h, flip_v)), expected)
+    np.testing.assert_array_equal(raw, before)
+
+
 def test_a_bigscreen_crop_is_of_the_eyes_own_half():
     raw = picture()
     view = NextView((0.0, 0.0, 0.5, 1.0))
@@ -87,7 +112,7 @@ def test_a_bigscreen_crop_is_of_the_eyes_own_half():
 
 def test_dragging():
     grips = (0.05, 0.05)
-    # No crop yet: inside draws a new box, an edge pulls that edge in.
+    # No crop yet: inside draws a new box, an edge pulls that edge in
     assert drag_box(WHOLE, (0.2, 0.2), (0.6, 0.7), *grips) == pytest.approx((0.2, 0.2, 0.4, 0.5))
     assert drag_box(WHOLE, (0.0, 0.5), (0.3, 0.5), *grips) == pytest.approx((0.3, 0, 0.7, 1))
     box = (0.2, 0.2, 0.4, 0.4)

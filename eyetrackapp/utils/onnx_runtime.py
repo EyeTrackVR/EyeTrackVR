@@ -1,4 +1,4 @@
-"""Shared ONNX Runtime provider selection for optional GPU inference."""
+# Shared ONNX Runtime provider selection for optional GPU inference
 
 import logging
 import threading
@@ -6,8 +6,7 @@ import threading
 import onnxruntime
 
 
-# DirectML can access-violate when multiple sessions enter inference at once.
-# LEAP and both NEXT modes share this process-wide lock.
+# DirectML can access-violate when multiple sessions enter inference at once
 DML_INFERENCE_LOCK = threading.Lock()
 
 _GPU_PROVIDER_ORDER = (
@@ -27,11 +26,7 @@ def create_inference_session(
     component: str,
     logger: logging.Logger,
 ):
-    """Create an ORT session with LEAP-style GPU preference and CPU fallback.
-
-    Returns ``(session, uses_directml)``. A missing/broken accelerator never
-    prevents tracking: session creation is retried with CPU only.
-    """
+    # Create an ORT session with LEAP-style GPU preference and CPU fallback
     providers = []
     if use_gpu:
         available = onnxruntime.get_available_providers()

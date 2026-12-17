@@ -1,12 +1,4 @@
-"""Avatar parameter resolution.
-
-Two paths, same as VRCFT:
-  A) VRChat's OSCQuery HTTP endpoint  (GET /avatar) is live and preferred.
-  B) VRChat's avatar config JSON on disk is the fallback and uses the avatar id
-     from the /avatar/change OSC message.
-
-Both produce a list of AvatarParameter(name, address, py_type).
-"""
+# Avatar parameter resolution
 
 from __future__ import annotations
 
@@ -29,8 +21,7 @@ class AvatarInfo:
     id: str = ""
     name: str = ""
     parameters: list = field(default_factory=list)
-    # VRChat's /avatar/avatarfullfacetracking: the avatar accepts native
-    # /tracking/face/v1 input. None = not reported (disk config, older VRChat).
+    # VRChat's /avatar/avatarfullfacetracking: the avatar accepts native /tracking/face/v1 input
     full_face_tracking: bool | None = None
 
 
@@ -40,7 +31,7 @@ _OSC_TAG_MAP = {"f": float, "d": float, "i": int, "h": int, "T": bool, "F": bool
 
 
 def vrchat_osc_directories():
-    """Candidate VRChat OSC config directories for this platform."""
+    # Candidate VRChat OSC config directories for this platform
     dirs = []
     home = Path.home()
     if os.name == "nt":
@@ -61,11 +52,7 @@ def vrchat_osc_directories():
 
 
 def load_avatar_config(avatar_id: str) -> AvatarInfo | None:
-    """Find and parse <osc dir>/<user>/Avatars/<avatar_id>.json.
-
-    Only parameters with an "input" block are addressable (same filter VRCFT
-    applies). VRChat writes these files as UTF-8 with a BOM.
-    """
+    # Find and parse <osc dir>/<user>/Avatars/<avatar_id>.json
     if not _is_safe_avatar_id(avatar_id):
         return None
     for osc_dir in vrchat_osc_directories():
@@ -119,28 +106,23 @@ def _child(node, key: str) -> dict:
 
 
 def load_avatar_name(avatar_id: str) -> str:
-    """Best-effort human-readable avatar name from the disk config
-    (OSCQuery's tree does not expose it. VRCFT performs the same lookup)."""
+    # Best-effort human-readable avatar name from the disk config
     info = load_avatar_config(avatar_id)
     return info.name if info else ""
 
 
-# VRChat's OSCQuery server listens on this machine's loopback. urllib.request.urlopen
-# would hand the request to a proxy from the environment or the system settings
-# (HTTP_PROXY, Windows' proxy server: its "local addresses" exception does not
-# cover 127.0.0.1), and a proxy on another machine cannot reach it: the avatar
-# then never resolves and only native eye tracking is sent. Always connect directly.
+# VRChat's OSCQuery server listens on this machine's loopback
 _direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _get_avatar_tree(host: str, port: int, timeout: float):
-    """The parsed JSON of GET /avatar. Raises OSError / ValueError."""
+    # The parsed JSON of GET /avatar
     with _direct_opener.open(f"http://{host}:{port}/avatar", timeout=timeout) as resp:
         return json.load(resp)
 
 
 def fetch_avatar_oscquery(host: str, port: int, timeout: float = 3.0) -> AvatarInfo | None:
-    """GET /avatar from VRChat's OSCQuery server and flatten the tree."""
+    # GET /avatar from VRChat's OSCQuery server and flatten the tree
     try:
         tree = _get_avatar_tree(host, port, timeout)
     except (OSError, ValueError):
@@ -164,12 +146,7 @@ def fetch_avatar_oscquery(host: str, port: int, timeout: float = 3.0) -> AvatarI
 
 
 def fetch_avatar_id_oscquery(host: str, port: int, timeout: float = 1.0) -> str | None:
-    """Just the current avatar id from GET /avatar (the same tree
-    fetch_avatar_oscquery reads, without walking the parameters or reading
-    the disk config for a name).
-
-    Returns the id, "" when VRChat reports none, or None when the server did
-    not answer."""
+    # Just the current avatar id from GET /avatar
     try:
         tree = _get_avatar_tree(host, port, timeout)
     except (OSError, ValueError):

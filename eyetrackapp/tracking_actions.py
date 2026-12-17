@@ -1,9 +1,6 @@
-"""The Tracking page's buttons under the camera pictures: the row they sit in,
-and Recenter Eyes.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# The Tracking page's buttons under the camera pictures: the row they sit in, and Recenter Eyes
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import tkinter as tk
 from tkinter import ttk
@@ -15,9 +12,7 @@ from utils.tooltips import attach_tooltip
 
 
 class ButtonRow(ttk.Frame):
-    """Centred buttons on one line, or on more where the window is too narrow
-    for that: in the longer languages three buttons are over 500 px wide. Make
-    each button with the row as its parent, then ``show`` it."""
+    # Centred buttons on one line, or on more where the window is too narrow for that
 
     GAP = 4  # on both sides of every button, so the group's centre is the row's
 
@@ -29,9 +24,7 @@ class ButtonRow(ttk.Frame):
         self.bind("<Configure>", self.fit, add="+")
 
     def show(self, button, shown: bool = True) -> None:
-        """Show or hide a button; new ones go last. Also call it after changing
-        a button's text. The row asks for one line until the window has had the
-        chance to grow to it (eyetrackapp's _grow_to_fit)."""
+        # Show or hide a button; new ones go last
         if shown and button not in self._buttons:
             self._buttons.append(button)
         elif not shown and button in self._buttons:
@@ -41,7 +34,7 @@ class ButtonRow(ttk.Frame):
         self.after(250, self.fit)
 
     def lines(self, width: int) -> list:
-        """The buttons, split into lines no wider than ``width``."""
+        # The buttons, split into lines no wider than width
         lines, used = [[]], 0
         for button in self._buttons:
             need = button.winfo_reqwidth() + 2 * self.GAP
@@ -80,8 +73,7 @@ class ButtonRow(ttk.Frame):
 
 
 class RecenterButton(ttk.Button):
-    """Makes where the user looks now the centre, for both eyes
-    (CameraWidget.recenter_eyes). Call ``sync`` every UI tick."""
+    # Makes where the user looks now the centre, for both eyes (CameraWidget.recenter_eyes)
 
     def __init__(self, parent, eyes):
         super().__init__(parent, text=tr("tracking.recenter_btn"), command=self.press)
@@ -100,9 +92,7 @@ class RecenterButton(ttk.Button):
             started[0].recenter_eyes()  # one request, which every running eye answers
 
     def available(self) -> bool:
-        """Off during a calibration, when the eyes are on its dots, and where no
-        tracker runs: a Quest's passes are for NEXT only. With no camera running
-        the button stays on and says so, as Start Calibration does."""
+        # Off during a calibration, when the eyes are on its dots, and where no tracker runs
         started = self._started()
         if any(eye.calibrating() for eye in started):
             return False

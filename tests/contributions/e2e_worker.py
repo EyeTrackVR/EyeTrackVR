@@ -1,8 +1,4 @@
-"""Invoked by ETVR-Dataset-Sync's optional real workerd integration test.
-
-Not collected by pytest: the Node suite in ETVR-Dataset-Sync runs it with
-ETVR_DESKTOP_E2E pointing here (see README.md in this folder) and passes the
-service URL, an age identity file and a scratch folder as arguments."""
+# Invoked by ETVR-Dataset-Sync's optional real workerd integration test
 
 import io
 import json
@@ -24,7 +20,7 @@ base, identity_file, directory = sys.argv[1:]
 root = Path(directory)
 key = next(line for line in Path(identity_file).read_text().splitlines() if line.startswith("AGE-SECRET-KEY-"))
 identity = pyrage.x25519.Identity.from_str(key)
-# A loopback service is never pinned in a release; the test pins its fixture key explicitly.
+# A loopback service is never pinned in a release; the test pins its fixture key explicitly
 client = ContributionClient(base, root / "desktop-private", recipients=[str(identity.to_public())])
 header = struct.pack(">IIBBBBB", 240, 240, 8, 0, 0, 0, 0)
 pixels = (
@@ -99,7 +95,7 @@ response = requests.get(
 )
 assert response.status_code in (403, 404, 409)
 
-# Bug report: separate receipts folder, issue terms, redacted log, same E2E encryption.
+# Bug report: separate receipts folder, issue terms, redacted log, same E2E encryption
 reports = ContributionClient(base, root / "desktop-issues", recipients=[str(identity.to_public())])
 log = root / "eyetrackapp-e2e.log"
 log.write_text("ERROR camera lost at C:\\Users\\alice\\cam from 10.0.0.7\n", encoding="utf-8")

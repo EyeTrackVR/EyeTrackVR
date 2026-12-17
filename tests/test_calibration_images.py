@@ -1,6 +1,4 @@
-"""EBPD calibration image (ellipse_based_pupil_dilation): kept in the user data folder (with the old
-working-directory copy still honoured), written off the tracking thread, and
-no per-frame percentile over the whole filter window."""
+# EBPD calibration image: kept in the user data folder, written off the tracking thread
 
 import os
 import threading
@@ -33,7 +31,7 @@ def test_32_bit_counts_survive_the_16_bit_png_encoding(module):
 
 @pytest.mark.parametrize("module,cls,name", MODULES)
 def test_calibration_from_the_working_directory_is_still_loaded(module, cls, name):
-    # Builds before the user data folder wrote to the working directory.
+    # Builds before the user data folder wrote to the working directory
     assert module.cv2.imwrite(name, _calibration(module, (20, 30), 777))
     tracker = cls(EyeId.LEFT)
 

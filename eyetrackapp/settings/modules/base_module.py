@@ -16,8 +16,6 @@ class MissingValidationConfigException(Exception):
 
 class BaseValidationModel(BaseModel):
     # Every float field rejects NaN and infinity the way it rejects text that is no number
-    # (common_field_validators.finite_float). NaN never equals itself, so the page would
-    # report it as a change on every tick, and it must not reach the tracking or the config.
     model_config = ConfigDict(allow_inf_nan=False)
 
 
@@ -32,12 +30,11 @@ class BaseSettingsModule:
         self.config = config
         self.widget_id = widget_id
         self.tk_vars = {}
-        # Fields a widget already wrote into the config for instant effect. They no
-        # longer differ from it, so validate() reports them from here to get them saved.
+        # Fields a widget already wrote into the config for instant effect
         self.live_changes: dict = {}
 
     def get_validation_model(self):
-        """Return validation model, can be overridden for custom behaviour"""
+        # Return validation model, can be overridden for custom behaviour
         return self.validation_model
 
     def initialize_validation_model(self, values):
@@ -52,7 +49,7 @@ class BaseSettingsModule:
         return validation_model(**field_mapping)
 
     def validate(self, values, raise_exception=False) -> Optional[ValidationResult]:
-        """Return"""
+        # Return
         if not self.config:
             raise MissingValidationConfigException()
         try:
@@ -69,7 +66,7 @@ class BaseSettingsModule:
             raise
 
     def apply_external_changes(self, data: dict) -> None:
-        """Put settings changed outside this page into its widgets."""
+        # Put settings changed outside this page into its widgets
         fields = self.get_validation_model().model_fields
         for field, value in data.items():
             var = self.tk_vars.get(getattr(self, field, None)) if field in fields else None

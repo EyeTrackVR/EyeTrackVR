@@ -1,15 +1,4 @@
-"""
-"Foveated rendering in games" section of General settings (Windows and Linux).
-
-Until PimaxMagic4All is set up it shows one "Set up" button (ovr/dfr_setup.py). After
-that: the SteamVR game in front and a per-game switch, quality and vertical flip,
-backed by ovr/dfr.py, plus "turn on automatically in new games". OpenXR games on any
-runtime show what the OpenXR layer reports for them (ovr/xr_apps.py), with no per-game
-settings. On Linux only that part exists, and on a Windows PC without SteamVR Set up
-adds Quad-Views-Foveated alone. Live: it polls the controller, and changes apply to the
-running game at once. Not a settings module, since its state is per game and changes are
-applied immediately rather than through the validate-and-save cycle.
-"""
+# "Foveated rendering in games" section of General settings (Windows and Linux)
 
 import sys
 import threading
@@ -32,8 +21,7 @@ class DfrPanel:
     def __init__(self, controller: dfr.DfrController, config, enable_gaze=None):
         self.controller = controller
         self.config = config
-        # Turns on the "Foveated rendering support" setting through its own checkbox, so
-        # the settings tab doesn't write the old value back.
+        # Turns on the "Foveated rendering support" setting through its own checkbox
         self.enable_gaze = enable_gaze
         self.frame: ttk.Frame | None = None
         self._setup_step: str | None = None  # "download" / "system_files" while setup runs
@@ -42,13 +30,11 @@ class DfrPanel:
     # ------------------------------------------------------------- build
 
     def build(self, parent, framed: bool = True) -> ttk.Frame:
-        """The panel in its own titled box, or (framed=False) as plain rows for a
-        section that already has the title."""
+        # The panel in its own titled box, or (framed=False) as plain rows for a section that already has the title
         self.frame = ttk.LabelFrame(parent, text=tr("dfr.section")) if framed else ttk.Frame(parent)
         bold = _bold_font(self.frame)
 
-        # Game name, then one row per setting with the labels in one column. Rows that
-        # don't apply to the current game are hidden rather than greyed out.
+        # Game name, then one row per setting with the labels in one column
         self.game_label = ttk.Label(self.frame, text="", font=bold)
 
         self.switch_row = ttk.Frame(self.frame)
@@ -98,7 +84,7 @@ class DfrPanel:
 
         self.status_label = ttk.Label(self.frame, text="", wraplength=560, justify="left")
 
-        # Windows: injection is the only method with a switch to turn on by itself.
+        # Windows: injection is the only method with a switch to turn on by itself
         self.auto_var = tk.BooleanVar(value=self._auto_enabled())
         self.auto_cb = ttk.Checkbutton(
             self.frame, text=tr("dfr.auto_enable"), variable=self.auto_var, command=self._on_auto
@@ -156,7 +142,7 @@ class DfrPanel:
         self._refresh()
 
     def _method_choices(self, status) -> dict:
-        """Combobox text -> method. "Automatic" names what was detected."""
+        # Combobox text -> method
         detected = self._method_labels.get(status.method, self._method_labels[dfr.METHOD_NONE])
         choices = {tr("dfr.method_auto", method=detected): dfr.METHOD_AUTO}
         choices.update({label: method for method, label in self._method_labels.items()})
@@ -201,7 +187,7 @@ class DfrPanel:
                     )
                     self._turn_on_gaze()
                     if not quad_views.installed():
-                        # PimaxMagic4All is ready either way; only OpenXR games miss out.
+                        # PimaxMagic4All is ready either way; only OpenXR games miss out
                         ui_dialog.show_warning(self.frame, tr("dfr.section"), tr("dfr.setup_quad_views_failed"))
                 else:
                     self.controller.recheck_setup()
@@ -240,14 +226,14 @@ class DfrPanel:
             )
         text = dfr.status_text(status)
         if status.state == dfr.NO_GAME and sys.platform.startswith("linux"):
-            # Idle on Linux: say what will follow the eyes, since no tool is installed here.
+            # Idle on Linux: say what will follow the eyes, since no tool is installed here
             text += ("" if text.endswith("。") else " ") + tr("wizard.foveation_linux_hint")
         if not status.quad_views and status.state not in dfr.SET_UP_STATES:
             text += ("" if text.endswith("。") else " ") + tr("dfr.quad_views_missing")
         return text
 
     def _show_rows(self, *rows) -> None:
-        """Pack the visible rows above the status line, in this order."""
+        # Pack the visible rows above the status line, in this order
         wanted = [row for row, visible in rows if visible]
         if [row for row, _ in rows if row.winfo_manager() == "pack"] == wanted:
             return
@@ -274,7 +260,7 @@ class DfrPanel:
         has_game = bool(status.game_key) and status.state not in dfr.SETUP_STATES
         usable = has_game and status.state not in dfr.NO_SWITCH_STATES
         self._configure(self.game_label, text=status.game_name if has_game else "")
-        # Keep the global switch above the per-game controls as games change.
+        # Keep the global switch above the per-game controls as games change
         auto_shown = sys.platform == "win32" and status.injection and status.state not in dfr.SETUP_STATES
         self._show_rows(
             (self.auto_cb, auto_shown),
@@ -285,8 +271,7 @@ class DfrPanel:
         )
         if self.auto_var.get() != self._auto_enabled():
             self.auto_var.set(self._auto_enabled())
-        # Mirror the saved per-game choice. Clicks call set_game on this same Tk thread
-        # before the next poll, so this never undoes what the user just did.
+        # Mirror the saved per-game choice
         if self.enabled_var.get() != status.enabled:
             self.enabled_var.set(status.enabled)
         quality = self._quality_labels.get(status.mode, self._quality_labels[dfr.DEFAULT_MODE])
@@ -303,7 +288,7 @@ class DfrPanel:
         self._configure(self.status_label, text=self._status_text(status))
 
         busy = self._setup_step is not None
-        # Quad-Views-Foveated alone can be added any time, game running or not.
+        # Quad-Views-Foveated alone can be added any time, game running or not
         can_set_up = status.state in dfr.SET_UP_STATES or not status.quad_views or status.setup_needed
         self._configure(self.setup_btn, state="disabled" if busy else "normal")
         _show(self.setup_btn, can_set_up, side="left")
@@ -315,7 +300,7 @@ _UNSET = object()
 
 
 def _bold_font(widget):
-    """sv_ttk's strong body font (already DPI-scaled), else a bold TkDefaultFont."""
+    # sv_ttk's strong body font (already DPI-scaled), else a bold TkDefaultFont
     try:
         return tkfont.nametofont("SunValleyBodyStrongFont", root=widget)
     except tk.TclError:
@@ -325,7 +310,7 @@ def _bold_font(widget):
 
 
 def _show(widget, visible: bool, **pack) -> None:
-    # winfo_manager, not winfo_ismapped: the settings tab may be hidden.
+    # winfo_manager, not winfo_ismapped: the settings tab may be hidden
     packed = widget.winfo_manager() == "pack"
     if visible and not packed:
         widget.pack(**pack)

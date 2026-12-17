@@ -1,5 +1,4 @@
-"""PyVRCFTSender: EyeTrackVR eye/brow samples -> the embedded pyVRCFT client's tracking
-frame (lid scale, invert setting, brows, non-finite input) and how it starts the client."""
+# PyVRCFTSender: EyeTrackVR eye/brow samples -> the embedded pyVRCFT client's tracking frame
 
 from types import SimpleNamespace
 from unittest import mock
@@ -29,8 +28,7 @@ def _eye(eye_id, blink, **kw):
 
 @pytest.fixture
 def sender():
-    """A sender whose client is built but not started (no sockets, no threads);
-    force_relevant so every value is visible at its default address."""
+    # A sender whose client is built but not started; force_relevant so every value is visible at its default address
     sender = PyVRCFTSender()
     sender.client = VRCFTClient(use_oscquery=False, force_relevant=True)
     return sender
@@ -57,9 +55,7 @@ def test_lid_to_unified(lid, openness, wide):
 
 @pytest.mark.parametrize("lid", [0.0, 0.3, 0.75, 0.9])
 def test_v2_eyelid_round_trips_below_full_wide(lid):
-    # VRCFT's v2/EyeLid = openness*0.75 + wide*0.25 should give back the lid
-    # value EyeTrackVR's own v2 mode sends (exact up to 0.75; the widen span
-    # is stretched so 0.95 reaches EyeWide 1, so above it reads slightly high).
+    # VRCFT's v2/EyeLid = openness*0.75 + wide*0.25 should give back the lid value EyeTrackVR's own v2 mode sends
     openness, wide = lid_to_unified(lid)
     data = UnifiedTrackingData()
     data.eye.left.openness = data.eye.right.openness = openness
@@ -80,8 +76,7 @@ def test_normal_open_is_fully_open_and_wide_drives_eyewide(sender):
 
 
 def test_widen_reaches_every_eye_widen_param_the_avatar_declares():
-    """Tracker lid -> wire on a resolved avatar: the per-eye v2 shapes, VRCFT's current
-    both-eye legacy names (EyeWiden, EyeLidExpanded*) and the older ones."""
+    # Tracker lid -> wire on a resolved avatar
     expected = {
         "FT/v2/EyeWideLeft": 1.0,
         "FT/v2/EyeWideRight": 0.5,
@@ -102,8 +97,7 @@ def test_widen_reaches_every_eye_widen_param_the_avatar_declares():
     assert {n: sent["/avatar/parameters/" + n][0] for n in expected} == pytest.approx(expected)
 
 
-# Tracker (lid, squeeze) -> what one eye's legacy bit params show: LidExpanded bits
-# 1/2/4 as 0..7, LidExpandedSqueeze bits, WidenToggle, SqueezeToggle.
+# Tracker -> what one eye's legacy bit params show
 RELAXED = (0.75, 0.0)
 LEGACY_LID_POSES = [
     (RELAXED, (7, 7, False, False)),
@@ -119,8 +113,7 @@ LEGACY_LID_POSES = [
 @pytest.mark.parametrize("native", [False, True], ids=["native-off", "native-on"])
 @pytest.mark.parametrize("prefix", ["", "FT/"])
 def test_legacy_binary_lids_and_toggles(prefix, native):
-    """The bits carry the widen, squeeze or openness at full resolution and the toggles
-    say which (VRCFT 5.x). Accumulated wire state, since only changes are sent."""
+    # The bits carry the widen, squeeze or openness at full resolution and the toggles say which (VRCFT 5.x)
     lids = [f"{eye}LidExpanded{sq}" for eye in ("LeftEye", "RightEye", "CombinedEye") for sq in ("", "Squeeze")]
     names = [f"{lid}{bit}" for lid in lids for bit in (1, 2, 4)]
     names += [f"{eye}{kind}Toggle" for eye in ("LeftEye", "RightEye", "Eyes") for kind in ("Widen", "Squeeze")]
@@ -184,9 +177,7 @@ def test_two_eye_mode_mirrors_the_only_reporting_eye_until_the_other_shows_up(se
     [(0.0, 1.0), (0.75, 0.0)],  # raw lid: 0 closed, 0.75 normally open
 )
 def test_native_eyes_closed_amount_ignores_the_invert_setting(sender, invert, blink, closed_amount):
-    """/tracking/eye/EyesClosedAmount and /tracking/face/v1 EyeClosed* mean 1 = closed in
-    VRChat; osc_invert_eye_close is for avatar parameters only (the classic native
-    sender ignores it too). Avatar openness still honours it."""
+    # /tracking/eye/EyesClosedAmount and /tracking/face/v1 EyeClosed* mean 1 = closed in VRChat
     sender.client._dispatch("/avatar/avatarfullfacetracking", [True])
     config = SimpleNamespace(osc_invert_eye_close=invert)
     sender.output_osc_info(_eye(EyeId.LEFT, blink), BOTH, config)
@@ -291,7 +282,7 @@ def test_pupil_dilation_becomes_a_diameter_in_mm(sender):
     out = compute_outputs(sender.data)[0]
     assert out["v2/PupilDiameterLeft"] == pytest.approx(dilation_to_mm(0.0) * 0.1)
     assert out["v2/PupilDiameterRight"] == pytest.approx(dilation_to_mm(1.0) * 0.1)
-    # VRCFT's running min/max: the narrowest pupil seen so far reads 0, the widest 1.
+    # VRCFT's running min/max: the narrowest pupil seen so far reads 0, the widest 1
     sender.output_osc_info(_eye(EyeId.RIGHT, 0.75, pupil_dilation=0.0), BOTH, NOT_INVERTED)
     assert compute_outputs(sender.data)[0]["v2/PupilDilation"] == pytest.approx(0.0)
     for eye in (EyeId.LEFT, EyeId.RIGHT):

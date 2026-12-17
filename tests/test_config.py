@@ -1,6 +1,4 @@
-"""The settings file (config.py): saves that never leave a broken file, loads that fall
-back to the backup or keep every valid field, the migrations that carry old settings
-forward, and how a typed camera address is stored."""
+# The settings file: saves that never leave a broken file
 
 import json
 import logging
@@ -131,7 +129,7 @@ def test_load_falls_back_to_defaults_when_backup_also_bad(cfg_paths, payload):
     loaded = EyeTrackConfig.load()
 
     assert loaded.settings == EyeTrackSettingsConfig()
-    # main() saves right after load(): what the user had survives as .corrupt.
+    # main() saves right after load(): what the user had survives as .corrupt
     assert (main.parent / "eyetrack_settings.corrupt").read_bytes() == payload
 
 
@@ -151,10 +149,10 @@ def _set_path(raw, path, value):
         (("settings", "gui_NEXT_calib_lids_brows"), None, lambda c: c.settings.gui_NEXT_calib_lids_brows is True),
         (("eye_display_id",), 99, lambda c: c.eye_display_id == EyeTrackConfig().eye_display_id),
         (("left_eye", "calibration_points"), [["x", 1]], lambda c: c.left_eye.calibration_points == []),
-        # Several errors on one field (one per item) still drop only that field.
+        # Several errors on one field (one per item) still drop only that field
         (("right_eye", "calibration_points_3d"), [["x", "y"]], lambda c: c.right_eye.calibration_points_3d == []),
         (("left_eye", "capture_source"), [1], lambda c: c.left_eye.capture_source is None),
-        # A broken sub-model (not a dict at all) takes that sub-model's defaults.
+        # A broken sub-model (not a dict at all) takes that sub-model's defaults
         (("settings",), "garbage", lambda c: c.settings == EyeTrackSettingsConfig()),
     ],
 )
@@ -206,7 +204,7 @@ def test_save_round_trips_non_ascii(cfg_paths):
 
 
 def test_an_invalid_legacy_lid_threshold_falls_back_without_losing_the_rest(cfg_paths, caplog):
-    # Before per-eye thresholds there was one; a validator copies it to both eyes on load.
+    # Before per-eye thresholds there was one; a validator copies it to both eyes on load
     main, _backup = cfg_paths
     raw = json.loads(_valid_config_text(gui_osc_port=4242))
     del raw["settings"]["leap_lid_close_threshold_left"]

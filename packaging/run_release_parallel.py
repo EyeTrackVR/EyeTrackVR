@@ -1,13 +1,4 @@
-"""Parallel stage runner for packaging/build_release.bat.
-
-Runs independent release targets concurrently while respecting ordering constraints:
-  - Windows lane: (win-pyinstaller || win-driver || win-openxr) -> win-installer
-  - Linux / Frame lane: linux -> steamframe (sequential: terminating WSL drops binfmt)
-  - Quest lane: quest
-
-Each stage writes its full output to <log-dir>/<stage>.log so console output stays
-readable, and any failure prints the tail of the failing stage's log.
-"""
+# Parallel stage runner for packaging/build_release.bat
 
 from __future__ import annotations
 
@@ -17,7 +8,9 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 _PRINT_LOCK = threading.Lock()
 
@@ -69,11 +62,40 @@ def _windows_lane(bat: str, log_dir: Path, extra_env: dict[str, str]) -> list[tu
     return results
 
 
+@contextmanager
+def _wsl_kept_running() -> Iterator[None]:
+    # Keep the Linux build's distro from stopping, then stop it
+    distro = os.environ.get("DISTRO", "Ubuntu-22.04")  # set by build_release.bat
+    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    holder = subprocess.Popen(["wsl.exe", "-d", distro, "-u", "root", "--", "sleep", "3600"], **quiet)
+    try:
+        yield
+    finally:
+        holder.kill()
+        holder.wait()
+        subprocess.run(["wsl.exe", "--terminate", distro], **quiet)
+
+
+def _arm64_emulation_works() -> bool:
+    command = ["docker", "run", "--rm", "--platform", "linux/arm64", "ubuntu:24.04", "true"]
+    return subprocess.run(command, capture_output=True).returncode == 0
+
+
 def _linux_frame_lane(bat: str, log_dir: Path, extra_env: dict[str, str]) -> list[tuple[str, int, float, Path]]:
-    results = [_run_stage(bat, "linux", log_dir, extra_env)]
-    if results[0][1] == 0:
-        results.append(_run_stage(bat, "steamframe", log_dir, extra_env))
-    return results
+    def build_frame() -> tuple[tuple[str, int, float, Path], bool]:
+        result = _run_stage(bat, "steamframe", log_dir, extra_env)
+        # Checked at once: Docker Desktop can bring the emulation back later
+        return result, result[1] != 0 and not _arm64_emulation_works()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        frame_build = pool.submit(build_frame)
+        linux = _run_stage(bat, "linux", log_dir, {**extra_env, "ETVR_KEEP_WSL": "1"})
+        with _wsl_kept_running():
+            frame, emulation_lost = frame_build.result()
+    if linux[1] == 0 and emulation_lost:
+        _log("  [retry] steamframe: arm64 emulation stopped working during the build")
+        frame = _run_stage(bat, "steamframe", log_dir, extra_env)
+    return [linux, frame]
 
 
 def _quest_lane(bat: str, log_dir: Path, extra_env: dict[str, str]) -> list[tuple[str, int, float, Path]]:

@@ -13,30 +13,25 @@ import kotlin.math.abs
 const val NEXT_MODEL = "NEXT_ETVR_121126.onnx"
 const val NEXT_OUTPUTS = 12
 
-/** The outputs the exports give the other way up (SHARED_GAZE_Y_SIGN): the gaze Y of the pair and of each eye. */
+// The outputs the exports give the other way up: the gaze Y of the pair and of each eye
 val NEXT_GAZE_Y = intArrayOf(7, 9, 11)
 
-/** One pass of the NEXT model, exactly as it came out. */
+// One pass of the NEXT model, exactly as it came out
 class NextPass {
     var seq = 0
-    /** brow, lid, squeeze per eye (left, right), shared gaze x, y, then each eye's own gaze. */
+    // brow, lid, squeeze per eye (left, right), shared gaze x, y, then each eye's own gaze
     val raw = FloatArray(NEXT_OUTPUTS)
-    /** The pupil head (left, right); NaN for a model without one. */
+    // The pupil head (left, right); NaN for a model without one
     val pupil = floatArrayOf(Float.NaN, Float.NaN)
-    /** Each eye's tower features, left then right; null for a model without them. */
+    // Each eye's tower features, left then right; null for a model without them
     var feat: FloatArray? = null
-    /** Which eyes had a fresh camera picture; the other was fed black. */
+    // Which eyes had a fresh camera picture; the other was fed black
     val valid = BooleanArray(2)
-    /** When the newest picture in it was taken. */
+    // When the newest picture in it was taken
     var frameNs = 0L
 }
 
-/**
- * The NEXT model as the desktop app runs it (next_stereo_model.py): input
- * [1, 6, S, S] raw 0..255 RGB, left then right, a black picture for a missing
- * or lagging eye. The cameras are infrared, so brightness is used for R, G, B.
- * Used from one thread.
- */
+// The NEXT model as the desktop app runs it
 class NextModel(context: Context) : AutoCloseable {
     private val session: OrtSession
     private val inputName: String
@@ -60,7 +55,7 @@ class NextModel(context: Context) : AutoCloseable {
         session = OrtEnvironment.getEnvironment().createSession(bytes, options)
         inputName = session.inputNames.first()
         hasPupil = session.outputNames.contains("pupil")
-        // 'feat' is [1, 2, d]: what the gaze refinement reads.
+        // 'feat' is [1, 2, d]: what the gaze refinement reads
         val featShape = (session.outputInfo["feat"]?.info as? TensorInfo)?.shape
         featDim = if (featShape != null && featShape.size == 3 && featShape[1] == 2L && featShape[2] > 0) featShape[2].toInt() else 0
         val shape = (session.inputInfo.getValue(inputName).info as TensorInfo).shape
@@ -72,9 +67,9 @@ class NextModel(context: Context) : AutoCloseable {
         resizers = Array(2) { AreaResizer(size) }
     }
 
-    /** Fills [pass] from the newest frames. False when neither eye has a fresh one. */
+    // Fills [pass] from the newest frames
     fun run(frames: Array<Frame?>, rotations: IntArray, nowNs: Long, pass: NextPass): Boolean {
-        // A picture that would not decode (no size) counts as no picture.
+        // A picture that would not decode (no size) counts as no picture
         val fresh = BooleanArray(2) {
             val frame = frames[it]
             frame != null && nowNs - frame.timeNs <= STALE_NS && frame.width > 0
@@ -88,9 +83,7 @@ class NextModel(context: Context) : AutoCloseable {
             seen[side] = frame
             motion[side] = if (hadPrevious) difference(planes[side], previous[side]) else 0f
         }
-        // Camera timing, as the desktop decides it (_policy): a pair that is out
-        // of step is still used together while the eyes are still; when they
-        // move, only the newer eye is fed.
+        // Camera timing, as the desktop decides it
         val valid = fresh.copyOf()
         if (fresh[LEFT] && fresh[RIGHT]) {
             val skew = frames[LEFT]!!.timeNs - frames[RIGHT]!!.timeNs
@@ -137,7 +130,7 @@ class NextModel(context: Context) : AutoCloseable {
         return true
     }
 
-    /** Mean brightness change between two pictures, 0..1 (sampled). */
+    // Mean brightness change between two pictures, 0..1 (sampled)
     private fun difference(a: FloatArray, b: FloatArray): Float {
         var sum = 0f
         var count = 0
@@ -159,12 +152,12 @@ class NextModel(context: Context) : AutoCloseable {
     }
 }
 
-/** One eye after the filters, before calibration. */
+// One eye after the filters, before calibration
 class RawEye {
     var valid = false
     var gazeX = 0f
     var gazeY = 0f
-    /** The same gaze before any filtering: what Smart Calib captures. */
+    // The same gaze before any filtering: what Smart Calib captures
     var rawGazeX = 0f
     var rawGazeY = 0f
     var lid = 0f
@@ -173,12 +166,7 @@ class RawEye {
     var pupil = Float.NaN
 }
 
-/**
- * What the desktop does to a pass before calibration
- * (NEXT_Stereo_cls.postprocess, at its default smoothing settings): gaze Y
- * sign, the expression hold for a blacked-out eye, the median spike reject,
- * One-Euro on the expressions and the gaze smoother.
- */
+// What the desktop does to a pass before calibration
 class NextPost(startNs: Long = System.nanoTime()) {
     private val values = FloatArray(8)
     private val pupils = FloatArray(2)
@@ -201,13 +189,13 @@ class NextPost(startNs: Long = System.nanoTime()) {
 
     fun process(pass: NextPass, nowNs: Long, out: Array<RawEye>) {
         System.arraycopy(pass.raw, 0, values, 0, 8)
-        // The exports give gaze Y the other way up (SHARED_GAZE_Y_SIGN).
+        // The exports give gaze Y the other way up (SHARED_GAZE_Y_SIGN)
         values[7] = -values[7]
         val rawGazeX = values[6]
         val rawGazeY = values[7]
         for (side in 0..1) {
             val base = side * 3
-            // The pupil cannot be read on a black picture or through a closed lid: keep the last value.
+            // The pupil cannot be read on a black picture or through a closed lid: keep the last value
             if (!pass.pupil[side].isNaN()) {
                 if (pass.valid[side] && values[base + 1] >= PUPIL_LID_HOLD) {
                     pupilValue[0] = pupilMedians[side].filter(pass.pupil[side].coerceIn(0f, 1f), nowNs)
@@ -215,7 +203,7 @@ class NextPost(startNs: Long = System.nanoTime()) {
                     lastPupil[side] = pupilValue[0].coerceIn(0f, 1f)
                 }
             }
-            // A blacked-out eye reads as shut with a dropped brow: hold its last real values.
+            // A blacked-out eye reads as shut with a dropped brow: hold its last real values
             if (pass.valid[side]) {
                 lastExpression[side] = floatArrayOf(values[base], values[base + 1], values[base + 2])
             } else {
@@ -224,7 +212,7 @@ class NextPost(startNs: Long = System.nanoTime()) {
         }
         values[0] = browMedians[LEFT].filter(values[0], nowNs)
         values[3] = browMedians[RIGHT].filter(values[3], nowNs)
-        // Raw lids drive the blink hold; each eye's own gaze bridges one-eye passes.
+        // Raw lids drive the blink hold; each eye's own gaze bridges one-eye passes
         for (i in 0 until 6) vec[i] = values[i].toDouble()
         vec[6] = rawGazeX.toDouble()
         vec[7] = rawGazeY.toDouble()
@@ -238,7 +226,7 @@ class NextPost(startNs: Long = System.nanoTime()) {
         for (side in 0..1) {
             val base = side * 3
             val eye = out[side]
-            // Gaze is shared, so an eye without a camera still follows the other one.
+            // Gaze is shared, so an eye without a camera still follows the other one
             eye.valid = lastExpression[side] != null
             eye.brow = values[base]
             eye.lid = values[base + 1]

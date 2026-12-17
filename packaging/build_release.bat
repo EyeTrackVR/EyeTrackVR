@@ -1,32 +1,13 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-REM ==========================================================================
-REM  EyeTrackVR one-shot release builder
-REM
-REM    0. Refuses a working tree with uncommitted or untracked files, runs the
-REM       test suite, and checks every version stamp matches version.txt
-REM    1. Reads the version from version.txt and pre-fetches overlay binaries
-REM    2. Builds all targets in parallel (Windows PyInstaller + native C++
-REM       driver/OpenXR layer -> Inno Setup; Linux WSL -> Steam Frame Docker;
-REM       Quest Android APK). Pass --serial to run sequentially.
-REM    3. Collects everything + SHA256SUMS into release\<version>\
-REM
-REM  Update version.txt, run "python packaging\apply_version.py", commit,
-REM  double-click this file, upload release\<version>\*
-REM
-REM  Options (or the matching environment variable set to 1):
-REM    --allow-dirty   ETVR_ALLOW_DIRTY   build even with uncommitted/untracked files
-REM    --skip-tests    ETVR_SKIP_TESTS    don't run the test suite first
-REM    --serial        ETVR_SERIAL        run stages one at a time (live output)
-REM  A build made with --allow-dirty or --skip-tests is not a release build.
-REM ==========================================================================
+REM EyeTrackVR one-shot release builder
 
 cd /d "%~dp0.."
 set "REPO_WIN=%CD%"
 set "DISTRO=Ubuntu-22.04"
 set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 
-REM After the cd: shift also shifts %0, which the cd above needs.
+REM After the cd: shift also shifts %0, which the cd above needs
 set "ALLOW_DIRTY=%ETVR_ALLOW_DIRTY%"
 set "SKIP_TESTS=%ETVR_SKIP_TESTS%"
 set "SERIAL=%ETVR_SERIAL%"
@@ -58,7 +39,7 @@ echo ERROR: unknown option "%~1" - use --allow-dirty, --skip-tests, and/or --ser
 goto :fail
 :args_done
 
-REM Internal worker dispatch used by packaging\run_release_parallel.py.
+REM Internal worker dispatch used by packaging\run_release_parallel.py
 if defined STAGE (
     if /i "%STAGE%"=="win-pyinstaller" goto :stage_win_pyinstaller
     if /i "%STAGE%"=="win-driver" goto :stage_win_driver
@@ -97,7 +78,7 @@ if defined DIRTY (
 
 echo.
 echo [0/3] Checking version stamps against version.txt ...
-REM --check changes nothing and fails when any stamped file differs from version.txt.
+REM --check changes nothing and fails when any stamped file differs from version.txt
 python packaging\apply_version.py --check >nul
 if errorlevel 1 (
     echo ERROR: version stamps are out of sync with version.txt:
@@ -108,7 +89,7 @@ if errorlevel 1 (
 
 echo.
 echo [0/3] Fetching overlay binaries ...
-REM Always pre-fetch before parallel builds so lanes never race on overlay\.
+REM Always pre-fetch before parallel builds so lanes never race on overlay\
 python packaging\fetch_overlay.py windows linux linux-arm64
 if errorlevel 1 goto :fail
 
@@ -202,15 +183,11 @@ echo.
 pause
 exit /b 0
 
-REM ==========================================================================
-REM  Build stages (invoked by run_release_parallel.py or --serial)
-REM ==========================================================================
+REM Build stages (invoked by run_release_parallel.py or --serial)
 
 :stage_win_pyinstaller
 echo [win-pyinstaller] Building Windows app with PyInstaller ...
-REM The spec collects into a folder named "dist" under --distpath: build\windows\dist.
-REM ETVR_RELEASE_BUILD makes the spec bundle the release marker (eyetrackapp\build_info.py),
-REM which hides developer-only options such as the DFR "Debug view" quality.
+REM The spec collects into a folder named "dist" under --distpath: build\windows\dist
 set "ETVR_RELEASE_BUILD=1"
 poetry run pyinstaller packaging\windows\eyetrackapp.spec --noconfirm --distpath build\windows --workpath build\windows\work
 if errorlevel 1 exit /b 1
@@ -222,8 +199,7 @@ exit /b 0
 
 :stage_win_driver
 echo [win-driver] Building SteamVR gaze driver ...
-REM Both native builds start clean, like packaging/linux/build.sh, so a stale CMake cache
-REM (e.g. one generated before the sources moved to native/) cannot break the release.
+REM Both native builds start clean, like packaging/linux/build.sh
 if exist "build\steamvr_driver" rmdir /s /q "build\steamvr_driver"
 if exist "build\steamvr_driver\eyetrackvr\bin\win64\driver_eyetrackvr.dll" (
     echo ERROR: driver_eyetrackvr.dll is locked ^(close SteamVR and retry^)
@@ -254,7 +230,7 @@ exit /b 0
 
 :stage_win_installer
 echo [win-installer] Packaging Windows installer with Inno Setup ...
-REM Shipped beside the exe, not inside the bundle: SteamVR/OpenXR need stable, plain paths.
+REM Shipped beside the exe, not inside the bundle: SteamVR/OpenXR need stable, plain paths
 if exist "build\windows\dist\steamvr_driver" rmdir /s /q "build\windows\dist\steamvr_driver"
 xcopy /e /i /q /y "build\steamvr_driver\eyetrackvr" "build\windows\dist\steamvr_driver\eyetrackvr" >nul
 if errorlevel 1 exit /b 1
@@ -291,11 +267,8 @@ if not defined REPO_WSL (
 )
 wsl.exe -d %DISTRO% -u root -- bash -c "tr -d '\r' < '%REPO_WSL%/packaging/linux/wsl_entry.sh' | bash -s -- '%VERSION%' '%SAFEVERSION%' '%REPO_WSL%'"
 if errorlevel 1 exit /b 1
-REM When the distro stops (it idles out ~20 s after the last command) every
-REM binfmt_misc registration in the WSL kernel is dropped, including Docker
-REM Desktop's arm64 QEMU handler. Stop it now so that can't happen mid-way
-REM through the Frame build, which then fails with "Exec format error".
-wsl.exe --terminate %DISTRO% >nul 2>&1
+REM When the distro stops every binfmt_misc registration in the WSL kernel is dropped, including Docker Desktop's arm64 QEMU handler
+if not defined ETVR_KEEP_WSL wsl.exe --terminate %DISTRO% >nul 2>&1
 exit /b 0
 
 :stage_steamframe
@@ -305,7 +278,7 @@ if errorlevel 1 (
     echo ERROR: Docker is not running - start Docker Desktop and retry
     exit /b 1
 )
-REM (Re)register arm64 QEMU emulation; see the wsl --terminate note above.
+REM Register arm64 QEMU emulation again; see the wsl --terminate note above
 docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64 >nul
 if errorlevel 1 exit /b 1
 docker run --rm --platform linux/arm64 ubuntu:24.04 true
@@ -315,14 +288,14 @@ if errorlevel 1 (
 )
 docker build --platform linux/arm64 -t etvr-frame-builder "packaging\steamframe"
 if errorlevel 1 exit /b 1
-REM The etvr-frame-cache volume keeps Python and the pip cache between builds.
+REM The etvr-frame-cache volume keeps Python, the pip cache and the installed dependencies between builds
 docker run --rm --platform linux/arm64 -v "%REPO_WIN%:/repo" -v etvr-frame-cache:/root/etvr-frame-build etvr-frame-builder bash -c "tr -d '\r' < /repo/packaging/steamframe/build.sh | bash -s -- '%VERSION%' '%SAFEVERSION%' /repo '/repo/release/%SAFEVERSION%'"
 if errorlevel 1 exit /b 1
 exit /b 0
 
 :stage_quest
 echo [quest] Building the Quest app ...
-REM Its own script: it runs the Quest unit tests, then puts the APK in release\<version>.
+REM Its own script: it runs the Quest unit tests, then puts the APK in release\<version>
 call "%REPO_WIN%\packaging\android\build.bat"
 if errorlevel 1 exit /b 1
 exit /b 0

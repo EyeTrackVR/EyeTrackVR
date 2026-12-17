@@ -1,5 +1,4 @@
-"""Every locale carries every English string with the same placeholders, so the
-UI never falls back to English mid-screen or fails to format a translation."""
+# Every locale carries every English string with the same placeholders
 
 from pathlib import Path
 import re
@@ -57,7 +56,7 @@ def test_locale_keeps_the_english_placeholders(locale):
 
 
 APP = LANG.parent
-# Files whose window text was moved into the language files. Each must only name keys that exist.
+# Files whose window text was moved into the language files
 KEYED_FILES = [
     "contributions/window.py",
     "contributions/report_window.py",
@@ -72,15 +71,14 @@ KEYED_FILES = [
     "settings/modules/general_settings_module.py",
 ]
 TR_CALL = re.compile(r"""\btr(?:_english)?\(\s*["']([^"']+)["']""")
-# Keys built with an f-string, e.g. tr(f"dfr.state_{status.state}"); expanded by _built_keys().
+# Keys built with an f-string, e.g. tr(f"dfr.state_{status.state}"); expanded by _built_keys()
 TR_FSTRING_CALL = re.compile(r"""\btr(?:_english)?\(\s*f["']([^"']+)["']""")
-# Keys kept in tables or constants and translated where shown, e.g. "contributions.state_pending".
+# Keys kept in tables or constants and translated where shown, e.g. "contributions.state_pending"
 KEY_LITERAL = re.compile(r"""["']([a-z_]+)\.([a-z0-9_]+)["']""")
 
 
 def _built_keys():
-    """Every value each f-string key can take, and the keys behind label tables that
-    a file shows without calling tr() itself."""
+    # Every value each f-string key can take
     from ovr import dfr, dfr_setup, vr_dashboard
     from settings import dfr_panel
     from settings.modules import general_settings_module
@@ -123,7 +121,7 @@ def _built_keys():
     expanded = {
         template: {re.sub(r"\{[^{}]*\}", value, template) for value in values} for template, values in templates.items()
     }
-    # ovr/dfr.py fills the dashboard panel's labels from these keys.
+    # ovr/dfr.py fills the dashboard panel's labels from these keys
     tables = {
         "ovr/vr_dashboard.py": {
             f"dfr.{name}" if name.startswith("quality_") else f"dashboard.{name}"

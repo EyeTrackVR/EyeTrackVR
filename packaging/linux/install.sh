@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# EyeTrackVR user-local installer. Run from inside the extracted tarball:
-#   ./install.sh          install/upgrade to ~/.local/opt/EyeTrackVR
-#   ./install.sh --remove uninstall
+# EyeTrackVR user-local installer
+# ./install.sh installs to ~/.local/opt/EyeTrackVR, ./install.sh --remove uninstalls
 set -euo pipefail
 
 APP_DIR="${HOME}/.local/opt/EyeTrackVR"
@@ -10,7 +9,7 @@ DESKTOP_FILE="${HOME}/.local/share/applications/EyeTrackVR.desktop"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ "${1:-}" = "--remove" ]; then
-    # Remove the SteamVR driver registration and OpenXR layer before their files go.
+    # Remove the SteamVR driver registration and OpenXR layer before their files go
     [ -x "$APP_DIR/eyetrackvr" ] && "$APP_DIR/eyetrackvr" --unregister-integrations || true
     rm -rf "$APP_DIR"
     rm -f "$BIN_LINK" "$DESKTOP_FILE"

@@ -141,8 +141,7 @@ def test_next_manual_eyelid_tuning_activates_only_off_defaults():
 def test_next_calibrates_via_smart_calib_by_default():
     settings = EyeTrackSettingsConfig()
 
-    # Smart Calib is tied to the tracker, not to a setting: the legacy ellipse
-    # opt-in is gone, so nothing can route NEXT away from it.
+    # Smart Calib is tied to the tracker, not to a setting: the legacy ellipse opt-in is gone
     assert not hasattr(settings, "gui_NEXT_calibration")
     assert settings.gui_NEXT is True
 

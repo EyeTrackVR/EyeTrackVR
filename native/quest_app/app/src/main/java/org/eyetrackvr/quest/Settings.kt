@@ -3,7 +3,7 @@ package org.eyetrackvr.quest
 import android.content.Context
 import android.content.SharedPreferences
 
-/** What the Quest does with its cameras. The names are the protocol's (quest_link.py). */
+// What the Quest does with its cameras
 object Mode {
     const val STREAM = "stream" // send the pictures to the PC
     const val PC = "pc" // run the model here, the PC does the rest
@@ -11,7 +11,7 @@ object Mode {
     fun tracks(mode: String) = mode == PC || mode == STANDALONE
 }
 
-/** The camera key of an eye the user chose to leave without a camera. */
+// The camera key of an eye the user chose to leave without a camera
 const val CAMERA_NONE = "none"
 
 /** The face camera's slot, after the two eyes: it has a camera key, nothing else. */
@@ -29,15 +29,12 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("setup_done", false)
         set(value) = prefs.edit().putBoolean("setup_done", value).apply()
 
-    /** The PC the user confirmed; eye data goes nowhere else. */
+    // The PC the user confirmed; eye data goes nowhere else
     var pcName: String
         get() = prefs.getString("pc_name", "") ?: ""
         set(value) = prefs.edit().putString("pc_name", value).apply()
 
-    /**
-     * The camera of an eye or of [FACE]: its key, [CAMERA_NONE], or empty to
-     * take whichever is free (an eye) or none (the face).
-     */
+    // The camera of an eye or of [FACE]: its key, [CAMERA_NONE], or empty to take whichever is free (an eye) or none (the face)
     fun cameraKey(slot: Int): String = prefs.getString("camera_${SLOT_NAMES[slot]}", "") ?: ""
 
     fun setCameraKey(slot: Int, key: String) = prefs.edit().putString("camera_${SLOT_NAMES[slot]}", key).apply()

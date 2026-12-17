@@ -1,19 +1,4 @@
-"""Download the calibration overlay runtimes into overlay/<platform>/.
-
-    python packaging/fetch_overlay.py windows linux linux-arm64
-
-The PyInstaller specs fetch their own platform. To update the overlay, point
-RELEASE at a newer EyeTrackVR-Calibration-Overlay release and copy each asset's
-SHA-256 from its release page.
-
-To run a local overlay build instead, install it into that folder, for example
-from an overlay checkout next to this one:
-
-    cmake --install build --config Release --prefix ../EyeTrackVR/overlay/linux
-
-A folder without the download marker is left alone. Delete it to go back to
-the pinned release.
-"""
+# Download the calibration overlay runtimes into overlay/<platform>/
 
 import hashlib
 import io

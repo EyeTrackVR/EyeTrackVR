@@ -1,10 +1,4 @@
-"""
-Start EyeTrackVR when the user signs in, minimized (``--background``).
-
-Windows: a value under HKCU\\...\\CurrentVersion\\Run. Linux: an XDG autostart entry.
-Only EyeTrackVR's own entry is ever written or removed. The uninstaller removes it
-(``--unregister-integrations``).
-"""
+# Start EyeTrackVR when the user signs in, minimized (--background)
 
 from __future__ import annotations
 
@@ -27,8 +21,7 @@ def supported() -> bool:
 
 
 def launch_args() -> list[str]:
-    """How to start this copy of the app minimized: the executable, or the
-    interpreter (windowless pythonw.exe on Windows) with the entry script."""
+    # How to start this copy of the app minimized: the executable, or the interpreter with the entry script
     binary = os.path.abspath(sys.executable)
     if getattr(sys, "frozen", False):
         return [binary, BACKGROUND_ARG]
@@ -47,8 +40,8 @@ def windows_command(args: list[str] | None = None) -> str:
 
 
 def _desktop_quote(arg: str) -> str:
-    """Quote one argument for a .desktop Exec line (the XDG Desktop Entry spec)."""
-    if arg and not any(c in arg for c in ' \t\n"\'\\><~|&;$*?#()`'):
+    # Quote one argument for a .desktop Exec line (the XDG Desktop Entry spec)
+    if arg and not any(c in arg for c in " \t\n\"'\\><~|&;$*?#()`"):
         return arg.replace("%", "%%")
     escaped = arg
     for c in ("\\", '"', "`", "$"):
@@ -117,7 +110,7 @@ def is_enabled() -> bool:
 
 
 def set_enabled(enabled: bool) -> bool:
-    """Add (pointing at this copy of the app) or remove the entry. True on success."""
+    # Add (pointing at this copy of the app) or remove the entry
     try:
         if sys.platform == "win32":
             if enabled:

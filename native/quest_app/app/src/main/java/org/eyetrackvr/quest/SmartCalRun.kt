@@ -19,11 +19,6 @@ private const val TAG = "EtvrSmartCal"
 
 class OverlayStopped : Exception()
 
-/**
- * The app's end of the calibration overlay's UDP protocol
- * (utils/overlay_launch.py OverlaySession; the table is in the overlay's
- * modes.cpp): signals in on 2112, commands out to 2113, loopback only.
- */
 class OverlayClient : AutoCloseable {
     private val signals = DatagramSocket(null).apply {
         reuseAddress = true
@@ -34,7 +29,6 @@ class OverlayClient : AutoCloseable {
     private val target = InetSocketAddress(InetAddress.getLoopbackAddress(), CMD_PORT)
     private var deadline = System.nanoTime() + TIMEOUT_NS
 
-    /** Read signals until [signal] arrives. */
     fun waitFor(signal: Int, keepGoing: () -> Boolean) {
         val buffer = ByteArray(16)
         while (true) {
@@ -98,19 +92,12 @@ class OverlayClient : AutoCloseable {
     }
 }
 
-/**
- * One Smart Calib run on the headset: next_smartcal.py's next_smartcal_overlay.
- * Shows the dots in the calibration scene, captures each once the gaze rests
- * on it, fits, saves what is better than before, shows the result, refits the
- * gaze refinement on the same passes and records the run.
- */
 class SmartCalRun(
     private val context: Context,
     private val calibration: Calibration,
     private val text: (Int) -> String,
 ) {
     val trace = GazeTrace()
-    /** The model's passes while the dots show, for the gaze refinement. */
     val passes = PassRecorder { trace.now() }
     @Volatile var finished = false
         private set
@@ -124,7 +111,6 @@ class SmartCalRun(
     private var refinement: List<GazeRefine.Report> = emptyList()
     private val keepGoing = { !stopped }
 
-    /** Listens for the scene before it is launched, so its "ready" is never missed. Throws when it cannot. */
     fun start() {
         val overlay = OverlayClient()
         Thread({ run(overlay) }, "EtvrSmartCal").start()
@@ -151,7 +137,6 @@ class SmartCalRun(
                         done = true
                         report = headsetReport(results)
                         overlay.sendText(OverlayClient.CMD_TEXT, report)
-                        // Fitted while the result shows, so nobody waits on it.
                         val began = System.nanoTime()
                         fitRefinement(range!!)
                         overlay.pause(maxOf(MIN_SUMMARY_S, SUMMARY_S - (System.nanoTime() - began) / 1e9), keepGoing)
@@ -159,7 +144,6 @@ class SmartCalRun(
                 } catch (e: OverlayStopped) {
                     Log.i(TAG, "Smart Calib stopped.")
                 }
-                // The scene closes itself and brings the panel back (CalibrationActivity).
                 overlay.send(OverlayClient.CMD_QUIT)
             }
         } catch (e: Exception) {
@@ -180,10 +164,8 @@ class SmartCalRun(
         events.add(Triple(time, kind, dot))
     }
 
-    /** _show_dots, start_when_ready and show_dot_and_capture. */
     private fun showDots(overlay: OverlayClient) {
         overlay.waitFor(OverlayClient.SIG_READY, keepGoing)
-        // Text sent before the pass starts replaces the overlay's own.
         overlay.sendText(OverlayClient.CMD_TEXT, text(R.string.smartcal_follow))
         overlay.send(OverlayClient.CMD_START_PASS)
         overlay.waitFor(OverlayClient.SIG_PASS_RUNNING, keepGoing)
@@ -194,10 +176,9 @@ class SmartCalRun(
         overlay.send(OverlayClient.CMD_HIDE_TEXT)
         event(trace.now(), "ready", rested)
         overlay.pause(REACTION_S, keepGoing)
-        passes.take(null) // the wait for the scene and the first rest
+        passes.take(null)
 
         for ((dot, position) in SmartCal.DOTS.withIndex()) {
-            // The ready dot is the centre: a layout that starts there captures it.
             val alreadyUp = dot == 0 && position[0] == 0.0 && position[1] == 0.0
             if (!alreadyUp) {
                 overlay.send(OverlayClient.CMD_DOT, position[0].toFloat(), position[1].toFloat())
@@ -213,7 +194,6 @@ class SmartCalRun(
                 overlay.pause(SmartCal.CAPTURE_WINDOW_S, keepGoing)
                 window = doubleArrayOf(start, trace.now())
             } else {
-                // Captured from the steadiest stretch of the wait instead, unless even that moved.
                 event(trace.now(), "unrested", dot)
                 window = trace.steadiestStretch()
             }
@@ -236,14 +216,12 @@ class SmartCalRun(
     private fun unrestedDots(): List<Int> =
         events.filter { it.second == "unrested" }.map { it.third as Int }.distinct().sorted()
 
-    /** _fit_next_smartcal: each tracked eye's gaze fit, then its lid and brow anchors. */
     private fun fit(range: DoubleArray, results: Array<SmartCal.Result?>) {
         val unrested = unrestedDots()
         for (side in 0..1) {
-            if (samples[side].values.all { it.isEmpty() }) continue // no camera on this eye
+            if (samples[side].values.all { it.isEmpty() }) continue
             val (result, fit) = SmartCal.fitEye(samples[side], unrested, calibration.fit(side), range, calibration.limits)
             results[side] = result
-            // The anchors need far less data: a rejected gaze fit must not cost them.
             val (lid, brow) = SmartCal.fitNeutrals(samples[side])
             calibration.save(side, fit, lid, brow)
             Log.i(
@@ -255,12 +233,6 @@ class SmartCalRun(
         }
     }
 
-    /**
-     * fit_session_gaze_refinement: the gaze refinement refitted on this run's
-     * passes. Each dot's target is the raw gaze that the Smart Calib mapping
-     * now in use reads as that dot. A run that leaves none worth keeping
-     * clears the old one, which was fitted against the mapping before.
-     */
     private fun fitRefinement(range: DoubleArray) {
         val began = System.nanoTime()
         try {
@@ -290,21 +262,15 @@ class SmartCalRun(
         }
     }
 
-    // ── smartcal_report.py ───────────────────────────────────────────────────
-
-    /** headset_report: whether the gaze calibration was set. */
     private fun headsetReport(results: Array<SmartCal.Result?>): String {
         val sides = (0..1).filter { results[it] != null }
         if (sides.isEmpty()) return text(R.string.smartcal_not_tracked)
         val applied = sides.any { results[it]!!.outcome == SmartCal.APPLIED || results[it]!!.outcome == SmartCal.APPLIED_BASIC }
         val all = mutableListOf(text(if (applied) R.string.smartcal_applied else R.string.smartcal_failed))
-        // headset_text: whole lines that fit the overlay's text command.
         while (all.joinToString("\n").toByteArray(Charsets.UTF_8).size > HEADSET_TEXT_BYTES && all.size > 1) all.removeAt(all.size - 1)
         val bytes = all.joinToString("\n").toByteArray(Charsets.UTF_8)
         return String(bytes, 0, minOf(bytes.size, HEADSET_TEXT_BYTES), Charsets.UTF_8)
     }
-
-    // ── Recording: the desktop's format 2, so its replay tools read a Quest run ──
 
     private fun saveRecording(traces: List<List<DoubleArray>>, range: DoubleArray?, results: Array<SmartCal.Result?>, started: Double) {
         val ended = events.firstOrNull { it.second == "end" }?.first ?: Double.POSITIVE_INFINITY
@@ -374,7 +340,6 @@ class SmartCalRun(
         private const val HEADSET_TEXT_BYTES = 400
         private const val RECORDINGS_KEPT = 20
 
-        /** The scene's command line (calibration_range_args plus the language). */
         fun overlayArgs(limits: SmartCal.Limits): Array<String> =
             (listOf("interactive") + SmartCal.calibrationRangeArgs() + "--lang=${Locale.getDefault().language}").toTypedArray()
     }

@@ -1,4 +1,4 @@
-"""Advanced OSC settings panel: rejects endpoints the OSC sender could not use."""
+# Advanced OSC settings panel: rejects endpoints the OSC sender could not use
 
 import pydantic
 import pytest

@@ -1,6 +1,4 @@
-"""Language files (localization.py): the chosen language, then English, then the key
-itself; placeholders that can't be filled never crash; a missing or broken file falls
-back instead of taking the app down; and the language list the settings offer."""
+# Language files: the chosen language, then English, then the key itself
 
 import logging
 
@@ -34,7 +32,7 @@ greet = "Hallo, {name}"
 
 @pytest.fixture
 def lang_dir(monkeypatch, tmp_path):
-    """A language folder of the test's own; the app's catalogs are put back afterwards."""
+    # A language folder of the test's own; the app's catalogs are put back afterwards
     for name in ("_base_catalog", "_active_catalog", "_active_code", "_warned_keys"):
         monkeypatch.setattr(localization, name, getattr(localization, name))
     monkeypatch.setattr(localization, "_lang_dir", lambda: str(tmp_path))
@@ -93,7 +91,7 @@ def test_the_language_list(lang_dir):
 
     langs = localization.available_languages()
 
-    # English first, then by native name.
+    # English first, then by native name
     assert [lang["code"] for lang in langs] == ["en", "de", "ja"]
     assert langs[1] == {"code": "de", "name": "German", "native_name": "Deutsch"}
 
@@ -103,3 +101,26 @@ def test_english_is_always_offered_first(lang_dir):
     langs = localization.available_languages()
     assert langs[0] == {"code": "en", "name": "English", "native_name": "English"}
     assert [lang["code"] for lang in langs] == ["en", "de"]
+
+
+def test_reading_only_the_meta_table_matches_a_full_parse(tmp_path):
+    path = tmp_path / "xx.toml"
+    for text in (
+        EN,
+        DE,
+        EN.replace("\n", "\r\n"),
+        '[app]\nhello = "x"\n\n' + DE.lstrip().split("\n\n")[0],
+        "",
+        "code = 1\n",
+    ):
+        path.write_bytes(text.encode("utf-8"))
+        assert localization._load_meta(str(path)).get("meta") == localization._load_toml(str(path)).get("meta")
+
+
+def test_shipped_languages_start_with_their_meta_table():
+    # Anything above [meta] means a slow full parse of that file
+    from pathlib import Path
+
+    for path in Path(localization._lang_dir()).glob("[!_]*.toml"):
+        assert list(localization._load_meta(str(path))) == ["meta"], path.name
+        assert localization._load_meta(str(path))["meta"] == localization._load_toml(str(path))["meta"], path.name

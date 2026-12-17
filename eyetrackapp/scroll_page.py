@@ -1,14 +1,4 @@
-"""A main-window page that scrolls when it is taller than the window.
-
-Build the page's content into ``ScrollPage.body``. While the content fits, the
-body fills the page exactly as a plain frame would (fill/expand keep working)
-and no scrollbar shows; once the window is too short for it, a vertical
-scrollbar appears and the mouse wheel or trackpad scrolls it.
-
-The page asks for its content's width, so the window still sizes itself to the
-widest page (eyetrackapp's _grow_to_fit), but only a small height: the window's
-height then decides, and the bottom bar is never pushed out of view.
-"""
+# A main-window page that scrolls when it is taller than the window
 
 from __future__ import annotations
 
@@ -18,9 +8,7 @@ from tkinter import ttk
 
 _MIN_HEIGHT = 120
 _STEP = 24  # pixels per scroll step
-# Widgets that use the wheel themselves: scrolling the page under them as well
-# would move two things at once. Sliders are not among them: they ignore the
-# wheel, and the settings pages are mostly sliders.
+# Widgets that use the wheel themselves: scrolling the page under them as well would move two things at once
 _OWN_WHEEL = {"TCombobox", "TSpinbox", "Spinbox", "Text", "Listbox"}
 
 
@@ -36,10 +24,7 @@ class ScrollPage(ttk.Frame):
         self.canvas.pack(side="left", fill="both", expand=True)
         self._asked_width = None
         self._pixels_owed = 0
-        # The canvas shows a holder as tall as its content asks, and never
-        # shorter than the page (the row's minsize): its height then follows the
-        # content, so content that grows or shrinks later (a section shown, text
-        # wrapping) reaches _sync. A fixed height would hide those changes.
+        # The canvas shows a holder as tall as its content asks, and never shorter than the page
         self._holder = ttk.Frame(self.canvas)
         self._holder.columnconfigure(0, weight=1)
         self._holder.rowconfigure(0, weight=1)
@@ -58,8 +43,7 @@ class ScrollPage(ttk.Frame):
         try:
             width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
             need_w, need_h = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
-            # Ask for the content's width (the window grows to the widest page),
-            # but only a small height (the window's height decides).
+            # Ask for the content's width, but only a small height
             if need_w != self._asked_width:
                 self._asked_width = need_w
                 self.canvas.configure(width=need_w)
@@ -78,7 +62,7 @@ class ScrollPage(ttk.Frame):
             pass  # the window is going away
 
     def sync_width(self) -> None:
-        """Ask for the content's current width now, as a size change would."""
+        # Ask for the content's current width now, as a size change would
         self._sync()
 
     def scroll(self, units: int) -> None:
@@ -86,9 +70,7 @@ class ScrollPage(ttk.Frame):
             self.canvas.yview_scroll(units, "units")
 
     def scroll_pixels(self, pixels: int) -> None:
-        """Trackpad scrolling: by the distance the fingers moved. The canvas
-        moves in whole steps, and one event is only a few pixels, so they add
-        up here until they make a step."""
+        # Trackpad scrolling: by the distance the fingers moved
         if not self.overflowing:
             self._pixels_owed = 0
             return
@@ -117,14 +99,14 @@ def _wheel_units(event) -> int:
     delta = getattr(event, "delta", 0) or 0
     if not delta:
         return 0
-    # Windows sends multiples of 120 per notch; macOS sends small steps, many of them.
+    # Windows sends multiples of 120 per notch; macOS sends small steps, many of them
     steps = max(1, abs(delta) // 120) if sys.platform == "win32" else 1
     return -steps if delta > 0 else steps
 
 
 def _on_wheel(event) -> None:
     try:
-        # A string for Tk's own internal windows (a combobox's list): not a page.
+        # A string for Tk's own internal windows (a combobox's list): not a page
         page = _page_under(event.widget)
     except tk.TclError:
         return
@@ -135,9 +117,7 @@ def _on_wheel(event) -> None:
 
 
 def _on_touchpad(event) -> None:
-    """Tk 9 reports a two-finger trackpad scroll (macOS) as <TouchpadScroll>, not
-    <MouseWheel>. Its delta packs x and y pixels (tk::PreciseScrollDeltas): the
-    low 16 bits are y, signed."""
+    # Tk 9 reports a two-finger trackpad scroll (macOS) as <TouchpadScroll>, not <MouseWheel>
     try:
         page = _page_under(event.widget)
     except tk.TclError:
@@ -149,7 +129,7 @@ def _on_touchpad(event) -> None:
 
 
 def _install_wheel(top) -> None:
-    """One wheel binding per window, finding the page under the pointer."""
+    # One wheel binding per window, finding the page under the pointer
     if getattr(top, "_scroll_page_wheel", False):
         return
     top._scroll_page_wheel = True

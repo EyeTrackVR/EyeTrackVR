@@ -1,6 +1,4 @@
-"""pyVRCFT's Unified Expressions pipeline (pyvrcft/expressions.py): the v2 and
-legacy v1 parameter values and VRChat's native eye and /tracking/face/v1 payloads
-computed from one tracking frame."""
+# pyVRCFT's Unified Expressions pipeline
 
 import pytest
 
@@ -142,7 +140,7 @@ def test_gaze_splits_into_look_halves_per_eye():
     for eye in (data.eye.left, data.eye.right):
         eye.gaze = (1.0, -0.5)  # right and down
     p = compute_face_v1(data)
-    # Looking right: right eye looks out, left eye looks in.
+    # Looking right: right eye looks out, left eye looks in
     assert _byte("EyeLookOutRight", p) == 255 and _byte("EyeLookInRight", p) == 0
     assert _byte("EyeLookInLeft", p) == 255 and _byte("EyeLookOutLeft", p) == 0
     assert _byte("EyeLookDownRight", p) == _byte("EyeLookDownLeft", p) == 128
@@ -184,7 +182,7 @@ def test_non_finite_values_become_zero():
 
 def test_pupil_drives_dilation_above_midpoint_and_constrict_below():
     data = UnifiedTrackingData()
-    # Running max/min (VRCFT updates the min only below the current max).
+    # Running max/min (VRCFT updates the min only below the current max)
     for mm in (6.0, 2.0):
         data.eye.left.pupil_diameter_mm = data.eye.right.pupil_diameter_mm = mm
         data.eye.combined()

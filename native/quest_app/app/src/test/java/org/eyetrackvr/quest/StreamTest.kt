@@ -14,9 +14,9 @@ import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.Base64
 
-/** The camera stream to the PC: what is on the wire, and that a slow link drops pictures instead of delaying them. */
+// The camera stream to the PC: what is on the wire
 class StreamTest {
-    /** Cameras whose pictures are their own name and the quality they were encoded at. */
+    // Cameras whose pictures are their own name and the quality they were encoded at
     private class Cameras : StreamFrames {
         private val lock = Object()
         private val frames = arrayOfNulls<StreamFrame>(2)
@@ -103,14 +103,14 @@ class StreamTest {
         assertEquals(listOf(LEFT, 1, 1, 7000L), listOf(first.side, first.codec, first.seq, first.captureUs))
         cameras.put(LEFT, "2")
         assertEquals("2@75", read().picture)
-        // Two of this eye's frames are unanswered: the next pictures stay on the Quest.
+        // Two of this eye's frames are unanswered: the next pictures stay on the Quest
         for (name in listOf("3", "4", "5")) cameras.put(LEFT, name)
         assertTrue(nothingArrives())
-        // The other eye is not held up by it.
+        // The other eye is not held up by it
         cameras.put(RIGHT, "r1")
         val right = read()
         assertEquals(listOf(RIGHT, 3, "r1@75"), listOf(right.side, right.seq, right.picture))
-        // The PC answers: the newest picture goes out, the skipped ones never do, and it is made smaller.
+        // The PC answers: the newest picture goes out, the skipped ones never do, and it is made smaller
         ack(2)
         val newest = read()
         assertEquals(listOf(LEFT, 4, "5@65"), listOf(newest.side, newest.seq, newest.picture))

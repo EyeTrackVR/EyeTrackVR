@@ -3,16 +3,10 @@ package org.eyetrackvr.quest
 import kotlin.math.PI
 import kotlin.math.abs
 
-/** Same step as the desktop app's NEXT filters (next_model.NEXT_FILTER_STEP_S). */
 const val FILTER_STEP_S = 1.0 / 120.0
 
-/**
- * One-Euro filter advanced in fixed steps, so the response in time does not
- * depend on the camera rate. A port of one_euro_filter.py's fixed-step mode.
- */
 class OneEuro(
     private val size: Int, minCutoff: Double, beta: Double,
-    /** Starts at zero at this time, as the desktop's NEXT filter does; null starts on the first value. */
     startNs: Long? = null,
     private val stepS: Double = FILTER_STEP_S,
 ) {
@@ -42,7 +36,6 @@ class OneEuro(
         }
     }
 
-    /** Filters [values] in place. */
     fun filter(values: FloatArray, nowNs: Long) {
         if (!primed) {
             primed = true
@@ -64,7 +57,6 @@ class OneEuro(
         repeat(steps) { step(values, stepS, x, dx) }
         pendingS -= steps * stepS
         if (pendingS > 1e-9) {
-            // The leftover fraction shapes this output only; the stored state keeps whole steps.
             step(values, pendingS, outX, outDx)
             for (i in 0 until size) values[i] = outX[i].toFloat()
         } else {
@@ -77,7 +69,6 @@ class OneEuro(
     }
 }
 
-/** Causal running median over a span of time (next_model.TimedMedian). */
 class TimedMedian(private val samples: Int, stepS: Double = FILTER_STEP_S) {
     private val spanNs = ((samples - 0.5) * stepS * 1e9).toLong()
     private val minSamples = minOf(3, samples)

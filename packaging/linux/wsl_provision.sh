@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Provision the WSL Ubuntu build environment for EyeTrackVR Linux release builds.
-# Idempotent: safe to run on every build; fast no-op when already provisioned.
-# Run as root inside the distro:  wsl -d Ubuntu-22.04 -u root bash wsl_provision.sh
+# Provision the WSL Ubuntu build environment for EyeTrackVR Linux release builds
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -12,15 +10,7 @@ MARKER=/opt/etvr-build/.provisioned-v5
 if [ ! -f "$MARKER" ]; then
     echo "[provision] installing system packages..."
     apt-get update -qq
-    # binutils: required by PyInstaller (objdump/objcopy)
-    # libgl1/libglib2.0-0: required to import cv2 during PyInstaller analysis
-    # file: used by PyInstaller to classify binaries
-    # build-essential/cmake/eigen: pye3d has no Linux wheel for Python 3.14 and
-    # compiles its C++ extension (which links Eigen3) from source during
-    # dependency install.
-    # libsm6/libice6/libtbb12: runtime deps of cv2's Qt plugin and numba's tbb
-    # pool. Present at build time -> PyInstaller bundles them -> end users on
-    # any distro don't need them preinstalled.
+    # binutils: required by PyInstaller libgl1/libglib2.0-0
     apt-get install -y -qq curl git binutils file rsync libgl1 libglib2.0-0 \
         build-essential cmake ninja-build libeigen3-dev \
         libsm6 libice6 libtbb12 >/dev/null
@@ -30,17 +20,10 @@ else
     echo "[provision] system packages already installed"
 fi
 
-# Pinned uv, checked against the SHA-256 published with the release, instead of piping
-# astral.sh's latest installer into sh. An existing uv of any other version is replaced.
-# To update: bump UV_VERSION and UV_SHA256 together (the release's
-# uv-x86_64-unknown-linux-gnu.tar.gz.sha256 file), and check the new uv still knows
-# ETVR_PYTHON (`uv python list cpython-3.14.9 --all-platforms --all-arches`).
+# Pinned uv, checked against the SHA-256 published with the release
 UV_VERSION="0.13.7"
 UV_SHA256="c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-# The exact interpreter build: uv would otherwise take the newest 3.14 it knows, and on a
-# newer CPU it can pick an x86_64_v3 build the bundle's users may not be able to run.
-# Same CPython build as the Steam Frame release (packaging/steamframe/install_python.sh).
-# Keep in sync with ETVR_PYTHON in build.sh.
+# The exact interpreter build: uv would otherwise take the newest 3.14 it knows
 ETVR_PYTHON="cpython-3.14.9-linux-x86_64-gnu"
 
 if [ "$(uname -m)" != "x86_64" ]; then

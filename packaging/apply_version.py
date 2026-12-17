@@ -1,20 +1,4 @@
-"""Stamp the version from version.txt into every place the build cares about.
-
-Usage: python packaging/apply_version.py [--check]
-
-Reads <repo-root>/version.txt (single line, e.g. "0.3.0 BETA 7") and rewrites:
-  - eyetrackapp/eyetrackapp.py           APP_VERSION = "EyeTrackApp <version>"
-  - packaging/windows/installer.iss       #define MyAppVersion "<version>"
-                                          OutputBaseFilename=EyeTrackVR-Setup-<version-with-dashes>
-  - pyproject.toml                        version = "<PEP 440 form>"  e.g. 0.3.0b7, 0.3.0rc1
-
---check exits 1 if any file is out of sync without modifying anything
-(packaging/build_release.bat and CI refuse to build a release that is out of sync).
-
-Prints the version (and the file-safe variant) so batch callers can capture it:
-  line 1: raw version        e.g. 0.3.0 BETA 7
-  line 2: file-safe version  e.g. 0.3.0-BETA-7
-"""
+# Stamp the version from version.txt into every place the build cares about
 
 from __future__ import annotations
 
@@ -31,10 +15,10 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 APP_VERSION_RE = re.compile(r'^APP_VERSION = ".*"$', re.MULTILINE)
 ISS_VERSION_RE = re.compile(r'^#define MyAppVersion ".*"$', re.MULTILINE)
 ISS_OUTPUT_RE = re.compile(r"^OutputBaseFilename=.*$", re.MULTILINE)
-# The first top-level `version = ` line: [tool.poetry]'s (dependency tables are indented or inline).
+# The first top-level `version = ` line: [tool.poetry]'s (dependency tables are indented or inline)
 PYPROJECT_VERSION_RE = re.compile(r'^version = ".*"$', re.MULTILINE)
 
-# "0.3.0 BETA 7" / "0.3.0-RC1" / "0.3.0": release, then an optional pre-release tag and number.
+# "0.3.0 BETA 7" / "0.3.0-RC1" / "0.3.0": release, then an optional pre-release tag and number
 _VERSION_PARTS_RE = re.compile(
     r"^(\d+(?:\.\d+)*)(?:[ ._-]*(ALPHA|A|BETA|B|RC|C|PRE|PREVIEW)[ ._-]*(\d+))?$", re.IGNORECASE
 )
@@ -42,7 +26,7 @@ _PEP440_PRE = {"alpha": "a", "a": "a", "beta": "b", "b": "b", "rc": "rc", "c": "
 
 
 def pep440(version: str) -> str:
-    """0.3.0 BETA 7 -> 0.3.0b7, 0.3.0 RC1 -> 0.3.0rc1, 0.3.0 -> 0.3.0 (pyproject.toml)."""
+    # 0.3.0 BETA 7 -> 0.3.0b7, 0.3.0 RC1 -> 0.3.0rc1, 0.3.0 -> 0.3.0 (pyproject.toml)
     match = _VERSION_PARTS_RE.match(version.strip())
     if not match:
         sys.exit(f"ERROR: cannot turn {version!r} into a PEP 440 version for pyproject.toml")
@@ -51,7 +35,7 @@ def pep440(version: str) -> str:
 
 
 def file_safe(version: str) -> str:
-    """0.3.0 BETA 7 -> 0.3.0-BETA-7 (matches historical installer names)."""
+    # 0.3.0 BETA 7 -> 0.3.0-BETA-7 (matches historical installer names)
     return re.sub(r"[^A-Za-z0-9.+_-]+", "-", version.strip())
 
 
@@ -80,7 +64,7 @@ def main() -> int:
     ]
 
     dirty = False
-    # Group edits per file so multi-pattern files are written once.
+    # Group edits per file so multi-pattern files are written once
     by_file: dict[Path, list[tuple[re.Pattern, str]]] = {}
     for path, pattern, replacement in targets:
         by_file.setdefault(path, []).append((pattern, replacement))

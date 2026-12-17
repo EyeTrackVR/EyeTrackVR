@@ -3,7 +3,7 @@ package org.eyetrackvr.quest
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
-/** Minimal OSC 1.0 message encoder (float, int, string and bool arguments). */
+// Minimal OSC 1.0 message encoder (float, int, string and bool arguments)
 object Osc {
     fun message(address: String, vararg args: Any): ByteArray {
         val out = ByteArrayOutputStream(64)
@@ -37,7 +37,7 @@ object Osc {
     private fun writeString(out: ByteArrayOutputStream, text: String) {
         val bytes = text.toByteArray(Charsets.US_ASCII)
         out.write(bytes, 0, bytes.size)
-        // NUL terminated, padded to a multiple of four.
+        // NUL terminated, padded to a multiple of four
         repeat(4 - bytes.size % 4) { out.write(0) }
     }
 }

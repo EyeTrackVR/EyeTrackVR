@@ -1,4 +1,4 @@
-"""The wire contract with the Quest app (native/quest_app, Link.kt / Osc.kt)."""
+# The wire contract with the Quest app (native/quest_app, Link.kt / Osc.kt)
 
 import json
 import types
@@ -92,10 +92,10 @@ def quest(mode, eyes=("left", "right"), pc=""):
 def test_a_quest_that_chose_this_pc_offers_its_tracking():
     offer = quest_link.switch_offer(quest("pc", pc="pc"), "pc", "hmdcam://left", "hmdcam://right")
     assert (offer.left, offer.right) == ("hmd://left", "hmd://right")
-    # Chosen for another PC, or for none yet: nothing to offer here.
+    # Chosen for another PC, or for none yet: nothing to offer here
     assert quest_link.switch_offer(quest("pc", pc="other"), "pc", "hmdcam://left", "hmdcam://right") is None
     assert quest_link.switch_offer(quest("pc"), "pc", None, None) is None
-    # Already on it.
+    # Already on it
     assert quest_link.switch_offer(quest("pc", pc="pc"), "pc", "hmd://left", "hmd://right") is None
 
 
@@ -111,7 +111,7 @@ def test_a_one_camera_quest_leaves_the_other_eye_to_this_pc():
     assert (offer.left, offer.right) == (None, "hmd://right")
     offer = quest_link.switch_offer(quest("pc", eyes=("left",), pc="pc"), "pc", None, 2)
     assert (offer.left, offer.right) == ("hmd://left", 2)
-    # No camera pictures on the Quest at all: nothing to change to.
+    # No camera pictures on the Quest at all: nothing to change to
     assert quest_link.switch_offer(quest("pc", eyes=(), pc="pc"), "pc", "hmdcam://left", None) is None
 
 

@@ -1,6 +1,4 @@
-"""Image helpers (utils.img_utils): crops that run past the frame, and
-the picture NEXT sees of each eye (its half of a Bigscreen
-frame, turned upright in quarter turns)."""
+# Image helpers: crops that run past the frame, and the picture NEXT sees of each eye
 
 import numpy as np
 import pytest

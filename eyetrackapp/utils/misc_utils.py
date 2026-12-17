@@ -4,8 +4,7 @@ from pathlib import Path
 from typing import Union
 
 is_nt = os.name == "nt"
-# os.name is "posix" on both macOS and Linux, so the platform has to be read
-# from sys.platform; the old `os.name == "Darwin"` check was never true.
+# os.name is "posix" on both macOS and Linux, so the platform has to be read from sys.platform
 is_macos = sys.platform == "darwin"
 is_linux = sys.platform.startswith("linux")
 
@@ -14,18 +13,12 @@ SND_FILENAME = SND_ASYNC = 1
 
 
 def host_env():
-    """Environment for running a system program (a TTS engine, a sound
-    player). The frozen Linux build's bootloader puts the bundle's own
-    libraries first on LD_LIBRARY_PATH, and a system program loading those
-    instead of the host's can fail or play nothing, so they are taken back
-    out. Unchanged everywhere else."""
+    # Environment for running a system program (a TTS engine, a sound player)
     env = dict(os.environ)
     bundle = getattr(sys, "_MEIPASS", None)
     if not (is_linux and getattr(sys, "frozen", False) and bundle):
         return env
-    # PyInstaller saves the launch value as LD_LIBRARY_PATH_ORIG; fall back to
-    # the current one, and filter both, since leap.py may re-exec with the
-    # bundle's path already in it.
+    # PyInstaller saves the launch value as LD_LIBRARY_PATH_ORIG; fall back to the current one, and filter both
     original = env.pop("LD_LIBRARY_PATH_ORIG", None)
     paths = (original if original is not None else env.get("LD_LIBRARY_PATH", "")).split(os.pathsep)
     bundle = os.path.realpath(bundle)
@@ -47,14 +40,11 @@ else:
     import shutil
     import subprocess
 
-    # First available CLI player wins. paplay covers PulseAudio/PipeWire
-    # (virtually every desktop distro), aplay is the ALSA fallback, afplay
-    # is macOS. Resolved once at import so PlaySound stays cheap.
+    # First available CLI player wins. paplay covers PulseAudio/PipeWire, aplay is the ALSA fallback, afplay is macOS
     _PLAYER = next((p for p in ("paplay", "aplay", "afplay") if shutil.which(p)), None)
 
     def PlaySound(sound, flags=0):
-        """winsound.PlaySound-compatible shim. Only the (filename, ASYNC)
-        call shape the app uses is supported; anything else is ignored."""
+        # winsound.PlaySound-compatible shim
         if not sound or _PLAYER is None:
             return
         try:
@@ -65,7 +55,7 @@ else:
                 stderr=subprocess.DEVNULL,
             )
         except OSError:
-            pass  # No audio stack (headless session); sounds are best-effort.
+            pass  # No audio stack (headless session); sounds are best-effort
 
 
 def clamp(x, low, high):
@@ -73,9 +63,7 @@ def clamp(x, low, high):
 
 
 def resource_path(relative_path: Union[str, Path]) -> str:
-    """
-    Get absolute path to resource, works for dev and for PyInstaller
-    """
+    # Get absolute path to resource, works for dev and for PyInstaller
     try:
         # PyInstaller creates a temp folder and stores path in _MEIPASS
         base_path = Path(sys._MEIPASS)

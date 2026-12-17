@@ -1,8 +1,4 @@
-"""Embedded webview helper isolated from Tk's main-thread event loop.
-
-Only an ephemeral Turnstile token crosses an authenticated loopback connection.
-No JS API exposes native filesystem, receipts, camera state, or app objects.
-"""
+# Embedded webview helper isolated from Tk's main-thread event loop
 
 import hmac
 import json
@@ -25,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 def verified_reply(result, nonce):
-    """Malformed local IPC is ignored; it must not abort a valid verification."""
+    # Malformed local IPC is ignored; it must not abort a valid verification
     if not isinstance(result, dict):
         return None
     received = result.get("nonce")
@@ -36,8 +32,7 @@ def verified_reply(result, nonce):
 
 
 def _exit_reason(process) -> str:
-    """How the helper process ended. Its output is never read (it may hold page
-    data), so the exit status is the only trace a failed window leaves."""
+    # How the helper process ended
     code = process.returncode
     if code is not None and code < 0:
         try:
@@ -113,7 +108,7 @@ def run_helper(service, port, nonce):
         OPEN_EXTERNAL_LINKS_IN_BROWSER=False, ALLOW_DOWNLOADS=False, ALLOW_FILE_URLS=False, OPEN_DEVTOOLS_IN_DEBUG=False
     )
     window = webview.create_window(
-        "EyeTrackVR — Verify contribution",
+        "EyeTrackVR: Verify contribution",
         expected,
         width=620,
         height=480,
@@ -152,7 +147,7 @@ def run_helper(service, port, nonce):
                     window.destroy()
                     return
             except Exception:
-                # Transient navigation/readiness errors may include page data: never log them.
+                # Transient navigation/readiness errors may include page data: never log them
                 continue
         if not closed.is_set():
             window.destroy()

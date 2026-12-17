@@ -9,8 +9,7 @@ from tkinter import ttk
 
 from localization import tr
 
-# Host name, IPv4 or IPv6 literal. Only shape is checked here (no DNS lookup on
-# the UI thread); the OSC sender logs clearly if the name does not resolve.
+# Host name, IPv4 or IPv6 literal
 _HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,253}$")
 
 
@@ -75,9 +74,7 @@ class AdvancedOSCSettingsModule(BaseSettingsModule):
             ttk.Label(parent, text=left[0]).grid(row=row, column=0, sticky="w", padx=8, pady=2)
             left_var = tk.StringVar(value=str(left[2]))
             self.tk_vars[left[1]] = left_var
-            ttk.Entry(parent, textvariable=left_var, width=left[3]).grid(
-                row=row, column=1, sticky="ew", padx=8, pady=2
-            )
+            ttk.Entry(parent, textvariable=left_var, width=left[3]).grid(row=row, column=1, sticky="ew", padx=8, pady=2)
             if right is not None:
                 ttk.Label(parent, text=right[0]).grid(row=row, column=2, sticky="w", padx=8, pady=2)
                 right_var = tk.StringVar(value=str(right[2]))

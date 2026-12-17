@@ -1,9 +1,4 @@
-"""Owner-only files, including Windows exports into broadly readable folders.
-
-The matching helper is shared with the ETVR-Dataset-Sync CLI. On Windows, chmod
-alone does not restrict read access. Apply a protected DACL to the open file
-handle before writing any capability, rather than trusting its parent folder.
-"""
+# Owner-only files, including Windows exports into broadly readable folders
 
 import os
 from pathlib import Path
@@ -107,10 +102,9 @@ def restrict_access(path, *, directory=False, fd=None):
             descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
         ):
             raise OSError("Cannot construct private receipt permissions")
-        security = 0x80000004  # Protected DACL: do not inherit broadly readable permissions.
+        security = 0x80000004  # Protected DACL: do not inherit broadly readable permissions
         if fd is not None:
-            # CRT write handles do not include WRITE_DAC. Reopen the same file,
-            # not its pathname, so a shared-folder rename cannot redirect this ACL.
+            # CRT write handles do not include WRITE_DAC
             handle = kernel.ReOpenFile(wintypes.HANDLE(msvcrt.get_osfhandle(fd)), 0x60000, 7, 0)
             if handle in (None, ctypes.c_void_p(-1).value):
                 raise OSError("Cannot secure private receipt handle")

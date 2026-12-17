@@ -39,7 +39,7 @@ namespace etvr {
 
     int64_t GazeSource::nowNs() const {
 #ifdef _WIN32
-        // Same scaling as EyeTrackVR's time.perf_counter_ns().
+        // Same scaling as EyeTrackVR's time.perf_counter_ns()
         LARGE_INTEGER counter;
         QueryPerformanceCounter(&counter);
         return (counter.QuadPart / m_qpcFrequency) * 1'000'000'000LL +
@@ -68,7 +68,7 @@ namespace etvr {
         m_handle = mapping;
         m_view = view;
 #else
-        // Same object as shm_open(ETVR_GAZE_POSIX_NAME), without needing glibc 2.34's libc shm_open.
+        // Same object as shm_open(ETVR_GAZE_POSIX_NAME), without needing glibc 2.34's libc shm_open
         const int fd = ::open("/dev/shm" ETVR_GAZE_POSIX_NAME, O_RDONLY | O_CLOEXEC);
         if (fd < 0)
             return false;
@@ -112,7 +112,7 @@ namespace etvr {
     }
 
     bool GazeSource::readRaw(etvr_gaze& out) {
-        // The writer holds the seqlock for well under a microsecond; a few retries are plenty.
+        // The writer holds the seqlock for well under a microsecond; a few retries are plenty
         for (int retry = 0; retry < 8; retry++) {
             if (etvr_gaze_read(m_view, &out))
                 return out.clock == m_expectedClock;
@@ -128,9 +128,7 @@ namespace etvr {
             m_staleSinceNs = 0;
             return true;
         }
-        // Nothing fresh. EyeTrackVR may have quit (Windows keeps our mapping alive and it
-        // reads "no gaze") or been restarted (Linux unlinks and recreates the block, so ours
-        // is orphaned). Reopen after a while either way.
+        // Nothing fresh
         if (!m_staleSinceNs)
             m_staleSinceNs = now;
         else if (now - m_staleSinceNs > kReopenWhenStaleNs) {

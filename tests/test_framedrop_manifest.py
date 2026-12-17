@@ -1,4 +1,4 @@
-"""FrameDrop manifest for the Steam Frame release (packaging/steamframe/write_framedrop_manifest.py)."""
+# FrameDrop manifest for the Steam Frame release (packaging/steamframe/write_framedrop_manifest.py)
 
 import hashlib
 import importlib.util

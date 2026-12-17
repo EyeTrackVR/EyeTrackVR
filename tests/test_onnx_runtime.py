@@ -1,6 +1,4 @@
-"""ONNX Runtime provider choice (utils.onnx_runtime): CPU unless the GPU is
-asked for, accelerators in their order of preference, and a broken GPU
-provider falling back to CPU instead of stopping tracking."""
+# ONNX Runtime provider choice: CPU unless the GPU is asked for, accelerators in their order of preference
 
 import logging
 
@@ -19,9 +17,7 @@ class _FakeSession:
 
 @pytest.fixture
 def ort(monkeypatch):
-    """onnxruntime with the given providers installed; ``ort.calls`` lists the
-    provider lists sessions were requested with, ``ort.broken`` the providers
-    whose sessions fail to build."""
+    # onnxruntime with the given providers installed
     state = type("Ort", (), {})()
     state.calls = []
     state.broken = set()

@@ -1,4 +1,4 @@
-"""Icons show on every system, with or without Windows' icon fonts."""
+# Icons show on every system, with or without Windows' icon fonts
 
 import pytest
 

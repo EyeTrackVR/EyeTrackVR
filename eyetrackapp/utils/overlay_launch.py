@@ -1,11 +1,4 @@
-"""Locating and launching the in-VR calibration overlay (EyeTrackVR-Overlay).
-
-Every launch goes through ``overlay_command`` so the overlay always shows its
-instruction text in the app's active UI language (``--lang=<code>``). The
-overlay has built-in text for every language in ``lang/``; an unknown code
-(e.g. a newly dropped-in language) falls back to English there, while the text
-the app itself sends during data collection still comes from ``lang/``.
-"""
+# Locating and launching the in-VR calibration overlay (EyeTrackVR-Overlay)
 
 from __future__ import annotations
 
@@ -26,25 +19,19 @@ from utils.misc_utils import SND_ASYNC, SND_FILENAME, PlaySound, resource_path
 
 logger = logging.getLogger(__name__)
 
-# packaging/fetch_overlay.py downloads the runtimes into overlay/<platform>/.
+# packaging/fetch_overlay.py downloads the runtimes into overlay/<platform>/
 OVERLAY_DIST = Path(__file__).resolve().parents[2] / "overlay"
 
 
 def overlay_dist_folder() -> str:
-    """The overlay/ folder holding this platform's runtime."""
+    # The overlay/ folder holding this platform's runtime
     if sys.platform == "win32":
         return "windows"
     return "linux-arm64" if platform.machine().lower() in ("aarch64", "arm64") else "linux"
 
 
 def overlay_executable() -> str:
-    """Resolve the overlay binary for this platform.
-
-    Bundled builds carry it as ``tools/EyeTrackVR-Overlay.exe`` (Windows) or
-    ``tools/linux/EyeTrackVR-Overlay`` with its loaders (Linux); source runs
-    use ``overlay/<platform>/`` from packaging/fetch_overlay.py. Raises
-    FileNotFoundError when unavailable so callers can fall back gracefully.
-    """
+    # Resolve the overlay binary for this platform
     name = "EyeTrackVR-Overlay.exe" if sys.platform == "win32" else "EyeTrackVR-Overlay"
     if getattr(sys, "frozen", False):
         path = resource_path(f"{'tools/linux' if sys.platform == 'linux' else 'tools'}/{name}")
@@ -58,7 +45,7 @@ def overlay_executable() -> str:
 
 
 def overlay_language_arg() -> str:
-    """``--lang=<code>`` for the app's active UI language."""
+    # --lang=<code> for the app's active UI language
     try:
         from localization import get_active_language
 
@@ -69,27 +56,22 @@ def overlay_language_arg() -> str:
 
 
 def overlay_command(*args: str, executable: str | None = None) -> list[str]:
-    """argv for launching the overlay with ``args`` (mode name, range flags)."""
+    # argv for launching the overlay with args (mode name, range flags)
     return [executable or overlay_executable(), *args, overlay_language_arg()]
 
 
-# The overlay sends its calibration signals here as big-endian int32s.
+# The overlay sends its calibration signals here as big-endian int32s
 OVERLAY_SIGNAL_PORT = 2112
-# The overlay's interactive and preview modes take commands here.
+# The overlay's interactive and preview modes take commands here
 OVERLAY_CMD_PORT = 2113
 
-# Interactive overlay protocol (the overlay's modes.cpp): the app places each
-# dot. 110 starts a pass and is answered by 10 once it runs. 111 <x> <y> then
-# glides a dot to (x, y), converges its ring and signals 20 as the dot becomes
-# capture-ready, holds it 0.5 s and keeps it on screen until the next 111.
-# Commands that arrive during that hold wait for it to end. 119 ends the pass
-# with 19, 50 <utf-8> shows text, 98 hides it and 200 quits.
+# Interactive overlay protocol (the overlay's modes.cpp): the app places each dot
 SIG_PASS_RUNNING = 10
 SIG_PASS_ENDED = 19
 SIG_DOT_HELD = 20
 SIG_READY = 255
 CMD_TEXT = 50
-# Toast mode only: the notice without the success tone (something was not applied).
+# Toast mode only: the notice without the success tone (something was not applied)
 CMD_TEXT_PLAIN = 51
 CMD_HIDE_TEXT = 98
 CMD_START_PASS = 110
@@ -98,12 +80,12 @@ CMD_END_PASS = 119
 CMD_QUIT = 200
 
 
-# The overlay shows at most this many bytes of text.
+# The overlay shows at most this many bytes of text
 HEADSET_TEXT_BYTES = 400
 
 
 def headset_text(lines: list) -> str:
-    """``lines`` as overlay text, cut to whole lines that fit."""
+    # lines as overlay text, cut to whole lines that fit
     lines = list(lines)
     while len("\n".join(lines).encode("utf-8")) > HEADSET_TEXT_BYTES and len(lines) > 1:
         lines.pop()
@@ -111,22 +93,22 @@ def headset_text(lines: list) -> str:
 
 
 class OverlayExited(OSError):
-    """The overlay process ended before the calibration finished."""
+    # The overlay process ended before the calibration finished
+    pass
 
 
 class OverlayStopped(Exception):
-    """The app stopped waiting for the overlay."""
+    # The app stopped waiting for the overlay
+    pass
 
 
-# Overlay processes still running, so shutdown can end them: the app exits with
-# os._exit, which would leave one in the headset holding its exe open.
+# Overlay processes still running, so shutdown can end them: the app exits with os._exit
 _live: set = set()
 _live_lock = threading.Lock()
 
 
 def stop_live_overlays(timeout: float = 1.0) -> None:
-    """Terminate every running overlay, kill what is left after ``timeout`` in
-    total. Never waits longer than that (a hung overlay must not block exit)."""
+    # Terminate every running overlay, kill what is left after timeout in total
     with _live_lock:
         processes = list(_live)
     for process in processes:
@@ -149,21 +131,7 @@ def stop_live_overlays(timeout: float = 1.0) -> None:
 
 
 class OverlaySession:
-    """One calibration overlay run, from launch until the overlay has stopped.
-
-    Binds the signal socket before launching, so the overlay's first signal
-    can't be lost. ``recv`` raises ``TimeoutError`` (``socket.timeout``) when the overlay has sent
-    nothing for ``timeout`` seconds, and ``OverlayExited`` when it quits
-    early (for example when no VR runtime is running). The overlay's output
-    goes to ``calibration-overlay.log`` in the log folder.
-
-    A wait takes a ``keep_going`` and raises ``OverlayStopped`` once that is
-    false. It looks every POLL_S, so a stop is honoured within that time
-    however long the overlay stays silent.
-
-    On leaving the ``with`` block the overlay is stopped. After ``finish()``
-    it first gets a few seconds to show its completion card and exit by itself.
-    """
+    # One calibration overlay run, from launch until the overlay has stopped
 
     POLL_S = 0.1
     FINISH_GRACE_S = 5.0
@@ -177,7 +145,7 @@ class OverlaySession:
         self._cmd_sock: socket.socket | None = None
         self._log = None
         self._finished = False
-        # The overlay has sent something: it got as far as SteamVR.
+        # The overlay has sent something: it got as far as SteamVR
         self.signalled = False
         self._deadline = 0.0
         self._started_wall = 0.0
@@ -189,8 +157,7 @@ class OverlaySession:
         self.close()
 
     def start(self) -> Self:
-        """Bind the signal socket and launch the overlay. ``with`` calls this and
-        ``close``; call them directly when a run doesn't fit one block."""
+        # Bind the signal socket and launch the overlay. with calls this and close
         try:
             command = overlay_command(*self.args)
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -214,8 +181,7 @@ class OverlaySession:
             raise
 
     def recv(self, bufsize: int = 4096, keep_going=lambda: True) -> bytes:
-        """The next datagram from the overlay. Raises OverlayStopped once
-        ``keep_going()`` is false."""
+        # The next datagram from the overlay
         while time.monotonic() < self._deadline:
             if not keep_going():
                 raise OverlayStopped
@@ -231,16 +197,14 @@ class OverlaySession:
         raise TimeoutError(f"calibration overlay sent nothing for {self.timeout:.0f} s")
 
     def wait_for(self, signal: int, keep_going=lambda: True) -> None:
-        """Read signals until ``signal`` arrives. Raises OverlayStopped once
-        ``keep_going()`` is false."""
+        # Read signals until signal arrives
         while True:
             data = self.recv(16, keep_going)
             if len(data) >= 4 and struct.unpack(">i", data[:4])[0] == signal:
                 return
 
     def pause(self, seconds: float, keep_going=lambda: True) -> None:
-        """Wait ``seconds``. Raises OverlayStopped once ``keep_going()`` is
-        false and OverlayExited when the overlay quits meanwhile."""
+        # Wait seconds
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             if not keep_going():
@@ -251,11 +215,11 @@ class OverlaySession:
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def send(self, code: int, *values: float) -> None:
-        """Send a command and its float arguments to the overlay's command port."""
+        # Send a command and its float arguments to the overlay's command port
         self._send_command(struct.pack(f">i{len(values)}f", code, *values))
 
     def send_text(self, code: int, text: str) -> None:
-        """Send a command followed by UTF-8 text."""
+        # Send a command followed by UTF-8 text
         self._send_command(struct.pack(">i", code) + text.encode("utf-8"))
 
     def _send_command(self, payload: bytes) -> None:
@@ -264,10 +228,7 @@ class OverlaySession:
         self._cmd_sock.sendto(payload, ("127.0.0.1", OVERLAY_CMD_PORT))
 
     def log_text(self) -> str:
-        """What the overlay has logged in this run so far (its resolved gaze
-        range among it). Its output file can lag while it runs, so this also
-        reads the overlay's own per-line-flushed log, which is beside the
-        binary or in the temp folder when that is read-only."""
+        # What the overlay has logged in this run so far (its resolved gaze range among it)
         import tempfile
 
         paths = []
@@ -286,7 +247,7 @@ class OverlaySession:
         return "\n".join(text)
 
     def finish(self) -> None:
-        """The calibration completed; let the overlay close on its own."""
+        # The calibration completed; let the overlay close on its own
         self._finished = True
 
     def close(self) -> None:
@@ -309,16 +270,13 @@ class OverlaySession:
                         pass
 
 
-# An overlay build runs its default calibration, grey backdrop and all, for a
-# mode name it does not know. So a mode newer than the oldest overlay in use is
-# looked up in the binary's usage text before it is launched.
+# An overlay build runs its default calibration, grey backdrop and all, for a mode name it does not know
 _overlay_modes: dict = {}
 _USAGE_MODES = re.compile(r"EyeTrackVR-Overlay \[([a-z0-9|]+)\]")
 
 
 def overlay_supports(mode: str) -> bool:
-    """Whether this platform's overlay binary has ``mode``. False without a
-    binary or when it could not be asked."""
+    # Whether this platform's overlay binary has mode
     try:
         executable = overlay_executable()
         key = (executable, os.path.getmtime(executable))
@@ -347,15 +305,7 @@ TOAST_TIMEOUT_S = 8.0
 
 
 def show_toast(text: str, success: bool = True, keep_going=lambda: True, on_shown=None) -> bool:
-    """Show ``text`` for a few seconds as a small card over the running game
-    (the overlay's toast mode: no backdrop) and wait until it has gone.
-    ``success`` gives it the success tone. ``on_shown()`` is called as the
-    card comes up. SteamVR only: any other runtime would have to take the
-    display from the game to draw it.
-
-    False when it was not shown: no SteamVR, an overlay build without the
-    mode, or the overlay ports in use. Never raises, since the work it
-    reports is already done."""
+    # Show text for a few seconds as a small card over the running game and wait until it has gone
     if not text or not overlay_supports("toast"):
         return False
     try:
@@ -374,10 +324,7 @@ def show_toast(text: str, success: bool = True, keep_going=lambda: True, on_show
 
 
 def announce(text: str, success: bool = True, keep_going=lambda: True) -> None:
-    """Tell the user in the headset how work that finished in the background
-    ended, without taking them out of the game: a small notice (show_toast)
-    and, for a success, a short quiet sound as it comes up. The sound plays
-    even when the notice cannot be shown."""
+    # Tell the user in the headset how work that finished in the background ended, without taking them out of the game
     played = []
 
     def chime():

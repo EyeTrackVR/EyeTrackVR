@@ -1,25 +1,4 @@
-"""
-EyeTrackVR's panel in the SteamVR dashboard: calibrate, recenter, refine expressions, a gaze
-marker and the per-game foveated rendering switch, without taking the headset off.
-
-Runs inside the SteamVR companion process (ovr/dfr_monitor.py), which already holds an
-OpenVR session. The app sends what to show as one JSON "state" message (labels already
-translated, see DfrController.dashboard_state); a click goes back as an "action"
-message and the app does the work. This side only draws and hit-tests, so it never
-needs the app's settings, models or cameras.
-
-  app -> here  {"type": "state", "labels": {...}, "game": "...", "note": "...", "dfr_supported": true,
-                "qualities": ["maximum", "balanced", "minimum"],
-                "refine": {"available": true, "refined": false},
-                "dfr": {"available": true, "enabled": false, "mode": "balanced", "key": "steam.app.1"}}
-  here -> app  {"type": "action", "name": "recalibrate" | "recenter" | "refine"}
-               {"type": "action", "name": "dfr_enabled", "key": "steam.app.1", "value": true}
-               {"type": "action", "name": "dfr_mode", "key": "steam.app.1", "value": "maximum"}
-
-The gaze marker is handled here alone: a ring in the headset where EyeTrackVR says the
-user is looking, read from the gaze shared memory. It shows whether gaze reaches VR and
-lines up, in any game, whatever that game does with it.
-"""
+# EyeTrackVR's panel in the SteamVR dashboard
 
 import ctypes
 import math
@@ -41,11 +20,10 @@ MARKER_DISTANCE_M = 1.5
 MARKER_WIDTH_M = 0.09  # about 3.5 degrees across
 MARKER_STALE_S = 0.5  # hide it when the app stops publishing
 
-# Pressing Recenter takes a look at the button, and where the eyes point becomes the
-# centre: time to look straight ahead first, while the button says so.
+# Pressing Recenter takes a look at the button, and where the eyes point becomes the centre
 RECENTER_DELAY_S = 2.0
 
-# The app's dark theme (ui_theme.DARK; the headset has no light mode).
+# The app's dark theme (ui_theme.DARK; the headset has no light mode)
 BACKGROUND = (24, 23, 28, 255)  # #18171c
 PANEL = (33, 31, 39, 255)  # #211f27
 BORDER = (61, 58, 71, 255)  # #3d3a47
@@ -57,7 +35,7 @@ TEXT_ON_ACTIVE = BACKGROUND  # dark text on the accent, as on the app's accent b
 BUTTON_DISABLED = (29, 28, 34, 255)
 BORDER_DISABLED = (40, 38, 46, 255)
 TEXT_DISABLED = (82, 80, 86, 255)  # #525056
-# Drawn this many times larger, then scaled down: smooth rounded shapes in the headset.
+# Drawn this many times larger, then scaled down: smooth rounded shapes in the headset
 SUPERSAMPLE = 2
 
 DEFAULT_LABELS = {
@@ -93,25 +71,20 @@ def _row(names: int, top: int, bottom: int, left: int = 40, gap: int = 16) -> li
 
 
 def layout(state: dict) -> list[Button]:
-    """The buttons for a state. Shared by drawing and hit-testing, so they can't disagree.
-    ``state["marker"]`` is this side's own gaze marker switch, ``state["recentering"]``
-    its wait after a press of Recenter."""
+    # The buttons for a state
     labels = {**DEFAULT_LABELS, **(state.get("labels") or {})}
     dfr = state.get("dfr") or {}
     available = bool(dfr.get("available"))
     enabled = bool(dfr.get("enabled"))
     marker = bool(state.get("marker"))
-    # The expression refinement is the app window's one button: it runs the guided
-    # refinement, or clears the stored one. Present with the NEXT tracker only.
+    # The expression refinement is the app window's one button: it runs the guided refinement
     refine = state.get("refine") or {}
     names = ["recalibrate", "recenter", *(["refine"] if refine.get("available") else []), "gaze_marker"]
     top = dict(zip(names, _row(len(names), 100, 190)))
     recentering = bool(state.get("recentering"))
     buttons = [
         Button("recalibrate", top["recalibrate"], labels["calibrate"]),
-        Button(
-            "recenter", top["recenter"], labels["recenter_wait" if recentering else "recenter"], active=recentering
-        ),
+        Button("recenter", top["recenter"], labels["recenter_wait" if recentering else "recenter"], active=recentering),
     ]
     if "refine" in top:
         buttons.append(Button("refine", top["refine"], labels["refine_clear" if refine.get("refined") else "refine"]))
@@ -119,8 +92,7 @@ def layout(state: dict) -> list[Button]:
     if not state.get("dfr_supported", True):
         return buttons  # per-game foveated rendering is Windows-only
     buttons += [
-        # The game's on/off switch, across the row. (Flip vertical is set in the
-        # app's foveated rendering settings, not here.)
+        # The game's on/off switch, across the row
         Button(
             "dfr_enabled",
             (40, 350, 960, 430),
@@ -130,7 +102,7 @@ def layout(state: dict) -> list[Button]:
             value=not enabled,
         ),
     ]
-    # The app lists the qualities to offer (release builds have no debug view).
+    # The app lists the qualities to offer (release builds have no debug view)
     qualities = [q for q in (state.get("qualities") or QUALITIES) if q in QUALITIES]
     for rect, quality in zip(_row(len(qualities), 450, 520), qualities):
         buttons.append(
@@ -147,7 +119,7 @@ def layout(state: dict) -> list[Button]:
 
 
 def hit(buttons: list[Button], x: float, y: float) -> Button | None:
-    """The enabled button under a panel pixel (top-left origin), if any."""
+    # The enabled button under a panel pixel (top-left origin), if any
     for button in buttons:
         left, top, right, bottom = button.rect
         if button.enabled and left <= x < right and top <= y < bottom:
@@ -170,8 +142,7 @@ def _bundle_dir() -> Path:
 
 
 def _font_files(text: str) -> list[str]:
-    """Fonts to try, most suitable first. The bundled font has no CJK glyphs, so text
-    with any goes to a system font."""
+    # Fonts to try, most suitable first
     bundled = [
         _bundle_dir() / "tools" / "assets" / "OpenSans-Regular.ttf",
         _bundle_dir().parent / "overlay" / "dist" / "windows" / "assets" / "OpenSans-Regular.ttf",
@@ -199,8 +170,7 @@ _glyphs: dict = {}
 
 
 def _has_glyphs(path: str, text: str) -> bool:
-    """Whether a font can draw all of ``text``: the Japanese fonts lack many simplified
-    Chinese characters and draw an empty box for them. Unused code points show that box."""
+    # Whether a font can draw all of text
     from PIL import ImageFont
 
     def shape(font, char):
@@ -238,7 +208,7 @@ def _font(text: str, size: int):
 
 
 def _fit(draw, text: str, size: int, max_width: int):
-    """The largest font up to ``size`` that keeps the text inside ``max_width``."""
+    # The largest font up to size that keeps the text inside max_width
     while size > 14:
         font = _font(text, size)
         if draw.textlength(text, font=font) <= max_width:
@@ -248,22 +218,24 @@ def _fit(draw, text: str, size: int, max_width: int):
 
 
 def _two_lines(text: str) -> list[str]:
-    """Ways to break a label in two: at its spaces, or between any two characters of
-    Japanese or Chinese, which have none. The most even break comes first."""
+    # Ways to break a label in two: at its spaces, or between any two characters of Japanese or Chinese
     words = text.split()
     if len(words) > 1:
         pairs = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
     elif text and all(ord(char) >= 0x2E80 for char in text):
-        # A line never starts with a long-vowel mark or a small kana.
-        pairs = [(text[:i], text[i:]) for i in range(2, len(text) - 1) if text[i] not in "ーァィゥェォッャュョぁぃぅぇぉっゃゅょ"]
+        # A line never starts with a long-vowel mark or a small kana
+        pairs = [
+            (text[:i], text[i:])
+            for i in range(2, len(text) - 1)
+            if text[i] not in "ーァィゥェォッャュョぁぃぅぇぉっゃゅょ"
+        ]
     else:
         pairs = []
     return ["\n".join(pair) for pair in sorted(pairs, key=lambda pair: abs(len(pair[0]) - len(pair[1])))]
 
 
 def _wrap(draw, text: str, size: int, max_width: int, max_height: int):
-    """(text, font) for a button: on one line if it fits at ``size``, else on two lines
-    if they allow a larger font than one."""
+    # for a button: on one line if it fits at size, else on two lines if they allow a larger font than one
     best = (text, _fit(draw, text, size, max_width))
     if draw.textlength(text, font=_font(text, size)) <= max_width:
         return best
@@ -282,7 +254,7 @@ def _logo_path() -> Path:
 
 
 def _button_colours(button: Button) -> tuple:
-    """(fill, outline, text) for a button's state."""
+    # (fill, outline, text) for a button's state
     if button.active:
         return BUTTON_ACTIVE, BUTTON_ACTIVE, TEXT_ON_ACTIVE
     if button.enabled:
@@ -291,8 +263,7 @@ def _button_colours(button: Button) -> tuple:
 
 
 def _draw_switch(draw, button: Button, k: int) -> None:
-    """An on/off switch with its label: the knob's side and the track colour show the
-    state at a glance, where a button's wording alone did not."""
+    # An on/off switch with its label: the knob's side and the track colour show the state at a glance
     left, top, right, bottom = (v * k for v in button.rect)
     middle = (top + bottom) // 2
     track = (left, middle - 30 * k, left + 116 * k, middle + 30 * k)
@@ -316,12 +287,12 @@ def _draw_switch(draw, button: Button, k: int) -> None:
 
 
 def _header(image, draw, k: int) -> None:
-    """The logo on its tile (the page colour, so only the mark shows) and the name."""
+    # The logo on its tile (the page colour, so only the mark shows) and the name
     size = 64 * k
     try:
         from ui_theme import logo_tile
 
-        # Little padding: the tile is the panel colour, so only the mark shows.
+        # Little padding: the tile is the panel colour, so only the mark shows
         image.alpha_composite(logo_tile(_logo_path(), size, padding=0.04), (32 * k, 20 * k))
         x = 108 * k
     except Exception:
@@ -332,7 +303,7 @@ def _header(image, draw, k: int) -> None:
 
 
 def render(state: dict):
-    """The panel as an RGBA PIL image (WIDTH x HEIGHT)."""
+    # The panel as an RGBA PIL image (WIDTH x HEIGHT)
     from PIL import Image, ImageDraw
 
     k = SUPERSAMPLE
@@ -379,15 +350,14 @@ def render(state: dict):
 
 
 def render_icon(size: int = 256):
-    """The dashboard tab's thumbnail: the logo on its rounded tile, corners clear."""
+    # The dashboard tab's thumbnail: the logo on its rounded tile, corners clear
     from ui_theme import logo_tile
 
     return logo_tile(_logo_path(), size)
 
 
 def render_marker():
-    """The gaze marker: an accent ring with a centre dot, see-through in between. A dark
-    halo keeps both visible over bright and dark scenes alike."""
+    # The gaze marker: an accent ring with a centre dot, see-through in between
     from PIL import Image, ImageDraw
 
     k = 4  # drawn larger and scaled down for smooth edges
@@ -412,8 +382,7 @@ def _raw(image):
 
 
 def gaze_direction(sample: dict | None) -> tuple[float, float, float] | None:
-    """Unit gaze direction in head space (+X right, +Y up, -Z forward) from a gaze shared
-    memory sample: the combined gaze, else the mean of the eyes that are valid."""
+    # Unit gaze direction in head space from a gaze shared memory sample
     from osc.gaze_shared_memory import FLAG_GAZE_VALID
 
     if not sample:
@@ -432,8 +401,7 @@ def gaze_direction(sample: dict | None) -> tuple[float, float, float] | None:
 
 
 def marker_transform(direction: tuple[float, float, float], distance: float = MARKER_DISTANCE_M):
-    """Rows of the head-relative 3x4 matrix that puts the marker ``distance`` metres along
-    ``direction``, facing the eyes."""
+    # Rows of the head-relative 3x4 matrix that puts the marker distance metres along direction, facing the eyes
     dx, dy, dz = direction
     back = (-dx, -dy, -dz)  # the marker's +Z: from it toward the viewer
     # right = up x back, with world up (0, 1, 0); never degenerate for a forward gaze
@@ -449,7 +417,7 @@ def marker_transform(direction: tuple[float, float, float], distance: float = MA
 
 
 class GazeMarker:
-    """A ring in the headset at the published gaze direction."""
+    # A ring in the headset at the published gaze direction
 
     def __init__(self, openvr, read_sample=None, clock=time.monotonic):
         self.openvr = openvr
@@ -470,7 +438,7 @@ class GazeMarker:
         self._changed_at = -1e9
 
     def update(self) -> None:
-        """Move the marker to the newest gaze sample; hide it when there is none."""
+        # Move the marker to the newest gaze sample; hide it when there is none
         sample = self.read_sample()
         now = self.clock()
         if sample and sample.get("sample_count") != self._count:
@@ -506,7 +474,7 @@ class GazeMarker:
 
 
 class Dashboard:
-    """The dashboard overlay. ``emit`` sends a message to the app."""
+    # The dashboard overlay. emit sends a message to the app
 
     def __init__(self, openvr, emit, icon_path: str = "", read_sample=None, clock=time.monotonic):
         self.openvr = openvr
@@ -526,7 +494,7 @@ class Dashboard:
         scale.v[0], scale.v[1] = float(WIDTH), float(HEIGHT)
         self.overlay.setOverlayMouseScale(self.handle, scale)
         try:
-            # The tab icon: the logo on its rounded tile, as in the app.
+            # The tab icon: the logo on its rounded tile, as in the app
             icon = render_icon()
             self.overlay.setOverlayRaw(thumbnail, _raw(icon), icon.width, icon.height, 4)
         except Exception:
@@ -547,15 +515,14 @@ class Dashboard:
         return {**self.state, "marker": self.marker_on, "recentering": self._recenter_at is not None}
 
     def poll(self) -> None:
-        """Handle clicks, move the gaze marker and redraw if what is shown changed.
-        Call often (every frame or so while the marker is on)."""
+        # Handle clicks, move the gaze marker and redraw if what is shown changed
         while True:
             has_event, event = self.overlay.pollNextOverlayEvent(self.handle, self._event)
             if not has_event:
                 break
             if event.eventType == self.openvr.VREvent_MouseButtonDown:
                 view = self._view()
-                # Mouse events have their origin at the bottom left; the panel's is top left.
+                # Mouse events have their origin at the bottom left; the panel's is top left
                 button = hit(layout(view), event.data.mouse.x, HEIGHT - event.data.mouse.y)
                 if button is None:
                     continue

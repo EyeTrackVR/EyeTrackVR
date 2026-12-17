@@ -1,6 +1,4 @@
-"""The classical trackers' gaze calibration (utils.calibration_elipse): fitting
-the ellipse, loading a saved one, normalising a pupil position against it, and
-the saved values a corrupted settings file can hold."""
+# The classical trackers' gaze calibration
 
 import numpy as np
 import pytest
@@ -19,7 +17,7 @@ def _fitted(samples=GRID):
     return cal
 
 
-# ── fit ──────────────────────────────────────────────────────────────────────
+# -- fit --
 
 
 @pytest.mark.parametrize("samples", [[], [(100, 100)]], ids=["no-samples", "one-sample"])
@@ -30,7 +28,7 @@ def test_fit_ellipse_needs_two_samples(samples):
 
     evecs, axes = cal.fit_ellipse()
 
-    # The (0, 0) marker is what cal_osc checks before overwriting a saved fit.
+    # The (0, 0) marker is what cal_osc checks before overwriting a saved fit
     assert (evecs, axes) == (0, 0)
     assert not cal.fitted
 
@@ -56,7 +54,7 @@ def test_a_new_sample_invalidates_the_fit():
     assert not cal.fitted and cal.normalize((100, 100)) == (0.0, 0.0)
 
 
-# ── saved calibration ────────────────────────────────────────────────────────
+# -- saved calibration --
 
 
 def test_init_from_save_with_valid_data():
@@ -78,7 +76,7 @@ def test_init_from_save_rejects_unusable_axes(axes):
 
 
 def test_init_from_save_ignores_saved_rotation_shape():
-    """Saved evecs are legacy data; axis-aligned calibration ignores them."""
+    # Saved evecs are legacy data; axis-aligned calibration ignores them
     cal = CalibrationEllipse()
 
     assert cal.init_from_save([[1.0, 0.0]], [10.0, 8.0])
@@ -87,7 +85,7 @@ def test_init_from_save_ignores_saved_rotation_shape():
     np.testing.assert_array_equal(cal.evecs, np.eye(2))
 
 
-# ── normalize ────────────────────────────────────────────────────────────────
+# -- normalize --
 
 
 def test_normalize_with_invalid_calibration():
@@ -101,7 +99,7 @@ def test_normalize_with_zero_calibration():
 
 
 def test_normalize_with_corrupted_data_returns_safe_default():
-    """Zero axes that got past loading must not divide by zero."""
+    # Zero axes that got past loading must not divide by zero
     cal = CalibrationEllipse()
     cal.evecs = np.array([[0, 0], [0, 0]])
     cal.axes = np.array([0, 0])
@@ -115,8 +113,7 @@ def test_normalize_with_valid_calibration():
     rx, ry = cal.axes * cal.scale_factor
 
     assert cal.normalize((100, 100)) == (0.0, 0.0)  # the centre of the samples
-    # Image x grows to the right, gaze x to the left; image y grows downward,
-    # gaze y upward.
+    # Image x grows to the right, gaze x to the left; image y grows downward, gaze y upward
     assert cal.normalize((100 + rx / 2, 100)) == pytest.approx((-0.5, 0.0))
     assert cal.normalize((100, 100 - ry / 2)) == pytest.approx((0.0, 0.5))
 
@@ -130,7 +127,7 @@ def test_normalize_measures_from_the_recentred_point_and_clips_unless_asked():
     assert cal.normalize((100 - 3 * rx, 100), clip=False) == pytest.approx((3.0, 0.0))
 
 
-# ── values in the settings file ──────────────────────────────────────────────
+# -- values in the settings file --
 
 
 @pytest.mark.parametrize(
@@ -151,7 +148,7 @@ def test_saved_calibration_values_load_as_lists_or_none(stored, kept):
 
 @pytest.mark.parametrize("stored", [0, None], ids=["integer-zero", "none"])
 def test_a_file_without_a_usable_fit_loads_uncalibrated(stored):
-    # Integer zeros are what the reported corrupted eyetrack_settings.json held.
+    # Integer zeros are what the reported corrupted eyetrack_settings.json held
     config = EyeTrackCameraConfig(calib_axes=stored, calib_evecs=stored)
     assert config.calib_axes is None and config.calib_evecs is None
 

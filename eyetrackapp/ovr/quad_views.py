@@ -1,21 +1,4 @@
-"""
-Quad-Views-Foveated (mbucchia), the OpenXR API layer that gives quad-views games (DCS
-World, Pavlov VR, ...) eye-tracked foveated rendering. It reads gaze through
-XR_EXT_eye_gaze_interaction, which EyeTrackVR provides with its SteamVR driver or its
-own OpenXR layer while "Foveated rendering support" is on.
-
-DFR's Set up (ovr/dfr_setup.py) installs it next to PimaxMagic4All: the pinned MSI is
-downloaded, checked against its SHA-256, and run silently in the same elevated step that
-copies PimaxMagic4All's system files, so the user sees one Windows prompt.
-
-The MSI installs for all users into Program Files and registers its manifest under
-HKLM\\SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit, ahead of other layers. HKLM
-layers load before EyeTrackVR's per-user one, so its eye gaze calls pass through ours.
-
-After Set up, EyeTrackVR writes QVF's per-user settings.cfg (read after QVF's own, so it
-wins) with a larger sharp area, so small gaze errors don't show at its edge. A file the user
-wrote is only replaced if they agree; one EyeTrackVR wrote is updated freely.
-"""
+# Quad-Views-Foveated, the OpenXR API layer that gives quad-views games eye-tracked foveated rendering
 
 import hashlib
 import logging
@@ -40,7 +23,7 @@ MANIFEST_SUFFIX = "\\openxr-quad-views-foveated\\openxr-api-layer.json"
 
 
 def _registered_layers() -> dict[str, int]:
-    """HKLM implicit OpenXR layers (64-bit view): manifest path -> 0 enabled / 1 disabled."""
+    # HKLM implicit OpenXR layers (64-bit view): manifest path -> 0 enabled / 1 disabled
     import winreg
 
     try:
@@ -61,7 +44,7 @@ def _registered_layers() -> dict[str, int]:
 
 
 def installed(layers=None, exists=os.path.isfile) -> bool:
-    """Quad-Views-Foveated is registered, enabled, and its manifest is on disk."""
+    # Quad-Views-Foveated is registered, enabled, and its manifest is on disk
     if layers is None:
         if sys.platform != "win32":
             return False
@@ -70,9 +53,7 @@ def installed(layers=None, exists=os.path.isfile) -> bool:
 
 
 def disabled_manifest(layers=None, exists=os.path.isfile) -> str:
-    """The manifest of a Quad-Views-Foveated that is on disk but whose layer was switched off
-    (SteamVR's settings and layer tools can do that), or "". Running the MSI again reports
-    success and leaves it off, so Set up switches it on itself (enable_command)."""
+    # The manifest of a Quad-Views-Foveated that is on disk but whose layer was switched off, or ""
     if layers is None:
         if sys.platform != "win32":
             return ""
@@ -92,7 +73,7 @@ SETTINGS_NONE, SETTINGS_OURS, SETTINGS_USERS = "none", "ours", "users"
 
 
 def settings_path() -> Path:
-    """QVF's per-user settings file (%LocalAppData%\\Quad-Views-Foveated\\settings.cfg)."""
+    # QVF's per-user settings file (%LocalAppData%\Quad-Views-Foveated\settings.cfg)
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Quad-Views-Foveated" / "settings.cfg"
 
 
@@ -108,8 +89,7 @@ def settings_owner(path: Path | None = None) -> str:
 
 
 def apply_settings(ask, path: Path | None = None) -> bool:
-    """Write EyeTrackVR's settings, asking first (``ask()`` -> bool) before replacing the
-    user's own file. Returns whether the file now holds them."""
+    # Write EyeTrackVR's settings, asking first (ask() -> bool) before replacing the user's own file
     path = path or settings_path()
     if settings_owner(path) == SETTINGS_USERS and not ask():
         return False
@@ -139,9 +119,7 @@ def _fetch(url: str) -> bytes:
 
 
 def download(target: Path | None = None, fetch=_fetch) -> Path:
-    """Download the pinned MSI and return its path. Raises ValueError for a download that
-    is not the pinned file, OSError when it cannot be saved, and whatever ``fetch``
-    raises when it cannot be downloaded."""
+    # Download the pinned MSI and return its path
     target = target or download_dir()
     path = target / f"Quad-Views-Foveated-{VERSION}.msi"
     try:
@@ -161,8 +139,7 @@ def download(target: Path | None = None, fetch=_fetch) -> Path:
 
 
 def install_command(msi: Path) -> str:
-    """The cmd.exe command that installs the MSI silently and waits for it. Raises
-    ValueError for a path cmd could misread."""
+    # The cmd.exe command that installs the MSI silently and waits for it
     source = str(msi)
     if any(c in source for c in '"%^&|<>'):
         raise ValueError(f"unsupported character in {source!r}")
@@ -170,8 +147,7 @@ def install_command(msi: Path) -> str:
 
 
 def enable_command(manifest: str) -> str:
-    """The cmd.exe command that switches the layer of ``manifest`` on again. Other layers are
-    left alone. Raises ValueError for a path cmd could misread."""
+    # The cmd.exe command that switches the layer of manifest on again
     if any(c in manifest for c in '"%^&|<>'):
         raise ValueError(f"unsupported character in {manifest!r}")
     return f'reg.exe add "HKLM\\{REGISTRY_KEY}" /v "{manifest}" /t REG_DWORD /d 0 /f /reg:64'

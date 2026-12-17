@@ -1,4 +1,4 @@
-"""Main-window pages scroll once the window is too short for them."""
+# Main-window pages scroll once the window is too short for them
 
 from types import SimpleNamespace
 
@@ -11,8 +11,7 @@ from tests import tk_support
 
 @pytest.fixture(scope="module")
 def _shown_root():
-    # Shown, not withdrawn: the tests measure the mapped page. One per module:
-    # Windows' Python can lose Tcl's library files after many interpreters.
+    # Shown, not withdrawn: the tests measure the mapped page
     root = tk_support.new_root(withdraw=False)
     yield root
     tk_support.destroy(root)
@@ -44,15 +43,14 @@ def test_a_page_that_fits_fills_the_window_without_a_scrollbar(root):
     page = _page(root, 100)
     _settle(root)
     assert not page.overflowing
-    # Fill/expand still work: the content gets the whole page height.
+    # Fill/expand still work: the content gets the whole page height
     assert page.body.winfo_height() == page.canvas.winfo_height()
     page.scroll(5)
     assert page.canvas.yview()[0] == 0.0
 
 
 def test_a_tall_page_scrolls_and_stops_when_the_window_grows(root):
-    # Small sizes: a CI display may be no taller than 768 px, and a window can't
-    # grow past the screen.
+    # Small sizes: a CI display may be no taller than 768 px, and a window can't grow past the screen
     root.geometry("400x200")
     page = _page(root, 450)
     _settle(root)
@@ -66,8 +64,7 @@ def test_a_tall_page_scrolls_and_stops_when_the_window_grows(root):
 
 
 def test_content_that_grows_after_the_page_is_up_starts_scrolling(root):
-    # The Advanced page swaps its short first-open notice for the settings, and
-    # wrapped text gets taller once the page has its width.
+    # The Advanced page swaps its short first-open notice for the settings
     from tkinter import ttk
 
     root.geometry("400x200")
@@ -88,8 +85,7 @@ def test_content_that_grows_after_the_page_is_up_starts_scrolling(root):
 
 
 def test_the_page_asks_for_its_contents_width_but_not_its_height(root):
-    # The window sizes itself to the widest page; the window's height decides
-    # how much shows, so the bottom bar is never pushed out of view.
+    # The window sizes itself to the widest page; the window's height decides how much shows
     page = _page(root, 800)
     _settle(root)
     assert page.canvas.winfo_reqwidth() >= 300

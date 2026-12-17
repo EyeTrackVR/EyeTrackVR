@@ -1,28 +1,5 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import tkinter as tk
@@ -72,7 +49,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         return (AdvancedTrackingAlgoSettingsModule, NextCropModule)
 
     def build(self, parent, eye_widgets=None, dpi_scale=1.0) -> ttk.Frame:
-        # Sort so Left Eye always appears first (left column).
+        # Sort so Left Eye always appears first (left column)
         self._eye_widgets = sorted(
             eye_widgets or [],
             key=lambda e: 0 if e.eye_id == EyeId.LEFT else 1,
@@ -89,7 +66,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         if self._eye_widgets:
             self._build_eye_preview_section()
 
-        # After the previews: the Blink box remembers what follows it.
+        # After the previews: the Blink box remembers what follows it
         self._wire_blink_visibility()
 
         return self.frame
@@ -97,24 +74,17 @@ class AlgoSettingsWidget(BaseSettingsWidget):
     def advanced_title(self) -> str:
         return tr("algo_widget.advanced_popup_title")
 
-    # ------------------------------------------------------------------
-    # Tracker-dependent eyelid controls
-    # ------------------------------------------------------------------
+    # -- Tracker-dependent eyelid controls --
 
     def _wire_blink_visibility(self):
-        """Show each eyelid control only under the trackers it applies to.
-
-        The Blink Algorithm box only holds Redo Eyelid Calib, which restarts the
-        LEAP lid calibration: shown under LEAP. The NEXT Lid checkbox (Advanced)
-        is for the pupil trackers: hidden under NEXT and LEAP, which read their
-        own lids. Hidden widgets stay built, so saving is unaffected."""
+        # Show each eyelid control only under the trackers it applies to
         algo_mod = next((m for m in self.initialized_modules if isinstance(m, TrackingAlgorithmModule)), None)
         blink_mod = next((m for m in self.initialized_modules if isinstance(m, BlinkAlgoSettingsModule)), None)
         if algo_mod is None or blink_mod is None:
             return
         section = self._module_sections.get(id(blink_mod))
         next_lid_cb = blink_mod.next_lid_checkbox
-        # Whatever follows the box on the page, so it comes back in the same spot.
+        # Whatever follows the box on the page, so it comes back in the same spot
         slaves = self.frame.pack_slaves()
         idx = slaves.index(section) if section in slaves else -1
         anchor = slaves[idx + 1] if 0 <= idx < len(slaves) - 1 else None
@@ -139,9 +109,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
         algo_mod.selected_algo.trace_add("write", _update)
         _update()
 
-    # ------------------------------------------------------------------
-    # Eye preview section
-    # ------------------------------------------------------------------
+    # -- Eye preview section --
 
     def _build_eye_preview_section(self):
         dim = self._preview_dim
@@ -167,7 +135,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
             holder.pack_propagate(False)
             lbl = tk.Label(holder, bg=color("surface"), bd=0, highlightthickness=0)
             lbl.pack(fill="both", expand=True)
-            # Same tracking output view as the main page, scaled down beside the preview.
+            # Same tracking output view as the main page, scaled down beside the preview
             viz = OutputVisualizer(pair, dim, self._dpi_scale)
             viz.canvas.pack(side="left", anchor="n", padx=(6, 0))
             viz.hide()
@@ -175,8 +143,7 @@ class AlgoSettingsWidget(BaseSettingsWidget):
             self._preview_photos.append(None)
             self._preview_viz.append(viz)
 
-        # Shows the output gaze live in the headset, over a reference dot,
-        # so tracking and calibration can be checked without VRChat.
+        # Shows the output gaze live in the headset, over a reference dot
         self._preview_btn_text = tk.StringVar(value=tr("tracking.preview_btn"))
         preview_btn = ttk.Button(section, textvariable=self._preview_btn_text, command=self._on_gaze_preview_toggle)
         preview_btn.pack(padx=8, pady=(0, 4), anchor="w")

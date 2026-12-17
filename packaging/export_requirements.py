@@ -1,20 +1,4 @@
-"""Regenerate packaging/linux/requirements.txt from poetry.lock.
-
-Usage: python packaging/export_requirements.py [--check]
-
-The Linux x86_64 (packaging/linux/build.sh) and Steam Frame arm64
-(packaging/steamframe/build.sh) releases install this file with --require-hashes,
-so they bundle exactly the versions CI tests from poetry.lock. It is
-`poetry export --with dev` (the dev group holds PyInstaller) with a header: one
-file for every platform, the environment markers pick the Linux packages.
-
-Run it after every `poetry lock` / `poetry add` and commit the result.
---check exits 1 when the committed file differs from a fresh export (CI runs it).
-
-Needs Poetry with the export plugin (poetry self add poetry-plugin-export).
-CI pins the versions it checks with; the export can differ slightly between
-plugin versions, so regenerate with the same ones if the check disagrees.
-"""
+# Regenerate packaging/linux/requirements.txt from poetry.lock
 
 from __future__ import annotations
 

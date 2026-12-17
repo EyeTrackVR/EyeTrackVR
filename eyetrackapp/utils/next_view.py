@@ -1,11 +1,4 @@
-"""The optional crop and flips of a camera's picture for NEXT (Algorithm page,
-Advanced). Off by default: NEXT gets the whole picture, turned upright.
-
-A crop is ``[x, y, w, h]`` as fractions of the camera's picture before it is
-turned (of the eye's half in Bigscreen mode), so it stays on the same part of
-the picture when the camera is turned, here or elsewhere. The flips come after
-the turn: they mirror the picture as it is seen.
-"""
+# The mirror (setup wizard) and the optional crop and flips (Algorithm page, Advanced) of a camera's picture for NEXT
 
 from __future__ import annotations
 
@@ -26,9 +19,11 @@ class NextView(NamedTuple):
     flip_v: bool = False
 
 
+_MIRRORED = NextView(flip_h=True)
+
+
 def clean_crop(crop) -> tuple | None:
-    """``crop`` moved and sized to fit in the picture; None for the whole picture
-    or a value that is no crop (a hand-edited config)."""
+    # crop moved and sized to fit in the picture; None for the whole picture or a value that is no crop
     if not isinstance(crop, (tuple, list)) or len(crop) != 4:
         return None
     try:
@@ -44,11 +39,15 @@ def clean_crop(crop) -> tuple | None:
 
 
 def next_view(settings, camera) -> NextView | None:
-    """This camera's crop and flips, or None when off or when they change nothing."""
-    if getattr(settings, "gui_next_crop_enabled", False) is not True:
+    # What NEXT's picture gets besides the rotation, or None when that is nothing
+    # The mirror always applies, like the rotation; the crop and the vertical flip only while turned on
+    enabled = getattr(settings, "gui_next_crop_enabled", False) is True
+    if not enabled and getattr(camera, "next_flip_h", False) is not True:
         return None
     if is_quest_source(getattr(camera, "capture_source", None)):
         return None  # the headset sends model outputs, not pictures
+    if not enabled:
+        return _MIRRORED
     with _reset_lock:
         view = NextView(
             clean_crop(getattr(camera, "next_crop", None)),
@@ -59,14 +58,14 @@ def next_view(settings, camera) -> NextView | None:
 
 
 def reset_view(camera):
-    """Reset is the one edit that writes several fields. Never submit a half-reset frame."""
+    # Reset is the one edit that writes several fields
     with _reset_lock:
         camera.next_crop = None
         camera.next_flip_h = camera.next_flip_v = False
 
 
 def crop_frame(frame, crop):
-    """The part of ``frame`` in ``crop``, at least one pixel each way."""
+    # The part of frame in crop, at least one pixel each way
     if crop is None:
         return frame
     height, width = frame.shape[:2]
@@ -82,7 +81,7 @@ def _flip(rect, flip_h, flip_v):
 
 
 def _turn(rect, quarter):
-    """``rect`` after the picture is turned ``quarter`` degrees counter-clockwise."""
+    # rect after the picture is turned quarter degrees counter-clockwise
     x, y, w, h = rect
     if quarter == 90:
         return (y, 1 - x - w, h, w)
@@ -94,10 +93,10 @@ def _turn(rect, quarter):
 
 
 def crop_to_seen(rect, quarter: int, flip_h: bool, flip_v: bool) -> tuple:
-    """A crop of the camera's picture, on the picture as seen (turned, then flipped)."""
+    # A crop of the camera's picture, on the picture as seen (turned, then flipped)
     return _flip(_turn(rect, quarter), flip_h, flip_v)
 
 
 def crop_from_seen(rect, quarter: int, flip_h: bool, flip_v: bool) -> tuple:
-    """The other way round: a box drawn on the picture as seen, as a stored crop."""
+    # The other way round: a box drawn on the picture as seen, as a stored crop
     return _turn(_flip(rect, flip_h, flip_v), -quarter % 360)

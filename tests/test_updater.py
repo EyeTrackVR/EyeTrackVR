@@ -1,7 +1,4 @@
-"""In-app updates (utils/updater.py, update_dialog.py): which release is offered on the
-stable and pre-release channels, that an installer is only kept when it is the file
-GitHub lists for that release, that it waits while SteamVR holds the install folder,
-and what each update check shows."""
+# In-app updates: which release is offered on the stable and pre-release channels
 
 import hashlib
 from pathlib import Path
@@ -73,7 +70,7 @@ def test_someone_on_a_prerelease_keeps_getting_them():
     assert updater.include_prereleases("EyeTrackApp 0.3.0", opted_in=True)
     update = updater.check("EyeTrackApp 0.3.0 BETA 11", False, fetch=lambda: RELEASES)
     assert update.version == "EyeTrackApp 0.3.0 BETA 12"
-    # The final release is newer than its betas, on either channel.
+    # The final release is newer than its betas, on either channel
     final = RELEASES + [release("EyeTrackApp 0.3.0")]
     assert updater.check("EyeTrackApp 0.3.0 BETA 12", False, fetch=lambda: final).version == "EyeTrackApp 0.3.0"
 
@@ -142,7 +139,7 @@ def test_download_refuses_an_update_without_a_verifiable_installer(tmp_path):
 
 
 def test_real_release_list_shape_from_github_parses():
-    # Trimmed copy of a real entry: names use spaces, tags dashes, digest is "sha256:<hex>".
+    # Trimmed copy of a real entry: names use spaces, tags dashes, digest is "sha256:<hex>"
     real = {
         "tag_name": "EyeTrackApp-0.3.0-BETA-9",
         "name": "EyeTrackApp 0.3.0 BETA 9",
@@ -186,7 +183,7 @@ def test_steamvr_check(monkeypatch):
     monkeypatch.setattr(updater.sys, "platform", "darwin")
     assert updater.steamvr_running() is False  # Windows only
 
-    # openvr_service imports pyopenvr, which a Mac test run may not have.
+    # openvr_service imports pyopenvr, which a Mac test run may not have
     openvr_service = SimpleNamespace()
     monkeypatch.setitem(sys.modules, "ovr.openvr_service", openvr_service)
     monkeypatch.setattr(updater.sys, "platform", "win32")
@@ -207,7 +204,7 @@ def test_steamvr_check(monkeypatch):
 
 @pytest.fixture
 def window(monkeypatch):
-    """An UpdateWindow without Tk: its widgets record what they were set to."""
+    # An UpdateWindow without Tk: its widgets record what they were set to
     update = updater.Update(version="EyeTrackApp 0.3.0 BETA 9", prerelease=True, page_url="")
     window = update_dialog.UpdateWindow(root=Mock(), update=update, config=Mock(), quit_app=Mock())
     window.window = Mock()
@@ -306,7 +303,7 @@ def test_what_a_check_shows(monkeypatch, manual, result, shown):
 
     (update_dialog.check_now if manual else update_dialog.check_at_startup)()
     assert seen == shown
-    # Asking again shows a version the user skipped; the startup check does not.
+    # Asking again shows a version the user skipped; the startup check does not
     assert asked == ["" if manual else "0.3.0 BETA 9"]
 
 

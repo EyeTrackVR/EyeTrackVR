@@ -1,5 +1,4 @@
-"""pyVRCFT's OSC 1.0 codec (pyvrcft/osc.py): what goes on the wire to VRChat, and
-a parser that never hangs or raises on hostile packets (it runs on the receive thread)."""
+# pyVRCFT's OSC 1.0 codec: what goes on the wire to VRChat
 
 import random
 import struct

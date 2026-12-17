@@ -1,6 +1,4 @@
-"""The embedded pyVRCFT client (pyvrcft/client.py): which values reach which avatar
-address, the event-driven send loop, receive / discovery threads, avatar switches
-and the /tracking/face/v1 gate. VRChat is a loopback socket or HTTP server."""
+# The embedded pyVRCFT client: which values reach which avatar address, the event-driven send loop
 
 import logging
 import socket
@@ -53,7 +51,7 @@ def _avatar(avatar_id="avtr_test", **types):
 
 @pytest.fixture
 def avatars(monkeypatch):
-    """avatar id -> AvatarInfo the disk lookup returns (unknown ids: an empty config)."""
+    # avatar id -> AvatarInfo the disk lookup returns (unknown ids: an empty config)
     known = {}
     monkeypatch.setattr(pyclient, "load_avatar_config", lambda avatar_id: known.get(avatar_id, AvatarInfo(avatar_id)))
     return known
@@ -61,7 +59,7 @@ def avatars(monkeypatch):
 
 @pytest.fixture
 def client(avatars):
-    """A client that is not started: no sockets; ticks are driven with wire()."""
+    # A client that is not started: no sockets; ticks are driven with wire()
     return VRCFTClient(use_oscquery=False)
 
 
@@ -92,7 +90,7 @@ def test_force_relevant_sends_everything_to_default_addresses(client):
 
 
 def test_status_bools_are_sent_raw_to_matching_bool_params(client, avatars):
-    # Status bools are not v2 params: VRCFT avatars declare them outside "v2/".
+    # Status bools are not v2 params: VRCFT avatars declare them outside "v2/"
     avatars["avtr_b"] = AvatarInfo(
         "avtr_b",
         parameters=[
@@ -135,8 +133,7 @@ def test_legacy_v1_avatar_gets_v1_eye_params(client, avatars):
 
 
 def test_non_finite_values_are_never_stored_or_sent(client, avatars):
-    """A NaN/inf set() keeps the last good value: an avatar resolved afterwards
-    gets 0.4, not a NaN the slots would have to drop."""
+    # A NaN/inf set keeps the last good value
     client.set("JawOpen", 0.4)
     client.set("JawOpen", float("nan"))
     client.set("EyeLeftX", float("inf"))
@@ -183,7 +180,7 @@ def test_face_payload_off_until_avatar_reports_full_face(client):
     client.update_tracking(_frame())
     (payload,) = wire(client)[FACE]
     assert payload[36] == 255  # JawOpen
-    # Send-on-change: an identical frame is not resent.
+    # Send-on-change: an identical frame is not resent
     client.update_tracking(_frame())
     assert FACE not in wire(client)
 
@@ -223,7 +220,7 @@ def test_oscquery_flag_used_when_osc_did_not_report(client, avatars):
 
 
 def test_osc_flag_beats_stale_oscquery_snapshot(client, monkeypatch):
-    """EyeTrackVR's receiver path: the flag can land before the resolve thread."""
+    # EyeTrackVR's receiver path: the flag can land before the resolve thread
     resolved = []
 
     def slow_config(avatar_id):
@@ -234,7 +231,7 @@ def test_osc_flag_beats_stale_oscquery_snapshot(client, monkeypatch):
     with mock.patch.object(pyclient.threading, "Thread") as thread:
         client.notify_avatar_change("avtr_plain")
         client.notify_full_face_tracking(False)
-        # Now let the deferred resolve run.
+        # Now let the deferred resolve run
         kwargs = thread.call_args.kwargs
         kwargs["target"](*kwargs["args"], **kwargs.get("kwargs", {}))
     assert resolved == ["avtr_plain"]
@@ -253,11 +250,10 @@ def test_native_face_disabled_never_sends(avatars):
 
 
 def test_send_loop_sends_on_update_but_not_faster_than_the_rate():
-    """rate=2: the old fixed timer sent at most every 0.5 s, so an update just after a
-    tick waited ~0.4 s for the next one. Needs real time: the cap is the contract."""
+    # rate=2: the old fixed timer sent at most every 0.5 s
 
     def recv_send(sock):
-        """Block for one send (possibly several datagrams); return when it began."""
+        # Block for one send (possibly several datagrams); return when it began
         sock.settimeout(2.0)
         sock.recvfrom(65535)
         arrived = time.monotonic()
@@ -282,11 +278,11 @@ def test_send_loop_sends_on_update_but_not_faster_than_the_rate():
             client.update_tracking(_frame(0.1))
             first = recv_send(vrchat)
 
-            # A second update right away still waits out the minimum interval.
+            # A second update right away still waits out the minimum interval
             client.update_tracking(_frame(0.2))
             assert recv_send(vrchat) - first >= 0.45
 
-            # Once the interval has passed, an update goes out immediately.
+            # Once the interval has passed, an update goes out immediately
             time.sleep(0.6)
             sent_at = time.monotonic()
             client.update_tracking(_frame(0.3))
@@ -310,8 +306,7 @@ def test_unchanged_frames_are_computed_at_most_once_per_interval(monkeypatch):
 
 
 def test_idle_tick_sends_values_that_became_sendable_without_an_update():
-    """forceRelevant (or a re-resolved avatar) makes held values sendable without new
-    tracking: the send loop's idle tick must still put them on the wire."""
+    # forceRelevant makes held values sendable without new tracking
     with udp_listener() as vrchat:
         client = VRCFTClient(send_port=vrchat.getsockname()[1], recv_port=0, use_oscquery=False)
         with client:
@@ -328,8 +323,7 @@ def test_send_loop_survives_nan_in_binary_params():
             send_host=LOCALHOST, send_port=vrchat.getsockname()[1], recv_port=free_udp_port(), use_oscquery=False
         )
         client.avatar = _avatar(JawOpen1=bool, JawOpen2=bool, JawOpen4=bool, EyeLeftX=float)
-        # Bypass set()'s guard to prove the loop itself cannot be killed by a NaN
-        # reaching the binary encoding (int(nan * max_int) -> ValueError).
+        # Bypass set's guard to prove the loop itself cannot be killed by a NaN reaching the binary encoding
         with client._lock:
             client._values["v2/JawOpen"] = float("nan")
             client._resolve_one("v2/JawOpen")
@@ -473,8 +467,7 @@ def test_stop_returns_promptly_during_discovery_backoff(monkeypatch):
 
 
 def test_unknown_avatar_sends_only_native_eye_endpoints(client):
-    """What a user sees when VRChat's OSCQuery is never found and no /avatar/change
-    arrives: native /tracking/eye/* only, no Unified Expressions params at all."""
+    # What a user sees when VRChat's OSCQuery is never found and no /avatar/change arrives
     client.update_tracking(_frame())
     assert set(wire(client)) == {CLOSED, "/tracking/eye/LeftRightPitchYaw"}
 
@@ -505,7 +498,7 @@ def test_vrchat_not_found_is_logged_once_per_start(monkeypatch, caplog):
 
 
 def test_vrchat_not_found_is_not_logged_once_an_avatar_is_known(monkeypatch, caplog):
-    """A forwarded /avatar/change resolved from disk: params are known, nothing to warn about."""
+    # A forwarded /avatar/change resolved from disk: params are known, nothing to warn about
     monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", lambda timeout=3.0, **_: None)
     client = VRCFTClient(recv_port=0, use_oscquery=False)
     client.avatar = AvatarInfo("avtr_loaded")
@@ -538,8 +531,7 @@ def test_stop_does_not_wait_for_an_mdns_query_in_flight(monkeypatch):
 
 
 def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monkeypatch):
-    """~1 s: with an endpoint known, the discovery loop re-checks it once a second
-    (a literal in client.py), and the test has to wait for that re-check."""
+    # ~1 s: with an endpoint known, the discovery loop re-checks it once a second
     queries = []
     monkeypatch.setattr(pyclient, "fetch_avatar_oscquery", lambda host, port: None)
 
@@ -550,7 +542,7 @@ def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monke
     monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", found)
     client = VRCFTClient(recv_port=0, use_oscquery=False)
     client._oscquery_endpoint = (LOCALHOST, 9100)
-    # A loaded avatar with parameters: discovery does not fetch on its own.
+    # A loaded avatar with parameters: discovery does not fetch on its own
     client.avatar = _avatar("avtr_loaded", JawOpen=float)
 
     stop = threading.Event()
@@ -571,8 +563,7 @@ def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monke
 
 
 def test_receive_port_zero_polls_oscquery_for_avatar_switches(monkeypatch):
-    """recv :0 (EyeTrackVR's receiver owns the port): the socket binds but nobody
-    sends to it, so avatar switches come from OSCQuery polling."""
+    # recv :0: the socket binds but nobody sends to it, so avatar switches come from OSCQuery polling
     monkeypatch.setattr(pyclient, "AVATAR_POLL_S", 0.02)
     from pyvrcft import avatar as pyavatar
 
@@ -643,8 +634,7 @@ def test_oscquery_id_without_parameters_falls_back_to_the_disk_config(monkeypatc
 
 
 def test_avatar_listed_without_parameters_is_fetched_again(monkeypatch, caplog):
-    """No disk config either: the empty avatar is used, but discovery keeps fetching
-    until VRChat lists its parameters, logging the empty one only once."""
+    # No disk config either: the empty avatar is used
     monkeypatch.setattr(pyclient, "AVATAR_POLL_S", 0.02)
     monkeypatch.setattr(pyclient, "load_avatar_config", lambda avatar_id: None)
     from pyvrcft import avatar as pyavatar

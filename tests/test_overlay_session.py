@@ -1,7 +1,4 @@
-"""OverlaySession runs one calibration overlay from launch until it has stopped.
-
-A small Python script stands in for the overlay: it sends the given signals to
-the app's signal port, prints a line, then stays alive for a while."""
+# OverlaySession runs one calibration overlay from launch until it has stopped
 
 import socket
 import struct
@@ -29,8 +26,7 @@ time.sleep(float(sys.argv[2]))
 
 @pytest.fixture
 def fake_overlay(monkeypatch, tmp_path):
-    """Launch the stand-in instead of the overlay binary; returns a setter
-    for the signals it sends and how long it then stays alive."""
+    # Launch the stand-in instead of the overlay binary
     script = tmp_path / "fake_overlay.py"
     script.write_text(FAKE_OVERLAY.format(port=overlay_launch.OVERLAY_SIGNAL_PORT))
     monkeypatch.setattr(logging_utils, "log_directory", lambda: tmp_path)
@@ -62,7 +58,7 @@ def test_finished_overlay_receives_signals_and_closes_by_itself(fake_overlay):
         overlay.finish()
 
     assert received == [0, 9]
-    # It had time for its completion card and exited on its own.
+    # It had time for its completion card and exited on its own
     assert overlay.process.returncode == 0
     assert "fake overlay started" in (log_dir / "calibration-overlay.log").read_text()
     _port_is_free()
@@ -93,7 +89,7 @@ def test_timeout_counts_from_the_last_signal(fake_overlay):
     fake_overlay(signals=[1, 2, 3, 4, 5, 6, 7, 8], linger=60)
 
     with OverlaySession("finetune", timeout=0.3) as overlay:
-        # Eight signals 50 ms apart outlast one timeout but never leave a gap.
+        # Eight signals 50 ms apart outlast one timeout but never leave a gap
         values = [struct.unpack(">i", overlay.recv())[0] for _ in range(8)]
 
     assert values == [1, 2, 3, 4, 5, 6, 7, 8]
@@ -110,8 +106,7 @@ def test_unfinished_overlay_is_stopped_on_exit(fake_overlay):
 
 
 def test_center_calibration_returns_when_the_overlay_quits(fake_overlay):
-    # The centre recenter used to block on the overlay's signal forever, which
-    # left overlay_active set and silently disabled every later calibration.
+    # The centre recenter used to block on the overlay's signal forever
     fake_overlay(signals=[], linger=0.0)
     processor = SimpleNamespace(
         settings=SimpleNamespace(gui_recenter_eyes=True),
@@ -169,7 +164,7 @@ def test_overlay_quitting_after_the_orbit_saves_a_partial_ellipse(fake_overlay, 
 
 
 def test_calibration_stays_active_until_the_overlay_is_gone(fake_overlay):
-    # A second calibration can't bind the signal port before this one closes it.
+    # A second calibration can't bind the signal port before this one closes it
     fake_overlay(signals=[0, 9], linger=0.5)
     settings = SimpleNamespace(calib_mode="next")
 
@@ -188,7 +183,7 @@ def test_start_and_close_work_without_a_with_block(fake_overlay):
     fake_overlay(signals=[0], linger=60)
 
     overlay = OverlaySession("interactive").start()
-    # recv waits out the stand-in's startup; the raw socket gives up after POLL_S.
+    # recv waits out the stand-in's startup; the raw socket gives up after POLL_S
     assert struct.unpack(">i", overlay.recv(16))[0] == 0
     overlay.close()
 
@@ -211,7 +206,7 @@ def test_a_pause_ends_early_when_stopped_or_when_the_overlay_quits(fake_overlay)
 
 
 def test_a_wait_for_a_silent_overlay_ends_soon_after_a_stop(fake_overlay):
-    # The overlay sends nothing here, and the session's own timeout is far off.
+    # The overlay sends nothing here, and the session's own timeout is far off
     fake_overlay(signals=[], linger=30.0)
     with OverlaySession("interactive", timeout=120.0) as overlay:
         started = time.monotonic()
@@ -239,11 +234,10 @@ def test_a_mode_is_only_launched_when_the_overlay_binary_lists_it(monkeypatch, t
 
     assert overlay_launch.overlay_supports("interactive") and not overlay_launch.overlay_supports("toast")
     assert asked == [[str(binary), "--help"]]  # asked once per binary
-    # An overlay from before the toast mode would run its default calibration,
-    # grey backdrop and all, for the unknown name: it is never launched for it.
+    # An overlay from before the toast mode would run its default calibration, grey backdrop and all
     assert overlay_launch.show_toast("Refinement Applied!") is False and launched == []
 
-    # A newer binary in its place is asked again.
+    # A newer binary in its place is asked again
     usage["text"] = "EyeTrackVR-Overlay [9point|center|interactive|preview|toast]\n"
     later = os.path.getmtime(binary) + 10
     os.utime(binary, (later, later))
@@ -270,12 +264,12 @@ def test_a_notice_that_cannot_be_shown_still_plays_its_sound_and_is_no_error(fak
     assert overlay_launch.show_toast("Refinement Applied!") is False
     overlay_launch.announce("Refinement Applied!")
     assert len(played) == 1 and played[0].replace("\\", "/").endswith("assets/audio/applied.wav")
-    # Something that was not applied gets its notice without the success sound.
+    # Something that was not applied gets its notice without the success sound
     overlay_launch.announce("Refinement not applied", success=False)
     assert len(played) == 1
     _port_is_free()
 
-    # With the notice up, the sound plays as it comes up, once.
+    # With the notice up, the sound plays as it comes up, once
     fake_overlay(signals=[255], linger=0.2)
     overlay_launch.announce("Refinement Applied!")
     assert len(played) == 2
@@ -290,7 +284,7 @@ def test_a_stop_is_only_taken_from_a_run_that_can_stop():
     try:
         assert overlay_keep_going() and var.overlay_run == "smartcal"
         request_overlay_stop()
-        # Still the active run until its overlay is gone.
+        # Still the active run until its overlay is gone
         assert var.overlay_active and not overlay_keep_going()
     finally:
         end_overlay_run()
@@ -300,7 +294,7 @@ def test_a_stop_is_only_taken_from_a_run_that_can_stop():
 # ------------------------------------------------------------------ the app's end of it
 
 
-# Ignores SIGTERM like a hung overlay would, and says so once it does.
+# Ignores SIGTERM like a hung overlay would, and says so once it does
 HUNG_OVERLAY = (
     "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
 )
@@ -327,7 +321,7 @@ def test_stop_live_overlays_kills_a_hung_overlay_within_its_budget(monkeypatch, 
 
 @pytest.fixture
 def notices(monkeypatch):
-    """What the app would tell the user (calibration_state.notify_user)."""
+    # What the app would tell the user (calibration_state.notify_user)
     import calibration_state
 
     shown = []
@@ -385,10 +379,9 @@ def test_overlay_closed_after_it_started_is_not_an_error(fake_overlay, notices):
     assert notices == []
 
 
-# ── the ellipse fit follows the range the overlay really used ────────────────
+# -- the ellipse fit follows the range the overlay really used --
 
-# What the overlay logs on a Quest 3 with Virtual Desktop's FOV Tangent at 85%:
-# both eyes see too little for the full 30 degrees sideways.
+# What the overlay logs on a Quest 3 with Virtual Desktop's FOV Tangent at 85%
 NARROWED_RANGE_LOG = (
     "[INFO] Gaze range: centre=(0, 0) m (0\u00b0 elev)  \u00b11.47621 m (\u00b126.2\u00b0) x +0.803848/-2.5173 m "
     "(15\u00b0..-40\u00b0 elev)  coverage=0.7  cap=30\u00b0 lat/15\u00b0 up/40\u00b0 down  lens-polygons=yes  ellipse-scale=1\n"
@@ -409,7 +402,7 @@ def test_ellipse_scale_grows_with_how_far_the_dots_were_pulled_in():
     assert sideways == pytest.approx(2.013, abs=0.002)
     assert vertical == pytest.approx(1.380, abs=0.002)  # (tan 15 + tan 40) / (tan 15 + tan 28.1)
 
-    # A range read wrong cannot blow the fit up.
+    # A range read wrong cannot blow the fit up
     assert calibration.ellipse_range_scale((5.0, 1.0, -1.0, 0.0)) == (3.0, 3.0)
 
 
@@ -425,7 +418,7 @@ def test_a_pulled_in_spiral_saves_a_wider_ellipse(fake_overlay, monkeypatch):
     plain.xs, plain.ys = [0.0, 1.0, 2.0], [0.0, 1.0, 2.0]
     _, axes = plain.fit_ellipse()
     assert processor.config.calib_axes == pytest.approx([axes[0] * 1.1733, axes[1]], rel=1e-3)
-    # The running calibration uses the scaled ellipse too.
+    # The running calibration uses the scaled ellipse too
     assert list(processor.cal.axes) == pytest.approx(processor.config.calib_axes)
     out_x, _ = processor.cal.normalize((2.0, 1.0), (1.0, 1.0))
     assert out_x == pytest.approx(-1.0 / (axes[0] * 1.1733 * 0.8), rel=1e-3)

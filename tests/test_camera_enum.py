@@ -1,6 +1,4 @@
-"""Camera discovery (camera_enum): the UVC list cache, Linux V4L2 node
-filtering, resolving a saved uvc:Name@Address source to a cv2 index, and the
-serial Scan probe."""
+# Camera discovery: the UVC list cache, Linux V4L2 node filtering
 
 import os
 import sys
@@ -11,14 +9,14 @@ import pytest
 import camera_enum
 from camera_enum import format_uvc_named_source, parse_uvc_named_source, resolve_uvc_address_to_index
 
-# ── uvc:Name@Address sources ─────────────────────────────────────────────────
+# -- uvc:Name@Address sources --
 
 
 @pytest.mark.parametrize(
     "source, name, address",
     [
         ("uvc:Eye Cam@dev-1", "Eye Cam", "dev-1"),
-        # DirectShow names can contain '@': the address is after the last one.
+        # DirectShow names can contain '@': the address is after the last one
         ("uvc:Cam @ Home@\\\\?\\usb#vid_1234", "Cam @ Home", "\\\\?\\usb#vid_1234"),
         ("uvc:Nameless", "Nameless", ""),
     ],
@@ -44,7 +42,7 @@ CAMS = [
 
 @pytest.fixture
 def claims(monkeypatch):
-    """A claim registry of this test's own."""
+    # A claim registry of this test's own
     monkeypatch.setattr(camera_enum, "_claimed", {})
 
 
@@ -55,7 +53,7 @@ def test_a_saved_address_finds_its_camera_after_a_reorder(claims):
 
 def test_an_index_address_is_trusted_only_while_that_index_exists(claims):
     assert resolve_uvc_address_to_index("Webcam", "index:2", CAMS) == (2, "index:2")
-    # Gone: falls back to the name instead of opening whatever has index 7.
+    # Gone: falls back to the name instead of opening whatever has index 7
     assert resolve_uvc_address_to_index("Webcam", "index:7", CAMS) == (2, "dev-web")
 
 
@@ -67,7 +65,7 @@ def test_an_unplugged_eye_does_not_take_its_siblings_camera(claims):
     only_right = [CAMS[1]]
     camera_enum.claim_uvc_address(1001, "dev-right")  # the right eye's thread
     assert resolve_uvc_address_to_index("Eye Cam", "dev-left", only_right, owner_id=1002) is None
-    # Once the sibling lets go, the name match is free to use.
+    # Once the sibling lets go, the name match is free to use
     camera_enum.release_uvc_claim(1001)
     assert resolve_uvc_address_to_index("Eye Cam", "dev-left", only_right, owner_id=1002) == (1, "dev-right")
 
@@ -76,12 +74,12 @@ def test_same_named_cameras_route_to_the_one_no_sibling_claimed(claims):
     moved = [dict(CAMS[0], address="dev-left-new"), CAMS[1]]
     # Ambiguous by name alone...
     assert resolve_uvc_address_to_index("Eye Cam", "dev-left", moved, owner_id=1002) is None
-    # ...until the other eye's claim leaves exactly one candidate.
+    # ...until the other eye's claim leaves exactly one candidate
     camera_enum.claim_uvc_address(1001, "dev-right")
     assert resolve_uvc_address_to_index("Eye Cam", "dev-left", moved, owner_id=1002) == (0, "dev-left-new")
 
 
-# ── list cache ───────────────────────────────────────────────────────────────
+# -- list cache --
 
 
 def test_forced_invalidate_bypasses_the_rate_limit(monkeypatch):
@@ -117,7 +115,7 @@ def test_cameras_without_os_metadata_get_index_addresses(monkeypatch):
     ]
 
 
-# ── Linux V4L2 nodes ─────────────────────────────────────────────────────────
+# -- Linux V4L2 nodes --
 
 
 def _fake_linux_dev(monkeypatch, tmp_path, entries, sysfs):
@@ -165,7 +163,7 @@ def test_linux_listing_drops_uvc_metadata_nodes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(camera_enum.sys, "platform", "linux")
     cams = camera_enum._list_uvc_cameras_uncached()
-    # The cv2 index is the node number, not the list position.
+    # The cv2 index is the node number, not the list position
     assert [c["index"] for c in cams] == [0, 2, 4]
 
 
@@ -175,7 +173,7 @@ def test_linux_listing_keeps_nodes_when_sysfs_missing(monkeypatch, tmp_path):
     assert [i for i, _, _ in camera_enum._linux_camera_metadata()] == [0, 1]
 
 
-# ── serial Scan ──────────────────────────────────────────────────────────────
+# -- serial Scan --
 
 
 @pytest.mark.parametrize(
@@ -236,7 +234,7 @@ def test_serial_scan_never_opens_bluetooth_ports_and_labels_what_streams(monkeyp
     found = camera_enum.discover_etvr_serial_cameras(timeout_s=0.01)
 
     assert "/dev/cu.Bluetooth-Incoming-Port" not in probed and len(probed) == 3
-    # Sorted by device; a description that only repeats the path is not a label.
+    # Sorted by device; a description that only repeats the path is not a label
     assert found == [("/dev/cu.usbmodem1", "/dev/cu.usbmodem1"), ("/dev/cu.usbmodem2", "/dev/cu.usbmodem2")]
 
 

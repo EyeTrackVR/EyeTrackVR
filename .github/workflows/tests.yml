@@ -7,7 +7,7 @@ on:
       - master
   workflow_dispatch:
 
-# Fork PRs run with a read-only token and no secrets; never switch this to pull_request_target.
+# Fork PRs run with a read-only token and no secrets; never switch this to pull_request_target
 permissions:
   contents: read
 
@@ -31,8 +31,7 @@ jobs:
       - name: Ruff format
         run: pipx run ruff==0.15.10 format --check
 
-  # The Linux releases install packaging/linux/requirements.txt (hash-pinned, exported from
-  # poetry.lock), and the release scripts refuse version stamps that differ from version.txt.
+  # The Linux releases install packaging/linux/requirements.txt
   release-pins:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -47,7 +46,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      # The versions the committed file was exported with; the export can differ between them.
+      # The versions the committed file was exported with; the export can differ between them
       - name: Install Poetry and the export plugin
         run: python -m pip install poetry==2.3.3 poetry-plugin-export==1.10.2
 
@@ -72,7 +71,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # Models live in Git LFS.
+          # Models live in Git LFS
           lfs: true
 
       - name: Set up Python
@@ -95,7 +94,7 @@ jobs:
           path: .venv
           key: tests-venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
 
-      # pye3d has no Python 3.14 wheels, so it is built from source and needs Eigen 3.
+      # pye3d has no Python 3.14 wheels, so it is built from source and needs Eigen 3
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb libgl1 libglib2.0-0 libeigen3-dev
@@ -118,7 +117,7 @@ jobs:
       - name: Download the calibration overlay
         run: python packaging/fetch_overlay.py windows linux linux-arm64
 
-      # Tk-based tests need a display on Linux.
+      # Tk-based tests need a display on Linux
       - name: App tests
         run: |
           run=""

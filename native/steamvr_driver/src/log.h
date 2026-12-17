@@ -7,7 +7,7 @@
 
 namespace etvr {
 
-    // To vrserver.txt, prefixed with the driver name by SteamVR.
+    // To vrserver.txt, prefixed with the driver name by SteamVR
     inline void Log(const char* fmt, ...) {
         char buffer[1024];
         va_list args;

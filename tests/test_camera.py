@@ -1,6 +1,4 @@
-"""Capture thread (camera.Camera): source classification, the retry loops of
-each backend, the UVC profile request, serial trackers behind symlinks and
-frame delivery to the tracking queues."""
+# Capture thread: source classification, the retry loops of each backend, the UVC profile request
 
 import logging
 import os
@@ -37,9 +35,7 @@ def _camera(source):
 
 
 class _Cancel:
-    """Stands in for the cancellation event: each reconnect wait returns the
-    next value of ``waits`` (True = stop requested during that wait), and the
-    timeout of every wait is recorded."""
+    # Stands in for the cancellation event: each reconnect wait returns the next value of waits
 
     def __init__(self, waits=(True,)):
         self.flag = False
@@ -48,7 +44,7 @@ class _Cancel:
 
     @classmethod
     def after(cls, n):
-        """Stopped during the ``n``th wait."""
+        # Stopped during the nth wait
         return cls((False,) * (n - 1) + (True,))
 
     def is_set(self):
@@ -72,7 +68,7 @@ class _FakeCapture:
         self.released = True
 
 
-# ── source classification ────────────────────────────────────────────────────
+# -- source classification --
 
 
 @pytest.mark.parametrize(
@@ -98,7 +94,7 @@ def test_indices_and_empty_sources_are_not_video_files(source):
     assert not is_local_file_video_capture_source(source)
 
 
-# ── retry loops ──────────────────────────────────────────────────────────────
+# -- retry loops --
 
 
 def test_absent_serial_port_waits_between_retries(monkeypatch):
@@ -116,7 +112,7 @@ def test_absent_serial_port_waits_between_retries(monkeypatch):
 
     cam.run()
 
-    # One port check per reconnect wait, not thousands per second.
+    # One port check per reconnect wait, not thousands per second
     assert len(calls) == 5
     assert cam.cancellation_event.timeouts == [camera.WAIT_TIME] * 5 and camera.WAIT_TIME > 0
     assert cam.camera_status == CameraState.DISCONNECTED
@@ -175,13 +171,12 @@ def test_offline_network_camera_is_not_reopened_until_its_backoff_expires(monkey
 
     monkeypatch.setattr(camera.cv2, "VideoCapture", _DeadHost)
     cam = _camera("http://etvr.local/")
-    # Settle wait, the wait after the failed open, then a wait in the backoff.
+    # Settle wait, the wait after the failed open, then a wait in the backoff
     cam.cancellation_event = _Cancel.after(3)
 
     cam.run()
 
-    # One open attempt: the next loop waits out the backoff instead of
-    # blocking the thread in another multi-second open of a dead host.
+    # One open attempt: the next loop waits out the backoff
     assert len(attempts) == 1 and attempts[0].released
     assert len(cam.cancellation_event.timeouts) == 3
     assert cam.camera_status == CameraState.DISCONNECTED
@@ -228,15 +223,12 @@ def test_successful_uvc_open_keeps_the_camera_list_cached(monkeypatch):
     cam.run()
 
     assert cam.camera_output_outgoing.qsize() == 1  # it opened and delivered a frame
-    # The sibling eye resolves next; clearing the list here made it re-run the
-    # PowerShell / system_profiler enumeration a second time.
+    # The sibling eye resolves next
     assert invalidations == []
 
 
 def test_uvc_open_after_a_failed_source_stays_open(monkeypatch):
-    """The Camera is reused across restarts, so it can start a new UVC source still
-    DISCONNECTED from an old one (default ETVR-*.local URLs). A good open must clear
-    that, or every loop reopens the camera after one frame (Bigscreen low-fps report)."""
+    # The Camera is reused across restarts, so it can start a new UVC source still DISCONNECTED from an old one
     opens = []
 
     class _Counting(_WorkingCapture):
@@ -276,7 +268,7 @@ def test_uvc_resolve_miss_refreshes_the_camera_list(monkeypatch):
     monkeypatch.setattr(camera, "invalidate_uvc_camera_cache", lambda *a, **k: invalidations.append(1))
     monkeypatch.setattr(camera, "resolve_uvc_address_to_index", lambda *a, **k: None)
     cam = _camera("uvc:Eye Cam@dev-1")
-    # Not stopped by the settle wait before the resolve, only by the one after it.
+    # Not stopped by the settle wait before the resolve, only by the one after it
     cam.cancellation_event = _Cancel(waits=(False, True))
 
     cam.run()
@@ -284,7 +276,7 @@ def test_uvc_resolve_miss_refreshes_the_camera_list(monkeypatch):
     assert invalidations == [1]
 
 
-# ── UVC profile ──────────────────────────────────────────────────────────────
+# -- UVC profile --
 
 
 class _ProfileCapture:
@@ -311,7 +303,7 @@ def test_uvc_profile_requests_mjpg_and_leaves_the_fps_alone(caplog):
 
     Camera._negotiate_uvc_profile(object(), capture)
 
-    # Setting the FPS too would restart a DirectShow camera in YUY2.
+    # Setting the FPS too would restart a DirectShow camera in YUY2
     assert capture.set_calls == [(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))]
     assert "format=MJPG" in caplog.text
 
@@ -334,7 +326,7 @@ def test_fourcc_name_decodes_opencv_property(value, name):
     assert Camera._fourcc_name(value) == name
 
 
-# ── serial trackers behind symlinks ──────────────────────────────────────────
+# -- serial trackers behind symlinks --
 
 LINKS = {
     "/dev/ttyEYELEFT": "/dev/ttyACM1",
@@ -376,7 +368,7 @@ def _bare_camera():
         ("/dev/ttyEYELEFT", True),
         ("/dev/serial/by-id/usb-Espressif_ETVR-if00", True),
         ("/dev/eyeleft", True),
-        # Unplugged: udev has removed the link, so it no longer resolves.
+        # Unplugged: udev has removed the link, so it no longer resolves
         ("/dev/serial/by-id/usb-Espressif_ETVR-unplugged-if00", True),
         ("/dev/v4l/by-id/usb-Camera-video-index0", False),
         ("/dev/webcam", False),
@@ -420,8 +412,7 @@ def test_serial_link_to_unplugged_device_stays_disconnected(monkeypatch):
 
 
 def test_serial_stalled_partial_buffer_yields_instead_of_spinning():
-    """Partial/stray bytes in the serial buffer with no incoming data must yield
-    instead of busy-looping on get_next_packet_bounds()."""
+    # Partial/stray bytes in the serial buffer with no incoming data must yield
     waits = []
 
     class _RecordingCancel:
@@ -442,7 +433,7 @@ def test_serial_stalled_partial_buffer_yields_instead_of_spinning():
     assert waits == [0.001]
 
 
-# ── frame delivery ───────────────────────────────────────────────────────────
+# -- frame delivery --
 
 
 def test_a_full_tracking_queue_drops_its_oldest_frame():
@@ -472,13 +463,13 @@ def test_extra_queues_get_their_own_copy_of_each_frame():
     assert recorder.empty()
 
 
-# ── second USB camera that will not open ─────────────────────────────────────
+# -- second USB camera that will not open --
 
 MJPG = cv2.VideoWriter_fourcc(*"MJPG")
 
 
 class _Clock:
-    """time.monotonic for the camera module; an open takes ``open_seconds``."""
+    # time.monotonic for the camera module; an open takes open_seconds
 
     def __init__(self):
         self.now = 1000.0
@@ -488,7 +479,7 @@ class _Clock:
 
 
 class _UsbBus:
-    """Fake DirectShow: the second camera opens only as its plan says."""
+    # Fake DirectShow: the second camera opens only as its plan says
 
     def __init__(self, monkeypatch, opens, mjpg_opens=False, present=True):
         self.clock = _Clock()
@@ -548,7 +539,7 @@ class _RunFor:
 
 
 def _run_usb(cam, loops, monkeypatch):
-    """Run ``loops`` passes; the state a stopped camera clears is returned as it was."""
+    # Run loops passes; the state a stopped camera clears is returned as it was
     seen = []
     track = cam._track_uvc_attempt
     monkeypatch.setattr(cam, "_track_uvc_attempt", lambda: (track(), seen.append(cam.usb_conflict)))
@@ -578,7 +569,7 @@ def test_a_usb_camera_that_keeps_failing_beside_a_running_one_is_reported(monkey
 
     assert bus.checks == [2]
     assert sum("failed to open" in r.getMessage() for r in caplog.records) == 1
-    # Plain opens go on; every other one after the message asks for MJPG.
+    # Plain opens go on; every other one after the message asks for MJPG
     assert [bool(params) for params in bus.calls] == [False, False, False, True, False]
 
 
@@ -611,7 +602,7 @@ def test_a_short_usb_failure_is_not_reported(monkeypatch):
 
 @pytest.mark.parametrize("sibling_index, present", [(None, True), (2, True), (0, False)])
 def test_usb_failures_with_another_cause_are_not_reported(monkeypatch, sibling_index, present):
-    """No other camera running, both eyes on the same device, or the camera is unplugged."""
+    # No other camera running, both eyes on the same device, or the camera is unplugged
     bus = _UsbBus(monkeypatch, opens=lambda _n: False, present=present)
     if sibling_index is not None:
         bus.stream_sibling(sibling_index)

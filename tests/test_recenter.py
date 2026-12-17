@@ -1,7 +1,4 @@
-"""Recenter Eyes: the button, the request both eyes answer once, and what a
-Smart Calib before, during or after it does. The offset's own arithmetic is in
-test_next_processing, the pupil trackers' saved recenter in
-test_osc_calibrate_filter."""
+# Recenter Eyes: the button, the request both eyes answer once
 
 from types import SimpleNamespace
 
@@ -20,12 +17,12 @@ from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
 SHARED = (SimpleNamespace(publish=lambda *_: None), None)  # what the shared model's path passes
 LIMITS = {"gui_gaze_yaw_max_deg": 40.0, "gui_gaze_pitch_up_deg": 15.0, "gui_gaze_pitch_down_deg": 40.0}
-# Smart Calib fits on angles (next_smartcal): identity, and one with the centre moved.
+# Smart Calib fits on angles (next_smartcal): identity, and one with the centre moved
 FIT_W = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0]
 
 
 class _Timer:
-    """threading.Timer that only fires when the test says so."""
+    # threading.Timer that only fires when the test says so
 
     made: list = []
 
@@ -39,7 +36,7 @@ class _Timer:
 
 @pytest.fixture(autouse=True)
 def state(monkeypatch):
-    """Fresh recenter state, a clock the test moves and no real timers."""
+    # Fresh recenter state, a clock the test moves and no real timers
     _Timer.made = []
     monkeypatch.setattr(calibration_state.threading, "Timer", _Timer)
     for name, value in (("recenter_id", 0), ("recenter_gaze", None), ("overlay_run", None)):
@@ -54,7 +51,7 @@ def state(monkeypatch):
 
 
 def eye_pair(display=EyeId.BOTH, **settings):
-    """Both NEXT eyes on one settings object, as in the app."""
+    # Both NEXT eyes on one settings object, as in the app
     left = next_processor(EyeId.LEFT, gui_NEXT_calib_lids_brows=False, **LIMITS, **settings)
     right = next_processor(EyeId.RIGHT, gui_NEXT_calib_lids_brows=False)
     right.settings = left.settings
@@ -79,7 +76,7 @@ def widget(settings, started=True, source="0", next_active=True, calibration_sta
     return w
 
 
-# ── one press, both eyes, once ───────────────────────────────────────────────
+# -- one press, both eyes, once --
 
 
 def test_one_request_centres_both_eyes_once_and_clears(state):
@@ -90,7 +87,7 @@ def test_one_request_centres_both_eyes_once_and_clears(state):
         state[0] += 0.1
     assert not left.settings.gui_recenter_eyes
     assert frame(left, 0.2, 0.1) == frame(right, 0.2, 0.1) == pytest.approx((0.0, 0.0))
-    # Looking away later is a gaze, not a new centre; foveation has the same centre.
+    # Looking away later is a gaze, not a new centre; foveation has the same centre
     assert frame(left, 0.5, 0.1) == frame(right, 0.5, 0.1) == pytest.approx((0.3, 0.0))
     assert (right.dfr_x, right.dfr_y) == pytest.approx((0.3, 0.0))
 
@@ -111,8 +108,7 @@ def test_the_eye_that_finishes_first_waits_for_a_slower_one(state):
 
 
 def test_both_eyes_take_the_same_centre(state):
-    """They finish on frames of their own; mid-movement those differ, and two
-    centres would leave the avatar cross-eyed."""
+    # They finish on frames of their own; mid-movement those differ
     left, right = eye_pair()
     calibration_state.request_recenter(left.settings)
     frame(left, 0.2), frame(right, 0.2)
@@ -147,7 +143,7 @@ def test_a_request_nobody_answers_is_dropped(state):
     assert timer.delay > calibration_state.RECENTER_MAX_WAIT_S
     timer.fire()
     assert not left.settings.gui_recenter_eyes
-    # The camera comes back: where the eyes point now is not made the centre.
+    # The camera comes back: where the eyes point now is not made the centre
     assert frame(left, 0.4) == pytest.approx((0.4, 0.0))
 
 
@@ -163,7 +159,7 @@ def test_an_old_timer_leaves_a_newer_request_alone():
 
 
 def test_an_eye_cut_off_mid_request_starts_the_next_one_afresh(state):
-    """Its old start time would otherwise end the next request on its first frame."""
+    # Its old start time would otherwise end the next request on its first frame
     left, right = eye_pair()
     calibration_state.request_recenter(left.settings)
     frame(left, 0.2)  # then its camera drops out
@@ -202,11 +198,11 @@ def test_the_per_eye_modes_keep_a_deviation_also_across_a_dropout(state):
     assert frame(right, 0.3, recenter_gaze=(0.1, 0.0)) == pytest.approx((0.2, 0.0))
 
 
-# ── with Smart Calib ─────────────────────────────────────────────────────────
+# -- with Smart Calib --
 
 
 def calibrate(*eyes, shift=0.0):
-    """What next_smartcal._apply_fit leaves on an eye."""
+    # What next_smartcal._apply_fit leaves on an eye
     for eye in eyes:
         eye._next_smartcal_w, eye._next_smartcal_b = list(FIT_W), [shift, 0.0]
         eye._next_smartcal_warp = "angle"
@@ -290,7 +286,7 @@ def test_the_osc_trigger_is_one_request_for_both_eyes():
     assert left.settings.gui_recenter_eyes and var.recenter_id == 1
 
 
-# ── the button ───────────────────────────────────────────────────────────────
+# -- the button --
 
 
 def button(root, *eyes):

@@ -18,11 +18,7 @@ import com.serenegiant.utils.UVCUtils
 
 private const val TAG = "EtvrService"
 
-/**
- * Owns the cameras, the tracker and the network for as long as tracking should
- * run, including while a VR app is in front. The activity is only its remote
- * control, reaching it through [instance] (same process).
- */
+// Owns the cameras, the tracker and the network for as long as tracking should run, including while a VR app is in front
 class TrackerService : Service() {
     lateinit var settings: Settings
         private set
@@ -34,13 +30,13 @@ class TrackerService : Service() {
     /** The face camera, as side 0 of a hub of its own. */
     val faceHub = FrameHub()
 
-    /** USB cameras plugged in now. */
+    // USB cameras plugged in now
     @Volatile var cameras: List<CameraDevice> = emptyList()
         private set
-    /** The Smart Calib run in the headset now, or the last one. */
+    // The Smart Calib run in the headset now, or the last one
     @Volatile var smartCal: SmartCalRun? = null
         private set
-    /** False from the start of a run until the panel has shown its result. */
+    // False from the start of a run until the panel has shown its result
     @Volatile var calibrationShown = true
     @Volatile var trackerError: String? = null
         private set
@@ -74,7 +70,7 @@ class TrackerService : Service() {
 
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "etvr:wifi").apply { acquire() }
-        // Without this Android drops the broadcast probes PCs send.
+        // Without this Android drops the broadcast probes PCs send
         multicastLock = wifi.createMulticastLock("etvr:probe").apply { acquire() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "etvr:tracking").apply { acquire() }
@@ -121,12 +117,11 @@ class TrackerService : Service() {
             .build()
     }
 
-    /** Bring cameras, streaming and tracking in line with the settings. Main thread only. */
+    // Bring cameras, streaming and tracking in line with the settings
     fun refresh() {
         val found = CameraDevices.list(this)
         cameras = found
-        // A side without a camera takes the first one the other side is not using,
-        // unless the user left that eye without one (single-eye tracking). The face camera is never taken.
+        // A side without a camera takes the first one the other side is not using, never the face camera
         val face = settings.cameraKey(FACE)
         for (side in 0..1) {
             val key = settings.cameraKey(side)
@@ -195,10 +190,7 @@ class TrackerService : Service() {
 
     fun cameraStatus(slot: Int): String? = sources[slot]?.status
 
-    /**
-     * The user's choice of camera for an eye ([CAMERA_NONE] for none). A camera
-     * the other eye was using changes places with this eye's.
-     */
+    // The user's choice of camera for an eye ([CAMERA_NONE] for none)
     fun selectCamera(slot: Int, key: String) {
         val previous = settings.cameraKey(slot)
         if (key == previous) return
@@ -227,14 +219,10 @@ class TrackerService : Service() {
         refresh()
     }
 
-    /**
-     * Starts listening for the calibration scene; the caller then opens
-     * [CalibrationActivity]. False when a run is still going or the scene's
-     * port is taken.
-     */
+    // Starts listening for the calibration scene; the caller then opens [CalibrationActivity]
     fun startCalibration(): Boolean {
         if (smartCal?.finished == false) return false
-        // The scene's log of an earlier run must not be read as this one's gaze range.
+        // The scene's log of an earlier run must not be read as this one's gaze range
         java.io.File(filesDir, OverlayClient.LOG_NAME).delete()
         val run = SmartCalRun(this, calibration) { getString(it) }
         try {
@@ -248,7 +236,7 @@ class TrackerService : Service() {
         return true
     }
 
-    /** The scene closed (or tracking changed): a run still waiting on it ends as stopped. */
+    // The scene closed (or tracking changed): a run still waiting on it ends as stopped
     fun stopCalibration() {
         smartCal?.stop()
     }
@@ -262,7 +250,7 @@ class TrackerService : Service() {
             trackerError = e.message ?: e.toString()
             return
         }
-        // "pc": the pass goes to the PC as it is. "standalone": finished here.
+        // "pc": the pass goes to the PC as it is. "standalone": finished here
         val standalone = mode == Mode.STANDALONE
         val post = if (standalone) NextPost() else null
         val vrchat = if (standalone) VrchatSender() else null
@@ -289,12 +277,11 @@ class TrackerService : Service() {
                 }
                 val run = smartCal
                 val calibrating = run != null && !run.finished
-                // A run records the passes as the model gave them and fits on those; otherwise the
-                // gaze refinement of the last run corrects the pass before anything reads it.
+                // A run records the passes as the model gave them and fits on those
                 if (calibrating) run!!.passes.add(pass) else calibration.refine(pass)
                 post.process(pass, time, raw)
                 if (run != null && calibrating) {
-                    // Smart Calib captures the gaze before any filter (_next_apply's trace).
+                    // Smart Calib captures the gaze before any filter (_next_apply's trace)
                     for (side in 0..1) {
                         if (!pass.valid[side]) continue
                         val eye = raw[side]

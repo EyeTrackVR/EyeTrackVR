@@ -1,11 +1,4 @@
-"""
-Writer for the EyeTrackVR gaze shared memory block (version 1).
-
-The layout, names and reader rules are defined by native/sdk/eyetrackvr_gaze.h; this
-module must stay byte-compatible with it.
-Readers are foveated rendering / streaming integrations (OpenXR API layer,
-SteamVR driver, encoders) that want gaze without parsing OSC.
-"""
+# Writer for the EyeTrackVR gaze shared memory block (version 1)
 
 import logging
 import math
@@ -54,13 +47,7 @@ class GazeEye:
 
 
 def direction_from_pitch_yaw(pitch_deg: float, yaw_deg: float) -> tuple[float, float, float]:
-    """Unit head-space vector (OpenXR: +X right, +Y up, -Z forward) from
-    VRChat-convention planar angles (pitch positive down, yaw positive right).
-
-    Smart Calib and native_pitch_yaw encode flat-plane tangents via
-    yaw = atan(tan_x) and pitch = -atan(tan_y), so the true head-space ray is
-    normalize(tan(yaw), tan(-pitch), -1). Treating them as spherical Euler
-    angles would inflate y/-z by 1/cos(yaw) whenever looking sideways."""
+    # Unit head-space vector from VRChat-convention planar angles
     if abs(yaw_deg) >= 89.0 or abs(pitch_deg) >= 89.0:
         up = math.radians(-pitch_deg)
         yaw = math.radians(yaw_deg)
@@ -72,7 +59,7 @@ def direction_from_pitch_yaw(pitch_deg: float, yaw_deg: float) -> tuple[float, f
 
 
 def combine(left: GazeEye, right: GazeEye) -> GazeEye:
-    """Normalized average of the valid eyes' directions."""
+    # Normalized average of the valid eyes' directions
     valid = [e for e in (left, right) if e.flags & FLAG_GAZE_VALID]
     open_ = [e.openness for e in (left, right) if e.flags & FLAG_OPENNESS_VALID]
     out = GazeEye(
@@ -90,7 +77,7 @@ def combine(left: GazeEye, right: GazeEye) -> GazeEye:
 
 
 def clock_id() -> int | None:
-    """The clock time.perf_counter_ns() reads on this OS, as a CLOCK_* id."""
+    # The clock time.perf_counter_ns() reads on this OS, as a CLOCK_* id
     if sys.platform == "win32":
         return CLOCK_QPC_NS  # CPython's perf_counter is QueryPerformanceCounter
     if sys.platform.startswith("linux"):
@@ -129,7 +116,7 @@ class GazeSharedMemory:
             logger.warning("Gaze shared memory: could not create (%s)", exc)
             self._close_handles()
             return False
-        # A mapping a reader kept open from an earlier run may hold an odd seq.
+        # A mapping a reader kept open from an earlier run may hold an odd seq
         _, _, _, seq, _ = _HEADER.unpack_from(self._map, 0)
         self._seq = ((seq + 1) & ~1) & 0xFFFFFFFF
         self._count = 0
@@ -165,7 +152,7 @@ class GazeSharedMemory:
         struct.pack_into("<I", m, _SEQ_OFFSET, self._seq)
 
     def close(self) -> None:
-        """Publish "no gaze" so readers fall back at once, then release."""
+        # Publish "no gaze" so readers fall back at once, then release
         if self._map is not None:
             try:
                 self.publish(GazeEye(), GazeEye())
@@ -188,8 +175,7 @@ class GazeSharedMemory:
 
 
 def read(buffer) -> dict | None:
-    """Reference reader (tests, debugging): a consistent sample or None.
-    Mirrors etvr_gaze_read() in native/sdk/eyetrackvr_gaze.h."""
+    # Reference reader (tests, debugging): a consistent sample or None
     seq1 = struct.unpack_from("<I", buffer, _SEQ_OFFSET)[0]
     if seq1 & 1:
         return None

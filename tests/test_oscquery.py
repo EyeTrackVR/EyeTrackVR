@@ -1,5 +1,4 @@
-"""OSCQuery advertising (osc/oscquery.py) and pyVRCFT's mDNS lookup of VRChat
-(pyvrcft/mdns.py): the tree, mDNS questions and answers, and the HTTP server."""
+# OSCQuery advertising and pyVRCFT's mDNS lookup of VRChat: the tree, mDNS questions and answers
 
 import errno
 import json
@@ -90,7 +89,7 @@ def test_ptr_question_gets_full_service_answer():
     assert (f"{INSTANCE}._osc._udp.local", TYPE_SRV, 120, 9123) in records
     assert (f"{INSTANCE}._osc._udp.local", TYPE_TXT, 4500, None) in records
     assert (f"{INSTANCE}.local", TYPE_A, 120, None) in records
-    # Only the asked-for service: the HTTP port is not leaked into this answer.
+    # Only the asked-for service: the HTTP port is not leaked into this answer
     assert all(port != 4321 for *_, port in records)
     assert keys == [("_osc._udp.local", TYPE_PTR)]
 
@@ -179,8 +178,7 @@ def test_multicast_answers_are_rate_limited_and_unicast_questions_are_not():
 
 
 def test_vrchat_lookup_reads_our_answer():
-    """The pyVRCFT resolver's query, answered by the responder, parses back to the
-    advertised HTTP port: both halves of the protocol, no network."""
+    # The pyVRCFT resolver's query, answered by the responder, parses back to the advertised HTTP port
     _, questions = parse_query(mdns._build_query(mdns.SERVICE))
     answers, additionals, _ = _responder().answer(questions)
     found = list(mdns._parse_srv_records(oscquery.build_packet(answers, additionals)))
@@ -228,9 +226,7 @@ def test_http_serves_host_info_tree_attributes_and_404_on_loopback_only(monkeypa
 
 
 def _multicast_loopback_error() -> str | None:
-    """Why this process can't send itself an mDNS-group datagram, or None if it can.
-    Sandboxes, macOS Local Network privacy and containers without a multicast route
-    refuse the send (EPERM / EHOSTUNREACH / ENETUNREACH) or never deliver it."""
+    # Why this process can't send itself an mDNS-group datagram, or None if it can
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -250,9 +246,7 @@ def _multicast_loopback_error() -> str | None:
 
 
 def test_real_mdns_round_trip_on_loopback(monkeypatch):
-    """A real multicast query from pyVRCFT's resolver, answered by our responder.
-    Matched on this run's own instance name: another test process or a running
-    EyeTrackVR answers the same query with its own port."""
+    # A real multicast query from pyVRCFT's resolver, answered by our responder
     reason = _multicast_loopback_error()
     if reason:
         pytest.skip(reason)
@@ -288,8 +282,7 @@ def test_vrchat_lookup_returns_none_when_multicast_is_refused(monkeypatch):
 
 
 class _FakeMulticastSocket:
-    """Stands in for the lookup's UDP socket: records joins and sends per
-    interface, refuses the ones in ``refuse``, and hands back ``replies``."""
+    # Stands in for the lookup's UDP socket: records joins and sends per interface, refuses the ones in refuse
 
     def __init__(self, refuse_join=(), refuse_if=(), replies=()):
         self.refuse_join, self.refuse_if = set(refuse_join), set(refuse_if)
@@ -356,7 +349,7 @@ def test_vrchat_lookup_joins_and_asks_on_every_interface(monkeypatch):
 
 
 def test_vrchat_lookup_survives_an_interface_that_refuses_multicast(monkeypatch):
-    """A VPN or virtual adapter refusing the join or IP_MULTICAST_IF only costs that adapter."""
+    # A VPN or virtual adapter refusing the join or IP_MULTICAST_IF only costs that adapter
     fake = _FakeMulticastSocket(refuse_join={"10.8.0.2"}, refuse_if={"192.168.1.5"}, replies=[_vrchat_reply()])
     _use_fake_socket(monkeypatch, fake, [LOCALHOST, "0.0.0.0", "192.168.1.5", "10.8.0.2"])
     assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 4321)
@@ -381,8 +374,7 @@ def test_vrchat_lookup_ignores_other_apps_and_times_out(monkeypatch):
 
 @pytest.mark.parametrize("winerror", [10040, 10054], ids=["datagram-too-big", "connection-reset"])
 def test_vrchat_lookup_outlives_a_failed_receive(monkeypatch, winerror):
-    """Windows fails one receive for another device's oversized announcement (10040) or
-    a rejected earlier send (10054); VRChat's answer right behind it must still count."""
+    # Windows fails one receive for another device's oversized announcement or a rejected earlier send
     fake = _FakeMulticastSocket(replies=[OSError(winerror, "receive failed"), _vrchat_reply()])
     _use_fake_socket(monkeypatch, fake, [LOCALHOST])
     assert mdns.discover_vrchat_oscquery(timeout=0.5) == (LOCALHOST, 4321)

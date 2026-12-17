@@ -13,7 +13,7 @@ from config import (
 from utils import logging_utils, user_data
 
 
-# Real locations, captured once at collection, before any test patches them.
+# Real locations, captured once at collection, before any test patches them
 _REAL_CONFIG_PATHS = {
     "CONFIG_FILE_NAME": config.CONFIG_FILE_NAME,
     "BACKUP_CONFIG_FILE_NAME": config.BACKUP_CONFIG_FILE_NAME,
@@ -30,10 +30,7 @@ def _scratch_root(tmp_path_factory):
 
 @pytest.fixture
 def scratch_dirs(_scratch_root):
-    """``scratch_dirs(name)`` makes an empty folder of this test's own. The
-    autouse fixtures below need several per test, and tmp_path_factory.mktemp
-    lists its whole base folder on every call, which over the suite cost more
-    than the tests' own setup put together."""
+    # scratch_dirs(name) makes an empty folder of this test's own
     root = _scratch_root / str(next(_scratch_numbers))
     root.mkdir()
 
@@ -47,31 +44,22 @@ def scratch_dirs(_scratch_root):
 
 @pytest.fixture(autouse=True)
 def isolated_user_data(monkeypatch, scratch_dirs):
-    """Every test gets an empty user data folder of its own and runs from an
-    empty working directory, so nothing a test saves (settings, calibration
-    statistics, IBO/EBPD images, captures, logs, the VR manifest) lands in the
-    developer's real EyeTrackVR folder or in the checkout, and nothing already
-    there leaks into a test. A test that patches one of these names itself
-    still wins: its patch is applied after this one and undone before it.
-    Returns the folder."""
+    # Every test gets an empty user data folder of its own and runs from an empty working directory
     folder = scratch_dirs("user_data")
-    # user_data_path()/user_data_dir() read this at call time, which covers
-    # ellipse_based_pupil_dilation,
-    # data_collection.capture_dir() and logging_utils.
+    # user_data_path/user_data_dir read this at call time
     monkeypatch.setattr(user_data, "_USER_DATA_DIR", str(folder))
-    # Copies taken at import (ovr.openvr_service, which needs the optional
-    # openvr package, so it is only patched once something imported it).
+    # Copies taken at import
     for module in list(sys.modules.values()):
         if module is not user_data and isinstance(getattr(module, "_USER_DATA_DIR", None), str):
             monkeypatch.setattr(module, "_USER_DATA_DIR", str(folder))
     for name, real in _REAL_CONFIG_PATHS.items():
         isolated = str(folder / os.path.basename(real))
         monkeypatch.setattr(config, name, isolated)
-        # Modules that imported the name itself (settings.base_settings) keep their own copy.
+        # Modules that imported the name itself (settings.base_settings) keep their own copy
         for module in list(sys.modules.values()):
             if module is not config and getattr(module, name, None) == real:
                 monkeypatch.setattr(module, name, isolated)
-    # Log files and the tracking-log switch live beside the app, i.e. in the checkout.
+    # Log files and the tracking-log switch live beside the app, i.e. in the checkout
     monkeypatch.setattr(logging_utils, "_app_root", lambda: folder)
     workdir = scratch_dirs("cwd")
     monkeypatch.chdir(workdir)
@@ -79,7 +67,7 @@ def isolated_user_data(monkeypatch, scratch_dirs):
 
 
 class _FakeRegistry:
-    """Dict-backed stand-in for openxr_layer_registration.WindowsRegistry."""
+    # Dict-backed stand-in for openxr_layer_registration.WindowsRegistry
 
     def __init__(self):
         self.data = {}
@@ -96,8 +84,7 @@ class _FakeRegistry:
 
 @pytest.fixture(autouse=True)
 def no_real_vr_config(monkeypatch, scratch_dirs):
-    """Starting OSCManager syncs the SteamVR driver registration and the OpenXR layer; never
-    let a test touch this machine's openvrpaths.vrpath, OpenXR registry keys or layer folder."""
+    # Starting OSCManager syncs the SteamVR driver registration and the OpenXR layer
     from osc import foveation_gaze_sender
     from ovr import openxr_layer_registration, steamvr_driver_registration
 
@@ -113,9 +100,8 @@ def no_real_vr_config(monkeypatch, scratch_dirs):
 
 @pytest.fixture(autouse=True)
 def silent(monkeypatch):
-    """No test plays a sound: a calibration that succeeds in a test would
-    otherwise play its completion chime through the desktop's speakers. The
-    stand-in takes what winsound.PlaySound takes, so a wrong call still fails."""
+    # No test plays a sound: a calibration that succeeds in a test would otherwise play its completion chime through
+    # the desktop's speakers
     from utils import misc_utils
 
     played = misc_utils.PlaySound
@@ -124,7 +110,7 @@ def silent(monkeypatch):
         pass
 
     monkeypatch.setattr(misc_utils, "PlaySound", mute)
-    # Modules that imported the function itself keep their own reference.
+    # Modules that imported the function itself keep their own reference
     for module in list(sys.modules.values()):
         if getattr(module, "PlaySound", None) is played:
             monkeypatch.setattr(module, "PlaySound", mute)
@@ -132,10 +118,7 @@ def silent(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def own_overlay_ports(monkeypatch):
-    """Every test talks to stand-in overlays on free ports of its own, never
-    on the real overlay's 2112 and 2113: a running EyeTrackVR or overlay on
-    this machine would otherwise take the test's signals, or get its
-    commands."""
+    # Every test talks to stand-in overlays on free ports of its own, never on the real overlay's 2112 and 2113
     import data_collection
     import data_collection_passes
     from utils import overlay_launch
@@ -193,8 +176,7 @@ def eyetrack_settings_config():
         gui_osc_vrcft_v1=False,
         gui_osc_vrcft_v2=False,
         gui_vrc_native=False,
-        # Legacy OSC protocol tests assert SimpleUDPClient output. Keep the
-        # embedded pyVRCFT transport disabled in these fixtures.
+        # Legacy OSC protocol tests assert SimpleUDPClient output
         gui_pyvrcft=False,
         gui_pupil_dilation=True,
     )
@@ -250,9 +232,7 @@ def main_config_native_params(main_config):
 
 @pytest.fixture
 def count_calls(monkeypatch):
-    """``count_calls(owner, name)`` wraps ``owner.name`` for this test and
-    returns the list that gets one entry per call, e.g. to check a tracker does
-    not recompute np.percentile over its whole window every frame."""
+    # count_calls wraps owner.name for this test and returns the list that gets one entry per call, e.g
 
     def count(owner, name):
         calls = []
@@ -270,9 +250,7 @@ def count_calls(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def isolated_gaze_outputs(monkeypatch, scratch_dirs):
-    """Foveation gaze is on by default, so any test that starts an OSCManager
-    publishes gaze: keep every test off the real shared memory block, mutex and
-    UDP port 9020 that a running EyeTrackVR / PimaxMagic4All use."""
+    # Foveation gaze is on by default, so any test that starts an OSCManager publishes gaze
     from tests.osc_helpers import isolate_gaze_outputs
 
     isolate_gaze_outputs(monkeypatch, scratch_dirs("gaze"))

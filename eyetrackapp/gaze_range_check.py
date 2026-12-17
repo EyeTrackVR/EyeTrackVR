@@ -1,21 +1,6 @@
-"""Gaze range check: how far out the tracked gaze still lands on target.
-
-Dots step outward from the centre along eight directions, out to near the
-edge of what the headset shows. Once the gaze rests on each, the calibrated
-NEXT gaze (the current Smart Calib fit applied to the raw model gaze, before
-the output limits clip it) is compared with where the dot really is. A
-direction counts as verified out to the last dot that the gaze hit closely
-and steadily, with every dot before it passing too. Nothing is fitted or
-saved.
-
-Going past the configured gaze limits shows whether they could be wider, or
-must be narrower than the headset allows. Wide headsets are where this
-matters: the edges are where the model saturates and the lids hide the
-pupil.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# Gaze range check: how far out the tracked gaze still lands on target
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 from __future__ import annotations
 
@@ -69,47 +54,35 @@ RAYS = (
     ("down_left", (-_DIAGONAL, -_DIAGONAL), (0.5, 0.75, 1.0)),
     ("down_right", (_DIAGONAL, -_DIAGONAL), (0.5, 0.75, 1.0)),
 )
-# Fewer open-eye samples than this and the dot counts as not tracked.
+# Fewer open-eye samples than this and the dot counts as not tracked
 MIN_SAMPLES = 5
-# A dot passes when the mean gaze lands close to it and scatters little
-# around that mean, judged against how the same setup does near the centre:
-# the median of the innermost dots (a quarter of the range out). Accuracy
-# there differs a lot between a commercial insert and a hand-built rig, so a
-# fixed limit would fail one everywhere and wave the other through. Within
-# RATIO times the centre's error and jitter passes, never stricter than the
-# floors, which allow for the noise of a well calibrated setup.
+# A dot passes when the mean gaze lands close to it and scatters little around that mean
 REFERENCE_LEVEL = 0.25
 ERROR_RATIO = 2.0
 JITTER_RATIO = 2.0
 MIN_ERROR_DEG = 2.0
 MIN_JITTER_DEG = 0.5
-# Never looser than this, or a gaze that is off near the centre too (frozen
-# tracking, a bad calibration) would pass everywhere.
+# Never looser than this, or a gaze that is off near the centre too would pass everywhere
 MAX_ERROR_DEG = 5.0
 MAX_JITTER_DEG = 1.5
-# How long the result stays in the headset.
+# How long the result stays in the headset
 SUMMARY_S = 10.0
-# The dots reach this fraction of the headset's binocular view, as Smart
-# Calib's do.
+# The dots reach this fraction of the headset's binocular view, as Smart Calib's do
 COVERAGE = CALIBRATION_COVERAGE
 
 
 def check_points():
-    """Every dot of the check as (ray name, level, normalised x, y), one ray
-    after another from the centre outward."""
+    # Every dot of the check as (ray name, level, normalised x, y), one ray after another from the centre outward
     return [(name, level, dx * level, dy * level) for name, (dx, dy), levels in RAYS for level in levels]
 
 
 def overlay_range_args() -> list:
-    """Overlay flags that put the outermost dots near the edge of what both
-    eyes can see on the headset, whatever the output limits. The overlay
-    logs the range it used."""
+    # Overlay flags that put the outermost dots near the edge of what both eyes can see on the headset
     return [f"--coverage={COVERAGE:g}", "--max-deg=89", "--max-deg-up=89", "--max-deg-down=89"]
 
 
 def mapping_of(ep) -> SimpleNamespace:
-    """A copy of an eye's current gaze mapping, so clearing the calibration
-    during a check cannot mix two mappings."""
+    # A copy of an eye's current gaze mapping, so clearing the calibration during a check cannot mix two mappings
     w, b = getattr(ep, "_next_smartcal_w", None), getattr(ep, "_next_smartcal_b", None)
     return SimpleNamespace(
         _next_smartcal_w=None if w is None else list(w),
@@ -119,11 +92,7 @@ def mapping_of(ep) -> SimpleNamespace:
 
 
 def scored_eyes(eye_processors: list, settings) -> list:
-    """The eyes the check scores: those with a gaze fit. An eye without one
-    reads the raw model gaze, which says nothing about the calibration. In
-    the per-eye gaze modes both eyes share the dominant eye's fit and the
-    other eye may really look elsewhere (see _fit_next_smartcal), so only the
-    dominant eye is scored. Every eye when none has a fit."""
+    # The eyes the check scores: those with a gaze fit
     fitted = [
         ep
         for ep in eye_processors
@@ -136,11 +105,7 @@ def scored_eyes(eye_processors: list, settings) -> list:
 
 
 def gaze_samples(eye_processors_frames, settings, mappings=None, min_lids=None) -> list:
-    """Per eye, (tan_x, tan_y, open) of each of its traced frames: where the
-    eye's mapping (``mappings`` by processor id, else its current one) says
-    it looked, before the output limits, and whether the eye was open and not
-    blinking: its lid at least ``min_lids`` by processor id (GazeTrace.open_lid),
-    else OPEN_LID."""
+    # Per eye, of each of its traced frames: where the eye's mapping says it looked, before the output limits
     eyes = []
     for ep, frames in eye_processors_frames:
         mapping = (mappings or {}).get(id(ep), ep)
@@ -160,12 +125,7 @@ def _unit(tan_x: float, tan_y: float) -> np.ndarray:
 
 
 def score_point(samples, target) -> tuple:
-    """(error, jitter) in degrees of the open-eye ``samples`` (tan_x, tan_y,
-    open) against the ``target`` tangents, or None when too few.
-
-    Error is the angle between the mean gaze direction and the target. Jitter
-    is the angular spread of the gaze around its mean, from how much the mean
-    of the unit directions shrinks below 1."""
+    # in degrees of the open-eye samples against the target tangents, or None when too few
     directions = [_unit(x, y) for x, y, is_open in samples if is_open]
     if len(directions) < MIN_SAMPLES:
         return None
@@ -178,10 +138,7 @@ def score_point(samples, target) -> tuple:
 
 
 def score_dot(eyes, target) -> tuple:
-    """(error, jitter) in degrees of a dot from each eye's samples of it, or
-    None when no eye tracked it. Each eye is scored on its own (score_point),
-    so an offset between the eyes does not count as jitter, and the dot
-    takes the largest error and the largest jitter among them."""
+    # (error, jitter) in degrees of a dot from each eye's samples of it, or None when no eye tracked it
     scores = [scored for scored in (score_point(samples, target) for samples in eyes) if scored is not None]
     if not scores:
         return None
@@ -194,8 +151,7 @@ def _angle_deg(target) -> float:
 
 @dataclass
 class RayResult:
-    """How far out one direction was verified, in degrees from straight
-    ahead, against the farthest dot shown on it."""
+    # How far out one direction was verified, in degrees from straight ahead, against the farthest dot shown on it
 
     name: str
     verified_deg: float = 0.0
@@ -213,8 +169,7 @@ class RangeCheckResult:
 
 
 def limits_from_centre(scores) -> tuple:
-    """(max error, max jitter) in degrees for a pass, from the (error, jitter)
-    of the innermost dots. The floors when none of them was tracked."""
+    # (max error, max jitter) in degrees for a pass, from the (error, jitter) of the innermost dots
     tracked = [score for score in scores if score is not None]
     if not tracked:
         return MIN_ERROR_DEG, MIN_JITTER_DEG
@@ -226,8 +181,7 @@ def limits_from_centre(scores) -> tuple:
 
 
 def score(points, samples: dict, gaze_range, settings) -> RangeCheckResult:
-    """Score every dot and verify each ray from the centre outward.
-    ``samples`` holds each dot's gaze_samples."""
+    # Score every dot and verify each ray from the centre outward. samples holds each dot's gaze_samples
     tangents = next_smartcal_dot_tangents(gaze_range, [(nx, ny) for _, _, nx, ny in points])
     scores = [score_dot(samples.get(i, []), target) for i, target in enumerate(tangents)]
     max_error, max_jitter = limits_from_centre(
@@ -279,8 +233,7 @@ def _log(result: RangeCheckResult) -> None:
 
 
 def _show_points(overlay, trace, points, settings, events: list) -> dict:
-    """Show the check's dots once the user is ready and capture each at rest.
-    Returns {point: gaze_samples of the scored eyes} for score."""
+    # Show the check's dots once the user is ready and capture each at rest
     from localization import tr
 
     overlay.wait_for(SIG_READY, overlay_keep_going)
@@ -292,7 +245,7 @@ def _show_points(overlay, trace, points, settings, events: list) -> dict:
         captured[i] = show_dot_and_capture(overlay, trace, events, i, (nx, ny), overlay_keep_going)
     overlay.send(CMD_END_PASS)
     overlay.wait_for(SIG_PASS_ENDED, overlay_keep_going)
-    # Blinks are judged against each eye's usual lid over the whole run.
+    # Blinks are judged against each eye's usual lid over the whole run
     min_lids = {id(ep): trace.open_lid(ep) for ep in trace.processors}
     return {
         i: gaze_samples([(ep, frames) for ep, frames in eyes if id(ep) in mappings], settings, mappings, min_lids)
@@ -302,8 +255,7 @@ def _show_points(overlay, trace, points, settings, events: list) -> dict:
 
 @Async
 def gaze_range_check_overlay(eye_processors: list, settings, *, notify: bool = False) -> None:
-    """Run the gaze range check in the headset and report the result.
-    ``notify`` shows the user a dialog when the overlay can't run."""
+    # Run the gaze range check in the headset and report the result
     from gaze_range_report import headset_report, log_report
 
     if not begin_overlay_run(OVERLAY_RUN_RANGE_CHECK):
@@ -320,8 +272,7 @@ def gaze_range_check_overlay(eye_processors: list, settings, *, notify: bool = F
                 samples = _show_points(overlay, trace, points, settings, [])
                 gaze_range = parse_overlay_gaze_range(overlay.log_text())
                 if gaze_range is None:
-                    # The dots go out to the edge of this headset's view, so
-                    # their angles can't be assumed.
+                    # The dots go out to the edge of this headset's view, so their angles can't be assumed
                     no_range = True
                     logger.warning("Gaze range check: the overlay did not report where it drew the dots.")
                 else:

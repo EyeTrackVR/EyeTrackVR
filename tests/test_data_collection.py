@@ -1,6 +1,4 @@
-"""Data collection (data_collection, data_collection_tts): camera queues are
-detached when a recording ends, an unfinished session leaves no output behind,
-the recorder keeps every frame, codec choice, and the spoken prompts."""
+# Data collection: camera queues are detached when a recording ends, an unfinished session leaves no output behind
 
 import json
 import os
@@ -85,7 +83,7 @@ def _make_window(eyes):
 
 @pytest.fixture
 def no_worker(monkeypatch):
-    """Keep _start_collection from launching the capture worker."""
+    # Keep _start_collection from launching the capture worker
 
     class _NoThread:
         def __init__(self, *a, **kw):
@@ -94,14 +92,13 @@ def no_worker(monkeypatch):
         def start(self):
             pass
 
-    # Swap the module's threading reference only; patching threading.Thread
-    # itself would leak into pytest and anything else running meanwhile.
+    # Swap the module's threading reference only
     fake_threading = types.SimpleNamespace(Thread=_NoThread, Event=threading.Event)
     monkeypatch.setattr(data_collection, "threading", fake_threading)
     monkeypatch.setattr(data_collection, "tr", lambda key, **kw: key)
 
 
-# ── camera queues ────────────────────────────────────────────────────────────
+# -- camera queues --
 
 
 def test_single_left_eye_cleanup_detaches_its_queue(no_worker):
@@ -141,7 +138,7 @@ def test_cleanup_detaches_from_camera_used_at_start(no_worker):
     assert cam_at_start.extra == []
 
 
-# ── unfinished sessions ──────────────────────────────────────────────────────
+# -- unfinished sessions --
 
 
 def _say_and_cancel(w):
@@ -181,7 +178,7 @@ def test_an_unfinished_session_removes_only_its_output_dir(monkeypatch, tmp_path
         lambda: (data_collection.cv2.VideoWriter_fourcc(*"MJPG"), "MJPG", "avi"),
     )
 
-    # Leftovers from other sessions must survive.
+    # Leftovers from other sessions must survive
     version = data_collection.DATA_COLLECTION_VERSION
     other_dir = tmp_path / f"{version}_other_ETVR_Output"
     other_dir.mkdir()
@@ -231,11 +228,11 @@ def test_captures_go_to_the_user_data_folder(isolated_user_data):
     assert os.path.dirname(data_collection.capture_dir()) == os.path.abspath(isolated_user_data)
 
 
-# ── session recorder ─────────────────────────────────────────────────────────
+# -- session recorder --
 
 
 def _put_dropping_oldest(q, item):
-    """What Camera.push_image_to_queue does with a full queue."""
+    # What Camera.push_image_to_queue does with a full queue
     try:
         q.put_nowait(item)
     except queue.Full:
@@ -248,8 +245,7 @@ def _frame(i):
 
 
 class _Written:
-    """The recorder's write callback: records each frame's number and lets a
-    test wait until a given count has been written."""
+    # The recorder's write callback: records each frame's number and lets a test wait
 
     def __init__(self):
         self.numbers = []
@@ -270,9 +266,7 @@ def test_recorder_keeps_every_frame_while_the_capture_loop_blocks():
     written = _Written()
     rec = data_collection._SessionRecorder([q], lambda j, f: f, written)
     rec.start()
-    # The capture loop is meanwhile blocked on the overlay socket. 45 frames
-    # overflow the 10-frame queue unless the recorder drains it concurrently;
-    # without it this put times out and the test fails.
+    # The capture loop is meanwhile blocked on the overlay socket
     for i in range(45):
         q.put(_frame(i), timeout=5.0)
     rec.stop()
@@ -298,7 +292,7 @@ def test_recorder_snapshot_is_the_next_frame_not_a_queued_one():
             waiter.join(0.005)
         waiter.join()
         frame, number = got[0]
-        # A frame from after the request (not one of the five queued before it).
+        # A frame from after the request (not one of the five queued before it)
         assert number >= 100 and int(frame[0, 0, 0]) == number % 256
         written.wait_for(5 + (n - 100))  # the recorder took everything delivered
         with pytest.raises(queue.Empty):
@@ -329,7 +323,7 @@ def test_arm64_codec_probe_never_tries_h264(monkeypatch, tmp_path):
     assert (codec, container) == ("XVID", "avi") and not h264 & set(tried)
 
 
-# ── spoken prompts ───────────────────────────────────────────────────────────
+# -- spoken prompts --
 
 
 def test_prompt_without_a_tts_engine_waits_its_reading_time(monkeypatch):
@@ -378,9 +372,7 @@ def test_bundled_espeak_speaks_first_with_its_own_libraries(monkeypatch, tmp_pat
     ],
 )
 def test_frozen_linux_build_runs_system_tts_without_its_bundled_libraries(monkeypatch, tmp_path, launch, expected):
-    """The bootloader puts the bundle's libraries first on LD_LIBRARY_PATH;
-    a system espeak-ng/spd-say loading them instead of the host's can fail
-    or play nothing (reported silent on Arch)."""
+    # The bootloader puts the bundle's libraries first on LD_LIBRARY_PATH
     import utils.misc_utils as misc_utils
 
     bundle = str(tmp_path / "_internal")
@@ -410,8 +402,7 @@ def test_reading_time_scales_with_the_prompt():
     assert reading("向左看并眯眼睛") > reading("看")
 
 
-# The plaintext recordings a session leaves: one ZIP beside its working folder in the
-# private capture folder, deleted once sealed or abandoned, swept on the next start.
+# The plaintext recordings a session leaves
 
 
 @pytest.fixture
@@ -432,7 +423,7 @@ def _session(captures, seed="1234"):
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows gets an owner-only ACL (contributions.private_files)")
 def test_capture_folder_is_private(captures):
-    # Where it lives: test_data_collection.py::test_captures_go_to_the_user_data_folder.
+    # Where it lives: test_data_collection.py::test_captures_go_to_the_user_data_folder
     assert os.stat(captures).st_mode & 0o077 == 0
 
 
@@ -475,7 +466,7 @@ def test_next_start_sweeps_what_an_earlier_run_left(captures):
     assert os.listdir(captures) == ["readme.txt"]  # both working folders went too
 
 
-# ── the capture manifest records where the overlay drew the dots ─────────────
+# -- the capture manifest records where the overlay drew the dots --
 
 
 def test_the_overlays_dot_range_goes_into_the_manifest(tmp_path):
@@ -493,7 +484,7 @@ def test_the_overlays_dot_range_goes_into_the_manifest(tmp_path):
     manifest = {"schema": "etvr-capture-v1", "eyes": [], "gaze_range_degrees": gaze_range}
     dc._write_manifest(str(tmp_path), manifest)
     with open(tmp_path / "capture_manifest.json", encoding="utf-8") as file:
-        # What a contribution is checked against, here and by the maintainers.
+        # What a contribution is checked against, here and by the maintainers
         assert check_manifest(json.load(file)) == manifest
 
 

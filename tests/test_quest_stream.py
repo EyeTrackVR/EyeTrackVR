@@ -1,6 +1,4 @@
-"""The camera stream from the Quest app (native/quest_app, Stream.kt): one TCP
-connection, frames acknowledged so the Quest can drop instead of queue, and
-capture times carried over to this PC's clock."""
+# The camera stream from the Quest app
 
 import socket
 import threading
@@ -29,7 +27,7 @@ def read(conn, size):
 
 @pytest.fixture
 def quest():
-    """A stand-in Quest: `serve(script)` runs script(connection) for the stream's one client."""
+    # A stand-in Quest: `serve(script)` runs script(connection) for the stream's one client
     server = socket.create_server(("127.0.0.1", 0))
     stream = None
 
@@ -78,11 +76,10 @@ def test_the_newest_picture_of_each_eye_is_kept_and_every_frame_acknowledged(que
     stream, done = quest(script)
     assert done.wait(3)
     assert acks == [1, 2, 3]
-    # A frame is acknowledged before it is stored, so the last one may still be
-    # on its way in: wait for the left picture that is not the first one.
+    # A frame is acknowledged before it is stored, so the last one may still be on its way in
     left = stream.latest("left", 1, 1.0)
     assert left[0] == b"new" and stream.latest("right", None, 1.0)[0] == b"right"
-    # Nothing newer than what the caller already has.
+    # Nothing newer than what the caller already has
     assert stream.latest("left", left[1], 0.05) is None
 
 
@@ -102,10 +99,10 @@ def test_capture_times_keep_their_spacing_whatever_the_network_adds():
         sent = at + 0.003  # encoding
         offset = clock.update(sent, sent + quest_to_pc + delay)
         on_pc.append(at + offset)
-    # Once the quick frame has come through, times are off by the link's best delay only.
+    # Once the quick frame has come through, times are off by the link's best delay only
     assert on_pc[2] - (captured[2] + quest_to_pc) == pytest.approx(0.002, abs=1e-6)
     assert on_pc[4] - on_pc[2] == pytest.approx(0.022, abs=1e-4)
-    # A delayed frame is still placed when it was taken, not when it arrived.
+    # A delayed frame is still placed when it was taken, not when it arrived
     assert on_pc[3] - on_pc[2] == pytest.approx(0.011, abs=1e-4)
 
 

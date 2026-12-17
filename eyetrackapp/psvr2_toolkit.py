@@ -1,31 +1,5 @@
-"""The PSVR2's eye cameras through the PSVR2 Toolkit (capture source ``psvr2://``).
-
-The PSVR2 Toolkit (https://github.com/BnuuySolutions/PSVR2Toolkit, MIT) is a
-SteamVR driver add-on for Windows. With a jailbroken headset it puts every eye
-camera picture into a named shared memory, which this module reads. One picture
-holds both eyes side by side, so the source runs in Bigscreen mode with one
-camera for both eyes.
-
-Everything that depends on the Toolkit's version is in this file. Written against
-v1.0.0-experimental-4 (5ae6934); the layout is the same in experimental-1 to -3
-and on main at 07867b4. Releases before 1.0.0 have no picture feed.
-
-  projects/libcustomshare/custom_share_manager.h:11-42   memory layout
-  projects/libcustomshare/custom_share_manager.cpp:18    ring write: copy, then counter + 1
-  projects/libcustomshare/custom_share_manager.cpp:102   memory name
-  projects/psvr2_openvr_driver_ex/driver_hooks/usb_thread_hooks.cpp:16,152   picture header, type 6
-  projects/psvr2_toolkit_capi_test/main.cpp:143-189      400x200, 8-bit grey, after a 0x100 header
-
-The memory is read directly and not through the Toolkit's psvr2_toolkit_capi.dll:
-that one waits without a timeout on locks the SteamVR driver also takes, creates
-the memory when the driver isn't running, can't be closed again, and would have to
-be loaded from a path found in a temp file. This reader only opens the memory,
-read-only, and takes no lock. It lets go when pictures stop: a handle kept open
-would keep the old memory alive for a restarted (perhaps updated) driver.
-
-Nothing in the memory is trusted: offsets come from the constants below, checked
-against the mapping's real size, and never from the memory itself.
-"""
+# The PSVR2's eye cameras through the PSVR2 Toolkit (capture source psvr2://)
+# The PSVR2 Toolkit (https://github.com/BnuuySolutions/PSVR2Toolkit, MIT) is a SteamVR driver add-on for Windows.
 
 from __future__ import annotations
 
@@ -59,7 +33,7 @@ PICTURE_BYTES = HEADER_BYTES + WIDTH * HEIGHT
 HEADER = struct.Struct("<2sHIIIH")
 EYE_PICTURE_TYPE = 6
 
-# Why there is no picture; camera_widget has a text for each.
+# Why there is no picture; camera_widget has a text for each
 NOT_SUPPORTED = "not_supported"  # not Windows
 NO_TOOLKIT = "no_toolkit"
 NOT_RUNNING = "not_running"  # SteamVR or the headset is off
@@ -80,45 +54,41 @@ def is_psvr2_source(source) -> bool:
     return str(source).strip().lower().startswith(SOURCE)
 
 
-# ---------------------------------------------------------------------------
-# Filling the source in for PSVR2 mode
-# ---------------------------------------------------------------------------
+# -- Filling the source in for PSVR2 mode --
 
-# Addresses that can't be a PSVR2's camera: the defaults of EyeTrackVR's own Wi-Fi
-# trackers, and this PC without a port or path (Baballonia's example address).
+# Addresses that can't be a PSVR2's camera: the defaults of EyeTrackVR's own Wi-Fi trackers
 _PLACEHOLDER = re.compile(r"(?:https?://)?(?:etvr[\w-]*\.local|127\.0\.0\.1|localhost)/?", re.IGNORECASE)
 
 
 def is_psvr2_mode(settings) -> bool:
-    """The setup wizard's PSVR2 choice: Bigscreen mode with the PSVR model."""
+    # The setup wizard's PSVR2 choice: Bigscreen mode with the PSVR model
     variant = str(getattr(settings, "gui_model_variant", "") or "").upper()
     return getattr(settings, "gui_setup_mode", None) == "bigscreen" and variant.startswith("PSVR")
 
 
 def replaceable(source) -> bool:
-    """No source, or one nobody chose for a PSVR2. Anything else stays: other
-    headsets with both eyes in one picture also use PSVR2 mode."""
+    # No source, or one nobody chose for a PSVR2
     text = "" if source is None else str(source).strip()
     return not text or _PLACEHOLDER.fullmatch(text) is not None
 
 
 def dropdown_sources() -> dict[str, str]:
-    """{label: source} for the camera lists. Always known, so nothing is searched for."""
+    # {label: source} for the camera lists
     return {LABEL: SOURCE} if supported() else {}
 
 
 def dropdown_labels(settings) -> list[str]:
-    """The entries the Tracking page offers: only in PSVR2 mode."""
+    # The entries the Tracking page offers: only in PSVR2 mode
     return list(dropdown_sources()) if is_psvr2_mode(settings) else []
 
 
 def wants_autofill(config) -> bool:
-    # Bigscreen mode runs on the left source alone.
+    # Bigscreen mode runs on the left source alone
     return supported() and is_psvr2_mode(config.settings) and replaceable(config.left_eye.capture_source)
 
 
 def fix_saved_source(config) -> bool:
-    """At startup: point a saved PSVR2 setup with no usable source at the Toolkit."""
+    # At startup: point a saved PSVR2 setup with no usable source at the Toolkit
     source = config.left_eye.capture_source
     if not wants_autofill(config):
         return False
@@ -133,9 +103,7 @@ def fix_saved_source(config) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-# The shared memory
-# ---------------------------------------------------------------------------
+# -- The shared memory --
 
 _FILE_MAP_READ = 0x0004
 _MEM_COMMIT = 0x1000
@@ -168,8 +136,7 @@ def _kernel32():
 
 
 class SharedMemory:
-    """Read-only view of an existing named mapping. FileNotFoundError when there
-    is none, PermissionError when Windows refuses it, else OSError."""
+    # Read-only view of an existing named mapping
 
     def __init__(self, name: str = SHARE_NAME):
         self._address = None
@@ -207,14 +174,12 @@ class SharedMemory:
 
 
 def toolkit_installed() -> bool:
-    """The Toolkit's driver writes its folder to a temp file whenever SteamVR
-    loads it. Only tells "not installed" from "not running"; nothing is loaded
-    from that folder."""
+    # The Toolkit's driver writes its folder to a temp file whenever SteamVR loads it
     for temp in {os.environ.get("TMP"), os.environ.get("TEMP")} - {None, ""}:
         try:
             with open(os.path.join(temp, "psvr2tk_capi_path.txt"), "rb") as file:
                 folder = os.fsdecode(file.read(1024)).strip()
-            # A folder on this PC only: looking at \\server\share would sign in to it.
+            # A folder on this PC only: looking at \\server\share would sign in to it
             if re.match(r"[A-Za-z]:[\\/]", folder) and os.path.isdir(folder):
                 return True
         except (OSError, ValueError):
@@ -223,7 +188,7 @@ def toolkit_installed() -> bool:
 
 
 def header_problem(raw: bytes) -> str:
-    """What is wrong with a picture's header, or ""."""
+    # What is wrong with a picture's header, or ""
     magic, version, _total, _time, _unknown, kind = HEADER.unpack_from(raw)
     if magic != b"VI" or kind != EYE_PICTURE_TYPE:
         return f"unknown picture header (magic {magic!r}, version {version}, type {kind})"
@@ -231,8 +196,7 @@ def header_problem(raw: bytes) -> str:
 
 
 class Psvr2Reader:
-    """The newest eye picture, for one capture thread. Never raises: while there is
-    no picture, ``problem`` says why (read by the window) and it keeps trying."""
+    # The newest eye picture, for one capture thread
 
     def __init__(self, open_memory=SharedMemory, installed=toolkit_installed, is_supported=supported):
         self._open_memory = open_memory
@@ -249,8 +213,7 @@ class Psvr2Reader:
         self.problem = ""
 
     def read(self, timeout: float, cancelled):
-        """(grey 400x200 picture of both eyes, perf_counter time) or None after
-        ``timeout`` seconds or once ``cancelled`` is set."""
+        # (grey 400x200 picture of both eyes, perf_counter time) or None after timeout seconds
         deadline = time.monotonic() + timeout
         while not cancelled.is_set():
             now = time.monotonic()
@@ -301,7 +264,7 @@ class Psvr2Reader:
             self._report(INCOMPATIBLE, f"its shared memory has {size} bytes, at least {IMAGES_END} expected")
             return
         self._memory = memory
-        # A picture already there may be old: another app can keep a stopped driver's memory.
+        # A picture already there may be old: another app can keep a stopped driver's memory
         self._seen = self._counter(IMAGE_COUNTER)
         self._gaze_seen = self._counter(GAZE_COUNTER)
         self._last_new = now
@@ -319,7 +282,7 @@ class Psvr2Reader:
             return None  # the driver restarted
         raw = self._memory.read(IMAGES + (count - 1) % SLOTS * SLOT_BYTES, PICTURE_BYTES)
         taken_at = time.perf_counter()
-        # The driver writes picture N + 8 over picture N, and counts it afterwards.
+        # The driver writes picture N + 8 over picture N, and counts it afterwards
         if (self._counter(IMAGE_COUNTER) - count) % 2**32 >= SLOTS - 1:
             return None
         self._bad_header = header_problem(raw)
@@ -341,14 +304,14 @@ class Psvr2Reader:
                 total,
             )
         if total != PICTURE_BYTES and not self._size_noted:
-            # The Toolkit's own viewer ignores this field, and its meaning isn't documented.
+            # The Toolkit's own viewer ignores this field, and its meaning isn't documented
             self._size_noted = True
             logger.warning("PSVR2 Toolkit: the eye pictures say %s bytes, %s expected", total, PICTURE_BYTES)
         self._arriving = True
         self.problem = ""
 
     def _give_up(self) -> None:
-        """No usable picture for a while: say why, let go and start over."""
+        # No usable picture for a while: say why, let go and start over
         gaze_moves = self._counter(GAZE_COUNTER) != self._gaze_seen
         self.close()
         self._retry_at = time.monotonic() + _RETRY_S

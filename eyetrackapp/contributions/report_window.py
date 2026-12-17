@@ -1,8 +1,4 @@
-"""Bug report window: a written description plus app logs, encrypted end to end.
-
-Reports use the service's separate "issue" kind: their own consent notice,
-90-day retention, quotas and receipt folder (issue_home), apart from dataset
-contributions. Worker threads communicate only through a queue."""
+# Bug report window: a written description plus app logs, encrypted end to end
 
 import logging
 from pathlib import Path
@@ -25,26 +21,24 @@ from ui_theme import color
 logger = logging.getLogger(__name__)
 
 MAX_DESCRIPTION = 20000
-# At most this much of each session's log is attached (see write_tail); issue_bundle caps the
-# report at 8 MiB.
+# At most this much of each session's log is attached (see write_tail); issue_bundle caps the report at 8 MiB
 LOG_TAIL_BYTES = 3 * 1024**2
-# The app log's line prefix (utils.logging_utils): a line without one continues the entry above.
+# The app log's line prefix (utils.logging_utils): a line without one continues the entry above
 _LOG_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} ")
 _LOG_PROBLEM = re.compile(_LOG_TIMESTAMP.pattern + r"(?:WARNING|ERROR|CRITICAL)\b")
-# Short checkbox labels (language keys); ticking them gives the two numbered confirmations at the
-# top of the notice.
+# Short checkbox labels; ticking them gives the two numbered confirmations at the top of the notice
 ISSUE_CONSENTS = ("bug_report.consent_notice", "bug_report.consent_transfer")
-# Starting text of the description box (language key); the user writes over it.
+# Starting text of the description box (language key); the user writes over it
 DESCRIPTION_TEMPLATE = "bug_report.description_template"
-# Form rows that change weight at runtime.
+# Form rows that change weight at runtime
 DESCRIPTION_ROW = 4
 NOTICE_ROW = 11
-# Vertical space around the lines between the form's sections.
+# Vertical space around the lines between the form's sections
 SECTION_GAP = 12
 
 
 def previous_log(current):
-    """The most recent log from an earlier session (the one that crashed, if any)."""
+    # The most recent log from an earlier session (the one that crashed, if any)
     from utils.logging_utils import LOG_NAME_PREFIX, log_directory
 
     logs = sorted(log_directory().glob(f"{LOG_NAME_PREFIX}-*.log"), key=lambda path: path.stat().st_mtime, reverse=True)
@@ -53,8 +47,7 @@ def previous_log(current):
 
 
 def session_log_files(source):
-    """One session's log files, oldest first: the rotated ``<name>.N`` (the highest N is the
-    oldest), then ``source`` itself, which the app is still writing."""
+    # One session's log files, oldest first: the rotated <name>.N, then source itself, which the app is still writing
     source = Path(source)
     rotated = []
     for path in source.parent.glob(source.name + ".*"):
@@ -65,8 +58,7 @@ def session_log_files(source):
 
 
 def _log_entries(lines):
-    """Log lines grouped into entries: a timestamped line with the lines that continue it (a
-    traceback). Lines before the first timestamp are one entry each."""
+    # Log lines grouped into entries: a timestamped line with the lines that continue it (a traceback)
     entries, stamped = [], False
     for line in lines:
         if stamped and not _LOG_TIMESTAMP.match(line):
@@ -78,9 +70,7 @@ def _log_entries(lines):
 
 
 def _fold_repeats(entries):
-    """Each run of entries that differ only in their timestamp becomes the first one plus a
-    count. One repeating line (python-osc logged one per OSC message VRChat sent) otherwise
-    fills the attachment and leaves no room for the warning that explains the bug."""
+    # Each run of entries that differ only in their timestamp becomes the first one plus a count
     folded, previous, repeats, last = [], None, 0, ""
 
     def close_run():
@@ -102,7 +92,7 @@ def _fold_repeats(entries):
 
 
 def _newest_bytes(text, limit):
-    """The last ``limit`` bytes of ``text``, from the first whole line in them."""
+    # The last limit bytes of text, from the first whole line in them
     data = text.encode("utf-8")
     if len(data) <= limit:
         return text
@@ -110,13 +100,7 @@ def _newest_bytes(text, limit):
 
 
 def condense_log(text, limit, newline_bytes=1):
-    """``(text, folded, shortened)``: ``text`` (LF newlines) in at most ``limit`` bytes of UTF-8,
-    each newline counted as ``newline_bytes``.
-
-    Repeats are folded first (``folded``). If the log is still too long (``shortened``), what
-    is kept is the start of the session (versions, settings, devices), the newest entries, and
-    from the part left out in between its warnings and errors, newest first: a size limit
-    drops routine lines before it drops problems."""
+    # : text in at most limit bytes of UTF-8, each newline counted as newline_bytes
     ends_with_newline = text.endswith("\n")
     grouped = _log_entries((text[:-1] if ends_with_newline else text).split("\n"))
     entries = _fold_repeats(grouped)
@@ -135,14 +119,14 @@ def condense_log(text, limit, newline_bytes=1):
         tail_start -= 1
         used_tail += costs[tail_start]
     if tail_start == len(entries):
-        # The newest entry alone is over the limit: nothing to choose between, cut by bytes.
+        # The newest entry alone is over the limit: nothing to choose between, cut by bytes
         return _newest_bytes("\n".join(entries) + end, limit // newline_bytes), folded, True
     problems, used_problems = [], 0  # indexes, newest first
     for index in range(tail_start - 1, head_end - 1, -1):
         if _LOG_PROBLEM.match(entries[index]) and used_problems + costs[index] <= limit // 4:
             problems.append(index)
             used_problems += costs[index]
-    # Room the warnings did not need goes to more of the newest entries.
+    # Room the warnings did not need goes to more of the newest entries
     spare = limit - used_head - used_tail - used_problems
     while tail_start > head_end:
         if problems and problems[0] == tail_start - 1:
@@ -163,18 +147,14 @@ def condense_log(text, limit, newline_bytes=1):
 
 
 def write_tail(source, destination, limit=LOG_TAIL_BYTES):
-    """Copy a session's log as clean UTF-8 text of about ``limit`` bytes at most.
-
-    The session is ``source`` plus its rotated files: the live file alone starts wherever the
-    last 5 MiB rollover happened. A long log is condensed (condense_log) rather than only cut to
-    its newest bytes, and the first line says what was done to it."""
+    # Copy a session's log as clean UTF-8 text of about limit bytes at most
     parts = []
     for path in session_log_files(source):
         try:
             parts.append(path.read_bytes())
         except OSError:
             if path == Path(source):
-                raise  # a rotated file can be rolled away while it is read; the live one is there
+                raise  # a rotated file can be rolled away while it is read
     data = b"".join(parts)
     text = data.decode("utf-8", errors="replace").replace("\x00", "")
     crlf = "\r\n" in text
@@ -184,14 +164,12 @@ def write_tail(source, destination, limit=LOG_TAIL_BYTES):
         if shortened:
             changes.append("shortened to the start, the warnings and errors, and the newest entries")
         text = f"[this session's log is {len(data) / 1024**2:.1f} MiB: {'; '.join(changes)}]\n" + text
-    # Bytes, not text mode: Windows would turn the log's CRLF into CR CR LF.
+    # Bytes, not text mode: Windows would turn the log's CRLF into CR CR LF
     Path(destination).write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
 
 
 class ReportWindow:
-    """The bug report form in its own window, or, given ``on_hide``, as a frame inside
-    ``parent`` (EyeTrackVR's main window shows it as a page). ``on_hide`` is called by
-    Close so the owner can switch back to another page."""
+    # The bug report form in its own window, or, given on_hide
 
     def __init__(self, parent, details=None, client=None, on_hide=None):
         self.parent = parent
@@ -210,7 +188,7 @@ class ReportWindow:
         self.cancel = threading.Event()
         self.busy = False
         self.config = None
-        # Two separate consents: the notice, then the transfer to the United States.
+        # Two separate consents: the notice, then the transfer to the United States
         self.agree = tk.BooleanVar(value=False)
         self.agree_transfer = tk.BooleanVar(value=False)
         self.include_log = tk.BooleanVar(value=True)
@@ -219,10 +197,10 @@ class ReportWindow:
         self.status = tk.StringVar(value=tr("bug_report.status_connecting"))
         self.sent_id = tk.StringVar()
         self._wrap_width = None
-        # True only while a report is being sent; the progress bar is for that, not for loading the notice.
+        # True only while a report is being sent; the progress bar is for that, not for loading the notice
         self.sending = False
         self._last_progress = 0
-        # (fingerprint, id) of a report prepared in this window but not yet delivered.
+        # (fingerprint, id) of a report prepared in this window but not yet delivered
         self._pending = None
         self._build_ui()
         if not self.embedded:
@@ -234,7 +212,7 @@ class ReportWindow:
         self.window.update_idletasks()
         width = min(720, max(560, self.window.winfo_screenwidth() - 100))
         height = min(760, max(480, self.window.winfo_screenheight() - 140))
-        # The smallest height that fits every fixed row with both text boxes at their minimum.
+        # The smallest height that fits every fixed row with both text boxes at their minimum
         needed = min(self.window.winfo_reqheight() + 40, self.window.winfo_screenheight() - 80)
         height = max(height, needed)
         self.window.geometry(f"{width}x{height}")
@@ -245,7 +223,7 @@ class ReportWindow:
 
     @property
     def client(self):
-        # Created on first use so opening the window never blocks on the receipt folder.
+        # Created on first use so opening the window never blocks on the receipt folder
         if self._client is None:
             self._client = ContributionClient(directory=issue_home())
         return self._client
@@ -254,8 +232,7 @@ class ReportWindow:
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(0, weight=1)
         setup_styles(self.window)
-        # The form: only the description (and the notice, when opened) grow; everything else keeps
-        # its natural size and the window's minimum size always fits it (see __init__).
+        # The form: only the description grow
         body = self.form = ttk.Frame(self.window, padding=(24, 20, 24, 8))
         body.grid(row=0, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
@@ -267,7 +244,7 @@ class ReportWindow:
         def divider(row):
             ttk.Separator(body).grid(row=row, column=0, sticky="ew", pady=SECTION_GAP)
 
-        # Header (row 2 is free: the intro's own spacing separates it).
+        # Header (row 2 is free: the intro's own spacing separates it)
         ttk.Label(body, text=tr("bug_report.title"), font=FONT_TITLE).grid(row=0, column=0, sticky="w")
         self.intro = ttk.Label(
             body,
@@ -279,7 +256,7 @@ class ReportWindow:
         )
         self.intro.grid(row=1, column=0, sticky="ew", pady=(4, 16))
 
-        # What went wrong: the only part that grows with the window (with the notice, when open).
+        # What went wrong: the only part that grows with the window (with the notice, when open)
         heading(3, "bug_report.description_heading")
         description_panel = ttk.Frame(body)
         description_panel.grid(row=DESCRIPTION_ROW, column=0, sticky="nsew")
@@ -292,7 +269,7 @@ class ReportWindow:
             wrap="word",
             font=NOTICE_STYLE["font"],
             undo=True,
-            # Looks like an input field: a raised background and a border that turns accent on focus.
+            # Looks like an input field: a raised background and a border that turns accent on focus
             background=color("panel"),
             foreground=color("text_fg"),
             insertbackground=color("text_fg"),
@@ -311,7 +288,7 @@ class ReportWindow:
         self.description.insert("1.0", tr(DESCRIPTION_TEMPLATE))
         self.description.bind("<<Modified>>", self._description_changed)
 
-        # What to include.
+        # What to include
         heading(5, "bug_report.attachments_heading", top=14)
         attachments = ttk.Frame(body)
         attachments.grid(row=6, column=0, sticky="ew")
@@ -344,7 +321,7 @@ class ReportWindow:
         self.attach_hint.grid(row=7, column=0, sticky="ew", pady=(6, 0))
         divider(8)
 
-        # Before you send: a layered notice (short summary, full notice one click away) and consent.
+        # Before you send: a layered notice (short summary, full notice one click away) and consent
         heading(9, "bug_report.privacy_heading")
         summary = ttk.Frame(body)
         summary.grid(row=10, column=0, sticky="ew")
@@ -386,13 +363,13 @@ class ReportWindow:
             style="Consent.TCheckbutton",
         )
         self.consent_transfer.grid(row=13, column=0, sticky="ew", pady=(4, 0))
-        # Says why Send report is unavailable.
+        # Says why Send report is unavailable
         self.send_hint = ttk.Label(body, style="Small.TLabel", foreground=MUTED, wraplength=640, justify="left")
         self.send_hint.grid(row=14, column=0, sticky="w", pady=(6, 0))
         self.progress = ttk.Progressbar(body, maximum=100)
         self.progress.grid(row=15, column=0, sticky="ew", pady=(10, 0))
 
-        # Shown instead of the form once a report is delivered.
+        # Shown instead of the form once a report is delivered
         self.sent_panel = ttk.Frame(self.window, padding=(24, 40, 24, 8))
         self.sent_panel.grid(row=0, column=0, sticky="nsew")
         self.sent_panel.columnconfigure(1, weight=1)
@@ -415,7 +392,7 @@ class ReportWindow:
         )
         self.sent_panel.grid_remove()
 
-        # The status line is only for errors and live progress; it hides itself when empty.
+        # The status line is only for errors and live progress; it hides itself when empty
         ttk.Separator(self.window).grid(row=1, column=0, sticky="ew")
         footer = ttk.Frame(self.window, padding=(24, 12, 24, 16))
         footer.grid(row=2, column=0, sticky="ew")
@@ -436,7 +413,7 @@ class ReportWindow:
             self._wrap_to(event.width)
 
     def _wrap_to(self, width):
-        """Wrap every long label to the page width. Skips unchanged widths so the layout never reflows for nothing."""
+        # Wrap every long label to the page width
         if width <= 1 or width == self._wrap_width:
             return
         self._wrap_width = width
@@ -451,7 +428,7 @@ class ReportWindow:
         style.configure("Wrap.TCheckbutton", wraplength=max(280, width - 90))
 
     def toggle_notice(self):
-        """Open or close the full notice; while open it shares the spare height with the description."""
+        # Open or close the full notice; while open it shares the spare height with the description
         if self.notice_panel.winfo_ismapped():
             self.notice_panel.grid_remove()
             self.form.rowconfigure(NOTICE_ROW, weight=0)
@@ -463,7 +440,7 @@ class ReportWindow:
             self.notice.yview_moveto(0)
 
     def new_report(self):
-        """Back to an empty form after a report was sent."""
+        # Back to an empty form after a report was sent
         self.sent_panel.grid_remove()
         self.form.grid()
         self.send_button.grid()
@@ -505,7 +482,7 @@ class ReportWindow:
         else:
             hint = ""
         self.send_hint.configure(text=hint)
-        # The progress bar only appears while sending or once a report went out.
+        # The progress bar only appears while sending or once a report went out
         if self.sending or float(self.progress.cget("value")) > 0:
             self.progress.grid()
         else:
@@ -538,7 +515,7 @@ class ReportWindow:
             except ValueError as error:
                 self.events.put(("error", str(error)))
             except Exception as error:
-                # The type only: the message may hold private paths.
+                # The type only: the message may hold private paths
                 logger.warning("Contribution operation failed: %s", type(error).__name__)
                 self.events.put(("error", tr("bug_report.error_failed")))
 
@@ -551,7 +528,7 @@ class ReportWindow:
             self._last_progress = current
 
     def _discard_unsent(self, keep=None):
-        """Cancel undelivered reports this one replaces, so stale ciphertext doesn't pile up."""
+        # Cancel undelivered reports this one replaces, so stale ciphertext doesn't pile up
         for record in self.client.receipts():
             if record["id"] != keep and record.get("state") in {"prepared", "uploading"}:
                 try:
@@ -562,7 +539,7 @@ class ReportWindow:
     def send(self):
         if self.config is None or not self.consented():
             return
-        # Snapshot every Tk value on the Tk thread.
+        # Snapshot every Tk value on the Tk thread
         description = self.description_text()
         if self.include_details.get() and self.details is not None:
             try:
@@ -585,7 +562,7 @@ class ReportWindow:
         self.agree_transfer.set(False)
         from .verification import verify_in_app
 
-        # Retrying an unchanged report resumes its exact ciphertext; an edited one is re-made.
+        # Retrying an unchanged report resumes its exact ciphertext; an edited one is re-made
         fingerprint = (description, tuple(str(path) for path in logs), terms["version"])
         pending = self._pending[1] if self._pending and self._pending[0] == fingerprint else None
 
@@ -688,8 +665,7 @@ class ReportWindow:
 
     def show(self):
         if self.embedded:
-            # Called before the owner packs the frame: wrapping to the page width now means
-            # the first layout is the final one, with nothing reflowing once it appears.
+            # Called before the owner packs the frame
             self.parent.update_idletasks()
             self._wrap_to(self.parent.winfo_width())
             self.description.focus_set()

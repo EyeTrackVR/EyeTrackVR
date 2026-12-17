@@ -1,8 +1,6 @@
-"""Spoken and on-screen prompts for data collection.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# Spoken and on-screen prompts for data collection
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import os
@@ -20,9 +18,7 @@ speech_lock = threading.Lock()
 
 
 def speak(text, lang="en", fallback=None):
-    """Speak ``text`` (language ``lang``) on a background thread; returns an
-    Event set when done. ``fallback`` (English) is spoken instead when the
-    system has no voice for ``lang``."""
+    # Speak text on a background thread
     done_event = threading.Event()
     threading.Thread(
         target=_speak_platform_specific,
@@ -33,19 +29,18 @@ def speak(text, lang="en", fallback=None):
 
 
 def say(key):
-    """Speak a ``data_collection_prompts`` line in the app's UI language."""
+    # Speak a data_collection_prompts line in the app's UI language
     full = f"data_collection_prompts.{key}"
     return speak(tr(full), get_active_language(), tr_english(full))
 
 
 def prompt_text(key):
-    """A ``data_collection_prompts`` line in the app's UI language."""
+    # A data_collection_prompts line in the app's UI language
     return tr(f"data_collection_prompts.{key}")
 
 
 def _run_tts_command(command, timeout, stdin_text=None, env=None):
-    """Run one TTS command; True when it exits cleanly. System engines get the
-    host's environment (see ``host_env``) unless ``env`` is given."""
+    # Run one TTS command; True when it exits cleanly
     from utils.misc_utils import host_env
 
     if shutil.which(command[0]) is None:
@@ -72,13 +67,12 @@ def _run_tts_command(command, timeout, stdin_text=None, env=None):
         return False
 
 
-# espeak voice names where they differ from the UI language code.
+# espeak voice names where they differ from the UI language code
 _ESPEAK_VOICES = {"zh": "cmn", "pt": "pt-br"}
 
 
 def _bundled_espeak():
-    """``(executable, env)`` for the espeak-ng the Steam Frame build ships in
-    tools/tts/ (the headset has no TTS engine of its own), or None."""
+    # for the espeak-ng the Steam Frame build ships in tools/tts/, or None
     from utils.misc_utils import resource_path
 
     tts = resource_path("tools/tts")
@@ -90,8 +84,7 @@ def _bundled_espeak():
 
 
 def _speak_linux(text, lang, fallback):
-    """Speak with the bundled espeak-ng, else the first system TTS engine
-    found. False when there is none."""
+    # Speak with the bundled espeak-ng, else the first system TTS engine found
     bundled = _bundled_espeak()
     if bundled is not None:
         exe, env = bundled
@@ -109,9 +102,7 @@ def _speak_linux(text, lang, fallback):
             if _run_tts_command(command, timeout=20):
                 return True
         text = fallback  # no voice for this language: say it in English
-    # espeak first: spd-say can exit 0 when speech-dispatcher has no working
-    # synthesizer (it is often only pulled in as a dependency, e.g. by KDE),
-    # which would end the search on silence.
+    # espeak first: spd-say can exit 0 when speech-dispatcher has no working synthesizer
     linux_tts_commands = (
         ["espeak-ng", text],
         ["espeak", text],
@@ -136,16 +127,12 @@ _warned_no_engine = False
 
 
 def _reading_seconds(text):
-    """About how long ``text`` takes to say, used to pace a prompt that could
-    not be spoken: the overlay card then stays up as long as the voice would
-    have, instead of the next step starting before it can be read."""
-    # Words for spaced scripts, characters for Chinese and Japanese.
+    # About how long text takes to say, used to pace a prompt that could not be spoken
+    # Words for spaced scripts, characters for Chinese and Japanese
     return min(8.0, 0.6 + max(0.4 * len(text.split()), 0.06 * len(text)))
 
 
-# The text travels in environment variables, never inside the script, so quotes
-# or non-ASCII characters in a translation cannot break the command. Picks an
-# installed voice for the language; without one, speaks the English fallback.
+# The text travels in environment variables, never inside the script
 _WINDOWS_TTS = (
     "Add-Type -AssemblyName System.Speech; "
     "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "

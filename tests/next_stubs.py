@@ -1,7 +1,3 @@
-"""Stand-ins shared by the NEXT tests: filters and sessions that pass values
-straight through, a shared-model runner without an ONNX session, and an eye
-processor with only what NEXT's post-processing reads."""
-
 import contextlib
 from queue import Queue
 from types import SimpleNamespace
@@ -20,9 +16,6 @@ from next_stereo_model import NEXT_Stereo_cls
 
 
 class IdentityFilter:
-    """A One-Euro filter that changes nothing (keeps the runner's
-    min_cutoff/beta bookkeeping working)."""
-
     def __init__(self, size):
         self.min_cutoff = np.zeros(size, dtype=np.float32)
         self.beta = np.zeros(size, dtype=np.float32)
@@ -33,11 +26,6 @@ class IdentityFilter:
 
 @contextlib.contextmanager
 def onnx_sessions_loaded_once():
-    """While this is open, NEXT runners share one ONNX session per export
-    instead of loading it for every runner: a module that builds a runner per
-    test and per export otherwise spends most of its time loading the same
-    dozen files. A session keeps nothing between passes (filters and frame
-    history live on the runner), so each test still gets a runner of its own."""
     sessions = {}
     with pytest.MonkeyPatch.context() as patch:
         for module in (next_model, next_stereo_model):
@@ -53,8 +41,6 @@ def onnx_sessions_loaded_once():
 
 
 class StaticSession:
-    """An ONNX session that always answers ``values``."""
-
     def __init__(self, values):
         self.values = np.asarray([values], dtype=np.float32)
 
@@ -63,8 +49,6 @@ class StaticSession:
 
 
 def stereo_runner(monkeypatch=None, clock=None, step_s=1 / 120, gaze_y_sign=1.0):
-    """The shared model's post-processing without a model. With ``clock`` (a
-    one-item list holding the time), every filter reads that time."""
     if clock is not None:
         monkeypatch.setattr(one_euro_filter, "perf_counter", lambda: clock[0])
         monkeypatch.setattr("next_stereo_model.time.perf_counter", lambda: clock[0])
@@ -79,9 +63,6 @@ def stereo_runner(monkeypatch=None, clock=None, step_s=1 / 120, gaze_y_sign=1.0)
 
 
 def next_processor(eye=EyeId.LEFT, **settings):
-    """An EyeProcessor holding just the state _next_apply reads: no Smart Calib
-    fit, no recenter, model lid/brow calibration on, eyes coupled at the default
-    strength. ``settings`` override the defaults."""
     processor = EyeProcessor.__new__(EyeProcessor)
     processor.eye_id = eye
     processor.settings = SimpleNamespace(

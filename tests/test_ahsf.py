@@ -1,5 +1,4 @@
-"""AHSF (ahsf.PupilDetectorHaar): finds a dark pupil on a bright eye, and the
-fine refinement picks the largest small blob, never the background."""
+# AHSF: finds a dark pupil on a bright eye
 
 import cv2
 import numpy as np
@@ -29,8 +28,7 @@ def test_rejects_a_frame_that_is_not_8_bit():
 
 def test_fine_detection_picks_largest_small_blob():
     img = np.full((60, 60), 200, dtype=np.uint8)
-    # Both blobs stay under 4% of the patch after dilation and miss its centre,
-    # so the refinement has to fall back to the biggest one (label 1 here).
+    # Both blobs stay under 4% of the patch after dilation and miss its centre
     cv2.rectangle(img, (12, 12), (16, 16), 10, -1)
     cv2.rectangle(img, (44, 44), (46, 46), 10, -1)
     det = PupilDetectorHaar()

@@ -1,5 +1,4 @@
-"""OpenXR eye gaze layer registration: an implicit layer while "Foveated rendering support" is on,
-per user, without disturbing other layers. Both platform paths run on any OS here."""
+# OpenXR eye gaze layer registration
 
 import json
 import sys
@@ -80,7 +79,7 @@ def test_windows_remove(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="winreg")
 def test_real_windows_registry_adapter_round_trip(monkeypatch):
-    """The winreg adapter itself, against a throwaway HKCU key (never the real one)."""
+    # The winreg adapter itself, against a throwaway HKCU key (never the real one)
     import uuid
     import winreg
 
@@ -105,7 +104,7 @@ def test_real_windows_registry_adapter_round_trip(monkeypatch):
 
 @pytest.fixture()
 def linux(monkeypatch):
-    """The Linux path on any OS (library name and implicit.d install both follow sys.platform)."""
+    # The Linux path on any OS (library name and implicit.d install both follow sys.platform)
     monkeypatch.setattr(reg.sys, "platform", "linux")
 
 
@@ -122,7 +121,7 @@ def test_linux_install_writes_absolute_library_path(tmp_path, linux):
     assert data["api_layer"]["name"] == reg.LAYER_NAME
     assert data["api_layer"]["disable_environment"] == "DISABLE_" + reg.LAYER_NAME
     assert _sync_linux(True, layer, implicit) == reg.ALREADY_INSTALLED
-    # Moved install: the manifest follows it.
+    # Moved install: the manifest follows it
     moved = _layer(tmp_path / "moved")
     assert _sync_linux(True, moved, implicit) == reg.INSTALLED
     assert json.loads((implicit / reg.MANIFEST).read_text())["api_layer"]["library_path"] == str(

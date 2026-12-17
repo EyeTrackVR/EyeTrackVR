@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Install the pinned aarch64 standalone CPython used by build.sh.
-#
-#   bash install_python.sh <dest-dir>     -> <dest-dir>/bin/python3.14
-#
-# Same python-build-standalone builds uv uses for the x86 Linux release (Tk
-# bundled, glibc 2.17 baseline). Unpacked with Python's tarfile instead of GNU
-# tar or `uv python install`: under Docker Desktop's QEMU both fail with EINVAL
-# on file creation (openat2), while plain openat works. Idempotent.
+# Install the pinned aarch64 standalone CPython used by build.sh
 set -euo pipefail
 
 DEST="${1:?destination dir required}"

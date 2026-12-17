@@ -1,4 +1,4 @@
-"""Run independently: pytest --confcutdir=tests/contributions tests/contributions."""
+# Run independently: pytest --confcutdir=tests/contributions tests/contributions
 
 import hashlib
 import io
@@ -21,7 +21,7 @@ from contributions import verification
 
 
 def frame(width=240, height=240):
-    """A PNG signature/IHDR header followed by incompressible test bytes."""
+    # A PNG signature/IHDR header followed by incompressible test bytes
     header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
@@ -71,7 +71,7 @@ def test_real_age_encryption_and_receipt_evidence(setup_client):
         bound = json.loads(archive.read("submission.json"))
     assert row["terms_sha256"] == hashlib.sha256(config["terms"]["dataset"]["text"].encode()).hexdigest()
     assert row["hmd"] == "Free typed HMD" and row["state"] == "prepared" and row["schema"] == 3
-    # The HMD text and consent evidence are bound to this submission inside the ciphertext.
+    # The HMD text and consent evidence are bound to this submission inside the ciphertext
     assert bound == {
         "schema": "etvr-submission-v1",
         "id": sid,
@@ -96,7 +96,7 @@ def test_service_cannot_choose_the_encryption_key(setup_client):
     real.update(recipients=config["recipients"], protocol=2)
     with pytest.raises(ValueError, match="cannot verify"):
         client.config()
-    # A service that is not pinned in this release can never receive an upload.
+    # A service that is not pinned in this release can never receive an upload
     real["protocol"] = 3
     with pytest.raises(ValueError, match="cannot verify"):
         unpinned.config()
@@ -171,7 +171,7 @@ def test_interrupt_resume_skips_confirmed_chunks_and_cleans_payload(setup_client
             calls.append(part)
             if part == 1 and interrupt:
                 raise requests.ConnectionError("simulated network loss")
-            # Exercise the actual requests file-like body and byte progress callback.
+            # Exercise the actual requests file-like body and byte progress callback
             stream = kwargs["data"]
             data = b"".join(iter(lambda: stream.read(2048), b""))
             assert len(data) == int(kwargs["headers"]["Content-Length"])
@@ -183,7 +183,7 @@ def test_interrupt_resume_skips_confirmed_chunks_and_cleans_payload(setup_client
 
     client.request = request
     cancel = threading.Event()
-    # Speed retries without changing cancellation semantics.
+    # Speed retries without changing cancellation semantics
     cancel.wait = lambda _: False
     with pytest.raises(requests.ConnectionError):
         client.resume(
@@ -265,7 +265,7 @@ def test_receipts_cannot_redirect_tokens_or_live_in_git(setup_client, tmp_path):
 
 def test_requests_have_no_redirects_or_url_secrets(setup_client, monkeypatch):
     client = setup_client[0]
-    # Restore the actual request method (config alone was replaced by the fixture).
+    # Restore the actual request method (config alone was replaced by the fixture)
     captured = {}
 
     class Response:

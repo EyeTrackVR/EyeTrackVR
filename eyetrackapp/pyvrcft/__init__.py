@@ -1,5 +1,4 @@
-"""pyvrcft sends VRCFT Unified Expressions tracking data straight to
-VRChat OSC, no VRCFT app or module system required."""
+# pyvrcft sends VRCFT Unified Expressions tracking data straight to VRChat OSC, no VRCFT app or module system required
 
 from .avatar import AvatarInfo, AvatarParameter
 from .client import VRCFTClient

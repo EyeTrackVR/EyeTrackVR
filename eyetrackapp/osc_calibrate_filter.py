@@ -1,28 +1,5 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import copy
 import logging
@@ -48,15 +25,12 @@ class EyeId(IntEnum):
 
 _VEL_WINDOW = 15
 _KP_WINDOW = 15
-# Cap dt at 1s to keep a long pause (tab switch, breakpoint, etc.) from
-# producing a single divide-by-tiny-dt that pollutes the rolling average.
+# Cap dt at 1s to keep a long pause from producing a single divide-by-tiny-dt that pollutes the rolling average
 _MAX_DT = 1.0
 
 
 def _update_eye_velocity(eye_id, out_x, out_y, now):
-    """Compute a smoothed per-eye velocity and write it into ``var.{l,r}_eye_velocity``
-    so the downstream falloff heuristic has real numbers to compare. Returns
-    the instantaneous magnitude (used by the noise map)."""
+    # Compute a smoothed per-eye velocity and write it into var.{l,r}_eye_velocity
     prev = var.past_xy.get(eye_id)
     last_t = var.last_t.get(eye_id, now)
     var.past_xy[eye_id] = (out_x, out_y)
@@ -68,8 +42,7 @@ def _update_eye_velocity(eye_id, out_x, out_y, now):
         return 0.0
     dx = out_x - prev[0]
     dy = out_y - prev[1]
-    # Magnitude in normalized-gaze units per second. Scale-free; the falloff
-    # comparison is relative between the two eyes so absolute units don't matter.
+    # Magnitude in normalized-gaze units per second
     inst = math.sqrt(dx * dx + dy * dy) / dt
 
     bucket = var.velocity_rolling.setdefault(eye_id, [])
@@ -86,13 +59,7 @@ def _update_eye_velocity(eye_id, out_x, out_y, now):
 
 
 def _update_keypoint_noise(eye_id, cx, cy, roi_diag):
-    """Track raw pupil-keypoint jitter as a self-computed confidence signal.
-
-    Frame-to-frame displacement of (cx, cy) normalised by the ROI diagonal
-    gives a scale-free noise estimate: smooth tracking → low value, jittery
-    detection → high value.  Higher jitter means the tracker is less confident
-    even if the calibrated output hasn't moved much.
-    """
+    # Track raw pupil-keypoint jitter as a self-computed confidence signal
     prev = var.kp_past.get(eye_id)
     var.kp_past[eye_id] = (cx, cy)
     if prev is None or roi_diag < 1.0:
@@ -184,8 +151,7 @@ class cal:
                     self.baseconfig.save()
                     PlaySound(resource_path("assets/audio/completed.wav"), SND_FILENAME | SND_ASYNC)
                 else:
-                    # No samples collected - only save the offset (for Recenter Eyes)
-                    # Don't overwrite existing ellipse calibration
+                    # No samples collected - only save the offset
                     self.config.calib_XOFF = cx
                     self.config.calib_YOFF = cy
                     logger.warning(
@@ -197,15 +163,14 @@ class cal:
                 self.blink_clear = False
             else:
                 self.cal.add_sample(cx, cy)
-                # Restore fitted=True so normalize() returns old calibration during collection.
+                # Restore fitted=True so normalize() returns old calibration during collection
                 if has_valid_calib:
                     self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes)
                 self.blink_clear = False
                 self.settings.gui_recenter_eyes = False
 
         if self.settings.gui_recenter_eyes:
-            # Time-based gate (previously a 10-frame counter tuned for ~50 fps
-            # = 0.2s). Frame-count gates skew with capture rate.
+            # Time-based gate (previously a 10-frame counter tuned for ~50 fps = 0.2s)
             now = time.perf_counter()
             if self._recenter_armed_at is None or self._recenter_id != var.recenter_id:
                 self._recenter_armed_at = now
@@ -219,8 +184,7 @@ class cal:
                 self.config.calib_XOFF = cx
                 self.config.calib_YOFF = cy
                 if now - self._recenter_armed_at >= self._recenter_delay_s:
-                    # Recenter also works without the optional SteamVR target (for
-                    # example, LEAP on Linux where no overlay binary is shipped).
+                    # Recenter also works without the optional SteamVR target
                     if self.settings.gui_use_overlay_cal:
                         center_overlay_calibrate(self)
                     finished = True
@@ -252,7 +216,7 @@ class cal:
             if was_done:
                 self.baseconfig.save()
 
-        # ── Overlay ellipse continuous sampling ───────────────────────────────────
+        # -- Overlay ellipse continuous sampling --
         if (
             getattr(self, "_ellipse_collect_active", False)
             and cx is not None
@@ -263,14 +227,12 @@ class cal:
             if has_valid_calib:
                 self.cal.init_from_save(self.config.calib_evecs, self.config.calib_axes)
 
-        # ── Normalization ─────────────────────────────────────────────────────
-        # Foveated-rendering gaze: calibrated and unclamped, before falloff and
-        # the One-Euro filter (EyeInfo.dfr_x). VRChat keeps out_x.
+        # -- Normalization --
         dfr_x, dfr_y = self.cal.normalize((cx, cy), (self.config.calib_XOFF, self.config.calib_YOFF), clip=False)
         out_x = min(max(dfr_x, -1.0), 1.0)
         out_y = min(max(dfr_y, -1.0), 1.0)
 
-        # Capture calibrated output before falloff adjustments for logging.
+        # Capture calibrated output before falloff adjustments for logging
         _cal_x, _cal_y = out_x, out_y
 
         if self.settings.gui_flip_y_axis:
@@ -284,12 +246,7 @@ class cal:
         if math.isfinite(dfr_x) and math.isfinite(dfr_y):
             self.dfr_x, self.dfr_y = float(dfr_x), float(dfr_y)
 
-        # Per-eye velocity must be tracked whenever any falloff/dominance mode
-        # is on, since velocity_falloff() compares the two eyes' velocities to
-        # pick the cleaner one. The noise map also feeds on the instantaneous
-        # magnitude returned here.
-        # Share eye openness so velocity_falloff can mirror the open eye when
-        # the other eye is closed (wink / sustained blink).
+        # Per-eye velocity must be tracked whenever any falloff/dominance mode is on
         _eyeopen = getattr(self, "eyeopen", 1.0)
         if self.eye_id == EyeId.LEFT:
             var.l_eye_openness = float(_eyeopen)
@@ -327,9 +284,7 @@ class cal:
         except (TypeError, ValueError, AttributeError) as e:
             logger.debug("One-euro filter pass failed: %s", e)
 
-        # Report this eye's own smoothed velocity (was previously a single
-        # shared scalar across both eyes, which made the downstream falloff
-        # comparison meaningless).
+        # Report this eye's own smoothed velocity
         my_velocity = var.l_eye_velocity if self.eye_id == EyeId.LEFT else var.r_eye_velocity
         self._stable_out_x = float(out_x)
         self._stable_out_y = float(out_y)
@@ -348,7 +303,7 @@ class cal:
                 cal_y=_cal_y,
                 out_x=float(out_x),
                 out_y=float(out_y),
-                # Snap-hold was removed; the columns stay so the CSV format is unchanged.
+                # Snap-hold was removed; the columns stay so the CSV format is unchanged
                 snap=False,
                 hold_f=0,
                 drift=0.0,

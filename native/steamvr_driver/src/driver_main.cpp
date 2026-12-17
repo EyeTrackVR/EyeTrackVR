@@ -1,9 +1,4 @@
-// EyeTrackVR SteamVR driver: feeds EyeTrackVR's gaze into SteamVR's eye tracking input on
-// whatever headset is in use, so SteamVR's OpenXR runtime offers XR_EXT_eye_gaze_interaction
-// and OpenVR apps see Prop_SupportsXrEyeGazeInteraction_Bool (e.g. PimaxMagic4All).
-//
-// No devices of its own. It attaches an /eyetracking component to the HMD, either directly
-// (HMD already registered when this driver loads) or by wrapping the HMD as its driver adds it.
+// EyeTrackVR SteamVR driver: feeds EyeTrackVR's gaze into SteamVR's eye tracking input on whatever headset is in use, so SteamVR's OpenXR runtime offers XR_EXT_eye_gaze_interaction and OpenVR apps see Prop_SupportsXrEyeGazeInteraction_Bool
 
 #include <atomic>
 #include <cmath>
@@ -27,8 +22,7 @@ namespace etvr {
     namespace {
         constexpr const char* kEyeTrackingPath = "/eyetracking";
         constexpr int64_t kPropertyCheckIntervalNs = 1'000'000'000;
-        // Fixation point distance along the gaze ray. SteamVR builds the gaze pose from
-        // origin -> target, so only the direction matters.
+        // Fixation point distance along the gaze ray
         constexpr float kTargetDistanceM = 1.0f;
 
         const char* inputErrorName(vr::EVRInputError error) {
@@ -67,7 +61,7 @@ namespace etvr {
                 [this]() { detach(); });
             Log(hooked ? "Watching for the HMD" : "HMD shim unavailable; relying on direct attach");
 
-            // The headset's driver may have loaded first.
+            // The headset's driver may have loaded first
             tryDirectAttach();
             return vr::VRInitError_None;
         }
@@ -196,12 +190,12 @@ namespace etvr {
             double timeOffset = 0.0;
             if (valid) {
                 const etvr_gaze_eye& eye = gaze.eyes[ETVR_GAZE_EYE_COMBINED];
-                // Both are in HMD space with OpenXR axes, which OpenVR shares (+X right, +Y up, -Z forward).
+                // Both are in HMD space with OpenXR axes, which OpenVR shares (+X right, +Y up, -Z forward)
                 data.vGazeOrigin = {{0.f, 0.f, 0.f}};
                 data.vGazeTarget = {{eye.direction[0] * kTargetDistanceM,
                                      eye.direction[1] * kTargetDistanceM,
                                      eye.direction[2] * kTargetDistanceM}};
-                // Negative: the sample is from the camera frame's capture time, in the past.
+                // Negative: the sample is from the camera frame's capture time, in the past
                 timeOffset = -double(now - gaze.sample_time_ns) / 1e9;
                 if (!(timeOffset <= 0.0) || timeOffset < -0.25)
                     timeOffset = 0.0;
@@ -213,8 +207,7 @@ namespace etvr {
             m_lastUpdateError = error;
         }
 
-        // Advertise eye gaze support only while EyeTrackVR publishes gaze, so apps started without
-        // it keep their usual (fixed foveation) path. Apps read this when they start.
+        // Advertise eye gaze support only while EyeTrackVR publishes gaze
         void updateSupportProperty(int64_t now) {
             {
                 std::lock_guard lock(m_mutex);

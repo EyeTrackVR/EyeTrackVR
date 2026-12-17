@@ -1,21 +1,4 @@
-"""
-Gaze output for foveated rendering tools on this PC.
-
-Two transports, both on while "Foveated rendering support" is enabled:
-
-* VRChat-style ``/tracking/eye/LeftRightPitchYaw`` (degrees, pitch positive
-  down, yaw positive right) to UDP 9020, where PimaxMagic4All's "VRChat OSC"
-  eye tracker listens. It only opens that port while a known gaze app holds
-  its named mutex, so this sender holds ``Local\\eyetrackvr-osc-gaze``.
-* The gaze shared memory block (osc/gaze_shared_memory.py,
-  native/sdk/eyetrackvr_gaze.h): head-space direction per eye plus capture time,
-  for EyeTrackVR's own OpenXR / SteamVR / streaming integrations.
-
-Runs alongside whichever VRChat output mode is selected. Uses the same FOV
-mapping as pyVRCFT's native endpoint so ±1 gaze lands on the calibrated FOV
-edge rather than a fixed 45°. Gaze is EyeInfo.dfr_x / dfr_y: calibrated but
-unfiltered, while VRChat keeps the smoothed x / y.
-"""
+# Gaze output for foveated rendering tools on this PC
 
 import logging
 import math
@@ -40,14 +23,12 @@ FOVEATION_PORT = 9020
 FOVEATION_ADDRESS = "/tracking/eye/LeftRightPitchYaw"
 FOVEATION_MUTEX = "Local\\eyetrackvr-osc-gaze"
 
-# Below this openness the pupil fit is unreliable; hold that eye's last gaze
-# instead of moving the foveal region to wherever a half-closed lid lands.
+# Below this openness the pupil fit is unreliable
 MIN_OPENNESS = 0.25
 
 
 class _NamedMutex:
-    """A Windows named mutex held only to signal "EyeTrackVR is publishing".
-    No-op elsewhere: the consumers that check it are Windows-only."""
+    # A Windows named mutex held only to signal "EyeTrackVR is publishing"
 
     def __init__(self, name: str):
         self.name = name
@@ -81,35 +62,17 @@ class _NamedMutex:
         self._handle = None
 
 
-# Shifts, as tangents, added to the gaze sent to PimaxMagic4All: sideways, and upward for
-# a game drawn the usual way up. See set_headset_projection and set_vertical_flip.
+# Shifts, as tangents, added to the gaze sent to PimaxMagic4All: sideways
 _pm4a_yaw_bias_tan = 0.0
 _pm4a_up_bias_tan = 0.0
 _pm4a_flipped = False
 
-# With its "invert_y_axis" on, PimaxMagic4All 1.0 (the build the app installs) negates the
-# gaze's vertical part and then takes this much off it.
+# With its "invert_y_axis" on, PimaxMagic4All 1.0 negates the gaze's vertical part and then takes this much off it
 PM4A_FLIP_OFFSET_TAN = 0.5
 
 
 def set_headset_projection(left_eye_raw, right_eye_raw=None) -> float:
-    """Tell the sender the headset's per-eye view (SteamVR's GetProjectionRaw for the left
-    eye: tangents of its left, right, top and bottom edges). Returns the sideways shift now
-    in use.
-
-    Both shifts were measured in a game through PimaxMagic4All's debug view on a Quest 3,
-    whose eye views are lopsided both ways (54 degrees out and 40 in, 44 up and 55 down).
-
-    Sideways: the right eye is only shaded sharply where its own region overlaps a second
-    one that lands (outward - inward) / 2 further right, so the gaze sits near the edge of
-    what is left. The two eyes can't be sent different gaze through PimaxMagic4All, so the
-    gaze is shifted left by a quarter of the difference: the left eye's region then sits
-    as far left of the gaze as the right eye's sits right of it, and both contain it.
-
-    Up and down: the foveation code measures the gaze from the top of the picture with
-    the view's lower extent, so the sharp region lands (down - up) too low: 25 degrees on
-    a Quest 3. The gaze is sent that much higher. On a headset with symmetric eye views
-    both shifts are zero."""
+    # Tell the sender the headset's per-eye view
     global _pm4a_yaw_bias_tan, _pm4a_up_bias_tan
     try:
         outward, inward = abs(float(left_eye_raw[0])), abs(float(left_eye_raw[1]))
@@ -133,10 +96,7 @@ def set_headset_projection(left_eye_raw, right_eye_raw=None) -> float:
 
 
 def set_vertical_flip(flipped: bool) -> None:
-    """Say whether the running game has PimaxMagic4All's "invert_y_axis" on (the app's
-    "Flip vertical"). Such a game is drawn upside down, so the foveation code's mistake
-    about the top of the picture cancels out, and what is left to undo is the fixed
-    PM4A_FLIP_OFFSET_TAN that PimaxMagic4All then adds by itself."""
+    # Say whether the running game has PimaxMagic4All's "invert_y_axis" on (the app's "Flip vertical")
     global _pm4a_flipped
     _pm4a_flipped = bool(flipped)
 
@@ -144,12 +104,7 @@ def set_vertical_flip(flipped: bool) -> None:
 def pm4a_wire_angles(
     lp: float, ly: float, rp: float, ry: float, yaw_bias_tan: float | None = None, up_bias_tan: float | None = None
 ) -> list[float]:
-    """The four angles to put on port 9020 so that PimaxMagic4All ends up with this gaze.
-
-    PimaxMagic4All averages the two eyes into one direction and hands that direction's
-    x and y to the foveation code, which reads them as tangents of the gaze angle. They
-    are sines, so the sharp region falls short as the eyes leave the centre (3 degrees
-    at 30). Send angles whose sines are the tangents we mean, plus the headset shifts."""
+    # The four angles to put on port 9020 so that PimaxMagic4All ends up with this gaze
     bias = _pm4a_yaw_bias_tan if yaw_bias_tan is None else yaw_bias_tan
     if up_bias_tan is None:
         up_bias_tan = -PM4A_FLIP_OFFSET_TAN if _pm4a_flipped else _pm4a_up_bias_tan
@@ -158,10 +113,7 @@ def pm4a_wire_angles(
     if z > -0.05:
         return [lp, ly, rp, ry]  # not looking forward: nothing sensible to convert
     tan_x, tan_y = x / -z + bias, y / -z + up_bias_tan
-    # PimaxMagic4All decodes (pitch, yaw) into a unit vector's (x, y), which must
-    # stay inside the unit disk (x^2 + y^2 <= 1). Clamping y first shrinks cos(up)
-    # and collapses x toward centre in the upper corners; scale radially instead
-    # so the gaze direction is preserved at the boundary.
+    # PimaxMagic4All decodes into a unit vector's, which must stay inside the unit disk
     radius = math.hypot(tan_x, tan_y)
     if radius > 0.97:
         scale = 0.97 / radius
@@ -187,14 +139,12 @@ class FoveationGazeSender:
         self.data = UnifiedTrackingData()
         self.mutex = _NamedMutex(FOVEATION_MUTEX)
         self.shm = GazeSharedMemory()
-        # Per-eye state for the shared memory block. GazeEye.flags also says
-        # whether that eye has a usable gaze sample, so a closed or not-yet-seen
-        # eye borrows the other eye's gaze on UDP instead of pulling to centre.
+        # Per-eye state for the shared memory block
         self._eyes = {EyeId.LEFT: GazeEye(), EyeId.RIGHT: GazeEye()}
         self._sample_ns: int | None = None
 
     def start(self, config, client) -> None:
-        """``client`` is a SafeOSCClient already pointed at FOVEATION_HOST:FOVEATION_PORT."""
+        # client is a SafeOSCClient already pointed at FOVEATION_HOST:FOVEATION_PORT
         self.client = client
         self.data.gaze_yaw_max_deg = float(config.gui_gaze_yaw_max_deg)
         self.data.gaze_pitch_up_deg = float(config.gui_gaze_pitch_up_deg)
@@ -218,9 +168,7 @@ class FoveationGazeSender:
         state = self._eyes[eye_id]
         state.openness = min(max(openness, 0.0), 1.0)
         state.flags = FLAG_OPENNESS_VALID
-        # Unfiltered calibrated gaze: the foveal region should follow saccades at
-        # once, so none of the smoothing VRChat gets. Filtered gaze only as a
-        # fallback for a tracker without an unfiltered tap.
+        # Unfiltered calibrated gaze: the foveal region should follow saccades at once
         x, y = _finite(getattr(eye_info, "dfr_x", None)), _finite(getattr(eye_info, "dfr_y", None))
         if x is None or y is None:
             x, y = _finite(eye_info.x), _finite(eye_info.y)
@@ -258,13 +206,12 @@ class FoveationGazeSender:
         capture_ts = _finite(getattr(eye_info, "capture_ts", None))
         if capture_ts is not None:
             self._sample_ns = int(capture_ts * 1e9)
-        # Published even mid-blink: readers see the invalid flags right away.
+        # Published even mid-blink: readers see the invalid flags right away
         self.shm.publish(self._eyes[EyeId.LEFT], self._eyes[EyeId.RIGHT], self._sample_ns)
 
         left_ok, right_ok = self._valid(EyeId.LEFT), self._valid(EyeId.RIGHT)
         if not (left_ok or right_ok):
-            # Blink or lost tracking: send nothing. PimaxMagic4All holds the
-            # last gaze briefly, then falls back to fixed foveation.
+            # Blink or lost tracking: send nothing
             return
         lp, ly = native_pitch_yaw(left if left_ok else right, self.data)
         rp, ry = native_pitch_yaw(right if right_ok else left, self.data)

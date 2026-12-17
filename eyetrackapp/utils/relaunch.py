@@ -1,9 +1,4 @@
-"""Start a fresh copy of the app, for Clear settings.
-
-The running app keeps references to its settings objects in every module, so
-defaults can't be swapped in place: it starts a new copy and exits. The new
-copy is passed RELAUNCH_ARG and waits for the old one to free the
-single-instance lock (see eyetrackapp.main)."""
+# Start a fresh copy of the app, for Clear settings
 
 import logging
 import os
@@ -15,10 +10,9 @@ import time
 logger = logging.getLogger(__name__)
 
 RELAUNCH_ARG = "--relaunch"
-# Added by Clear settings: the new copy starts on blank settings (no cameras)
-# and opens the setup wizard, even if a settings file could not be deleted.
+# Added by Clear settings: the new copy starts on blank settings and opens the setup wizard
 CLEARED_ARG = "--settings-cleared"
-# The old copy's shutdown watchdog ends it within 8 s; leave room on top.
+# The old copy's shutdown watchdog ends it within 8 s; leave room on top
 LOCK_WAIT_S = 20.0
 
 
@@ -33,9 +27,9 @@ def relaunch_args(extra_args=()) -> list[str]:
 
 
 def spawn(extra_args=()) -> bool:
-    """Start the new copy, detached from this one. False if it could not start."""
+    # Start the new copy, detached from this one
     env = dict(os.environ)
-    # A frozen (PyInstaller) child must unpack/set up as a new app, not reuse ours.
+    # A frozen (PyInstaller) child must unpack/set up as a new app, not reuse ours
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     kwargs = {"cwd": os.getcwd(), "env": env, "close_fds": True}
     if os.name == "nt":
@@ -57,7 +51,7 @@ def spawn(extra_args=()) -> bool:
 
 
 def acquire_after_relaunch(acquire, timeout_s: float = LOCK_WAIT_S) -> bool:
-    """acquire() until the copy that started us has exited, or the time runs out."""
+    # acquire() until the copy that started us has exited, or the time runs out
     deadline = time.monotonic() + timeout_s
     while True:
         if acquire():
@@ -68,9 +62,7 @@ def acquire_after_relaunch(acquire, timeout_s: float = LOCK_WAIT_S) -> bool:
 
 
 def restart_app(widget, extra_args=()) -> None:
-    """Start a new copy, then close this one through the main window's shutdown
-    (AppUI.shutdown, bound to WM_DELETE_WINDOW): it stops the camera threads and
-    OSC and ends with os._exit(0). sys.exit() would hang on those threads."""
+    # Start a new copy, then close this one through the main window's shutdown
     if spawn(extra_args):
         logger.info("Restarting EyeTrackVR")
     root = None

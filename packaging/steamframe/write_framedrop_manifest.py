@@ -1,12 +1,6 @@
-"""Write the FrameDrop install manifest for a Steam Frame release zip.
-
-Usage: python write_framedrop_manifest.py --zip <path> --url <zip-url>
-                                          --out <manifest-path> --manifest-url <url>
-
-FrameDrop (https://framedropvr.com/docs) reads a framedrop.install/v1 manifest,
-downloads each file, unpacks zips and installs them to the paired headset.
-Prints the "Install with FrameDrop" link for the manifest's hosted URL.
-"""
+# Write the FrameDrop install manifest for a Steam Frame release zip
+# FrameDrop (https://framedropvr.com/docs) reads a framedrop.install/v1 manifest, downloads each file, unpacks zips
+# and installs them to the paired headset.
 
 from __future__ import annotations
 

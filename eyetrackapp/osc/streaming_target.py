@@ -1,22 +1,4 @@
-"""The ``auto`` OSC address: on a Steam Frame, send to the PC being streamed to.
-
-The app runs on the headset while VRChat runs on the PC that Steam Link streams
-from, so 127.0.0.1 reaches nothing. Steam on the headset already knows that PC:
-
-1. Steam Link VR (``logs/vrlink.txt``) logs each session's link. After "Starting
-   session", every candidate link logs ``SetPeer <local> -> <peer>`` and the one
-   in use logs ``AddAndInitLinkTransfer <local> / PEERED: true``. A session is
-   live until its output stream goes "unconnected". Seen links: the USB cable
-   (10.86.200.234), the headset's own hotspot (10.35.78.x) and Wi-Fi.
-2. Steam remote play (``logs/remote_connections.txt``) logs the PC's discovery
-   broadcasts: ``Received broadcast message from client <id> (...): <ip>:27036``.
-   These come and go with the PC, not with a stream, so they rank second.
-3. VRChat answers OSCQuery (``_oscjson._tcp``) over mDNS. Its records say
-   127.0.0.1, but the reply comes from the PC, so its source address is used.
-
-With none of these, ``auto`` sends to 127.0.0.1. Typing an address in the OSC
-address field overrides all of it (127.0.0.1 for VRChat running on the headset).
-"""
+# The auto OSC address: on a Steam Frame, send to the PC being streamed to
 
 from __future__ import annotations
 
@@ -66,7 +48,7 @@ def _tail(path: str) -> str:
 
 
 def vrlink_peer(text: str) -> str | None:
-    """The PC of the newest Steam Link VR session, if that session is still live."""
+    # The PC of the newest Steam Link VR session, if that session is still live
     starts = [m.end() for m in _SESSION_START.finditer(text)]
     if not starts:
         return None
@@ -83,7 +65,7 @@ def vrlink_peer(text: str) -> str | None:
 
 
 def remote_play_peer(text: str) -> str | None:
-    """The address the paired PC broadcast most recently."""
+    # The address the paired PC broadcast most recently
     for ip in reversed(_BROADCAST.findall(text)):
         if _usable(ip):
             return ip
@@ -101,7 +83,7 @@ def _own_addresses() -> set[str]:
 
 
 def mdns_vrchat_host(timeout: float = 1.5, instance_prefix: str = "VRChat-Client") -> str | None:
-    """The address VRChat's OSCQuery mDNS answer came from, if another machine."""
+    # The address VRChat's OSCQuery mDNS answer came from, if another machine
     own = _own_addresses()
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -143,7 +125,7 @@ def mdns_vrchat_host(timeout: float = 1.5, instance_prefix: str = "VRChat-Client
 
 
 def resolve(logs_dir: str = STEAM_LOGS, use_mdns: bool = True) -> tuple[str, str]:
-    """``(address, source)`` for the ``auto`` OSC target."""
+    # (address, source) for the auto OSC target
     peer = vrlink_peer(_tail(os.path.join(logs_dir, "vrlink.txt")))
     if peer:
         return peer, "Steam Link VR session"

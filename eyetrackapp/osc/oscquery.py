@@ -1,14 +1,4 @@
-"""OSCQuery advertising for the OSC receiver, standard library only.
-
-VRChat (2023.3.1+) finds OSC apps over mDNS (``_oscjson._tcp`` for the HTTP
-OSCQuery server, ``_osc._udp`` for the OSC port), reads their OSCQuery tree
-and then sends ``/avatar/*`` traffic to the advertised UDP port. The receiver
-can therefore bind any free port instead of a fixed one such as 9001, so it
-coexists with VRCFaceTracking and other OSC apps.
-
-Like VRCFaceTracking we answer mDNS ourselves rather than depend on an LGPL
-zeroconf library. We only ever advertise 127.0.0.1: VRChat on the same PC.
-"""
+# OSCQuery advertising for the OSC receiver, standard library only
 
 from __future__ import annotations
 
@@ -52,7 +42,7 @@ def encode_name(name: str) -> bytes:
 
 
 def decode_name(data: bytes, offset: int) -> tuple[str, int]:
-    """Decode a possibly compressed DNS name. Returns (name, next_offset)."""
+    # Decode a possibly compressed DNS name
     labels, jumps, end = [], 0, None
     while True:
         length = data[offset]
@@ -71,7 +61,7 @@ def decode_name(data: bytes, offset: int) -> tuple[str, int]:
 
 
 def parse_query(packet: bytes) -> tuple[int, list[tuple[str, int, bool]]] | None:
-    """(id, [(lower-case name, qtype, wants unicast)]) for a query; None otherwise."""
+    # (id, [(lower-case name, qtype, wants unicast)]) for a query; None otherwise
     if len(packet) < 12:
         return None
     try:
@@ -102,8 +92,7 @@ def build_packet(
 
 
 class MDNSResponder:
-    """Answers mDNS queries for our OSCQuery services; announces on start and
-    says goodbye (TTL 0) on stop so VRChat drops us promptly."""
+    # Answers mDNS queries for our OSCQuery services
 
     def __init__(self, instance: str, services: dict[str, int]):
         self.instance = instance
@@ -139,7 +128,7 @@ class MDNSResponder:
         return records + [self._a(ttl)]
 
     def answer(self, questions: list[tuple[str, int, bool]], ttl: int = SHARED_TTL):
-        """Records answering ``questions``: (answers, additionals, answered question keys)."""
+        # Records answering questions: (answers, additionals, answered question keys)
         answers, additionals, keys = [], [], []
         instances = {self.full_name(service).lower(): service for service in self.services}
 
@@ -168,14 +157,14 @@ class MDNSResponder:
             else:
                 continue
             keys.append((name, qtype))
-        # Additionals that also answer the question would be sent twice.
+        # Additionals that also answer the question would be sent twice
         additionals = [rec for rec in additionals if rec not in answers]
         return answers, additionals, keys
 
     # Socket I/O ---------------------------------------------------------
     @staticmethod
     def _candidate_interfaces() -> list[str]:
-        # Shared with pyVRCFT's VRChat lookup, which must listen where we answer.
+        # Shared with pyVRCFT's VRChat lookup, which must listen where we answer
         return candidate_interfaces()
 
     def start(self) -> None:
@@ -231,8 +220,7 @@ class MDNSResponder:
                 continue
 
     def _run(self) -> None:
-        # RFC 6762 §8.3: announce twice, a second apart, so a VRChat that is
-        # already running sees us without having to ask again.
+        # RFC 6762 §8.3: announce twice, a second apart
         announce_at = [time.monotonic(), time.monotonic() + 1.0]
         while self._running.is_set():
             if announce_at and time.monotonic() >= announce_at[0]:
@@ -255,7 +243,7 @@ class MDNSResponder:
             return
         qid, questions = parsed
         if port != MDNS_PORT:
-            # Legacy one-shot querier (RFC 6762 §6.7): echo the ID and questions, unicast back.
+            # Legacy one-shot querier (RFC 6762 §6.7): echo the ID and questions, unicast back
             ours = [q for q in questions if self.answer([q])[2]]
             answers, additionals, _ = self.answer(ours, ttl=LEGACY_TTL)
             if answers:
@@ -278,7 +266,7 @@ class MDNSResponder:
 
 
 def build_tree(endpoints: dict[str, tuple[str, int, str]]) -> tuple[dict, dict[str, dict]]:
-    """OSCQuery tree for {full_path: (TYPE, ACCESS, DESCRIPTION)}: (root, path -> node)."""
+    # OSCQuery tree for {full_path: (TYPE, ACCESS, DESCRIPTION)}: (root, path -> node)
     root = {"FULL_PATH": "/", "ACCESS": 0, "CONTENTS": {}}
     index = {"/": root}
     for full_path, (osc_type, access, description) in sorted(endpoints.items()):
@@ -330,10 +318,10 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class OSCQueryAdvertiser:
-    """Serves the OSCQuery tree on loopback and advertises it with mDNS."""
+    # Serves the OSCQuery tree on loopback and advertises it with mDNS
 
     def __init__(self, app_name: str = "EyeTrackVR"):
-        # Unique per run, like VRCFaceTracking, so a restart is a new service to VRChat.
+        # Unique per run, like VRCFaceTracking, so a restart is a new service to VRChat
         suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
         self.instance = f"{app_name}-{suffix}"
         self.osc_port = 0
@@ -347,7 +335,7 @@ class OSCQueryAdvertiser:
 
     @property
     def discovered(self) -> bool:
-        """True once anything (normally VRChat) has fetched our OSCQuery data."""
+        # True once anything (normally VRChat) has fetched our OSCQuery data
         return self._seen.is_set()
 
     def mark_seen(self) -> None:
@@ -371,7 +359,10 @@ class OSCQueryAdvertiser:
         self._http.daemon_threads = True
         self._http.advertiser = self
         self.http_port = self._http.server_address[1]
-        self._http_thread = threading.Thread(target=self._http.serve_forever, daemon=True, name="oscquery-http")
+        # A short poll: shutdown() waits one out
+        self._http_thread = threading.Thread(
+            target=self._http.serve_forever, args=(0.05,), daemon=True, name="oscquery-http"
+        )
         self._http_thread.start()
         try:
             self._responder = MDNSResponder(self.instance, {OSCJSON_SERVICE: self.http_port, OSC_SERVICE: osc_port})

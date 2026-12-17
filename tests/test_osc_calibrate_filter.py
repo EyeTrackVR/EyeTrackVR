@@ -1,6 +1,4 @@
-"""cal_osc, the classical trackers' calibrated output: a calibration run, a
-stop without samples (Recenter Eyes), the recenter delay, and frames without a
-pupil position."""
+# cal_osc, the classical trackers' calibrated output
 
 import time
 from types import SimpleNamespace
@@ -17,7 +15,7 @@ SAVED_AXES = [15.5, 12.3]
 
 @pytest.fixture
 def chimes(monkeypatch):
-    """Every completion chime cal_osc plays."""
+    # Every completion chime cal_osc plays
     played = []
     monkeypatch.setattr(calibration, "PlaySound", lambda *args: played.append(args))
     return played
@@ -43,11 +41,11 @@ def _processor(settings, eye_id=calibration.EyeId.LEFT, **config):
     )
 
 
-# ── calibration runs ─────────────────────────────────────────────────────────
+# -- calibration runs --
 
 
 def test_stopping_a_calibration_without_samples_keeps_the_saved_fit(eyetrack_settings_config, chimes):
-    """Recenter Eyes / Stop Calibration without Start: only the centre moves."""
+    # Recenter Eyes / Stop Calibration without Start: only the centre moves
     proc = _processor(eyetrack_settings_config)
     proc.calibration_start_time = time.time() - 60  # the run has already ended
 
@@ -116,7 +114,7 @@ def test_flip_settings_mirror_this_eyes_output(eyetrack_settings_config):
     assert right_eye[:2] == pytest.approx((plain[0], -plain[1]))  # x flips per eye, y for both
 
 
-# ── recenter ─────────────────────────────────────────────────────────────────
+# -- recenter --
 
 
 @pytest.mark.parametrize("use_overlay", [False, True])
@@ -124,7 +122,7 @@ def test_flip_settings_mirror_this_eyes_output(eyetrack_settings_config):
 def test_recenter_respects_overlay_setting_and_saves_center(
     monkeypatch, eyetrack_settings_config, chimes, use_overlay, eye_id
 ):
-    """The tracking path used when LEAP recenters its pupil coordinates."""
+    # The tracking path used when LEAP recenters its pupil coordinates
     settings = eyetrack_settings_config
     settings.gui_use_overlay_cal = use_overlay
     settings.gui_recenter_eyes = True
@@ -134,7 +132,7 @@ def test_recenter_respects_overlay_setting_and_saves_center(
     now = [10.0]
     monkeypatch.setattr(calibration.time, "perf_counter", lambda: now[0])
 
-    # Frames update the center during the settling delay, then finish once.
+    # Frames update the center during the settling delay, then finish once
     calibration.cal.cal_osc(proc, 110.0, 115.0, 0.0)
     assert overlay_runs == []
     assert proc.saves == []

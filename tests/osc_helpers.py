@@ -1,9 +1,4 @@
-"""Shared helpers for the OSC / pyVRCFT / foveation tests.
-
-Plain functions and context managers rather than fixtures, so test modules can
-import them without fixture-shadowing lint noise. Every socket here is on
-127.0.0.1 and bound to port 0.
-"""
+# Shared helpers for the OSC / pyVRCFT / foveation tests
 
 from __future__ import annotations
 
@@ -27,7 +22,7 @@ LOCALHOST = "127.0.0.1"
 
 
 def wait_for(predicate, timeout: float = 3.0, interval: float = 0.005) -> bool:
-    """Poll ``predicate`` until it is true or ``timeout`` passes; its last value."""
+    # Poll predicate until it is true or timeout passes; its last value
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -37,7 +32,7 @@ def wait_for(predicate, timeout: float = 3.0, interval: float = 0.005) -> bool:
 
 
 def wait_until_sent(msg_queue: Queue, timeout: float = 5.0) -> None:
-    """Block until the OSC sender thread has handled every queued message."""
+    # Block until the OSC sender thread has handled every queued message
     assert wait_for(lambda: msg_queue.unfinished_tasks == 0, timeout), "sender stopped consuming the queue"
 
 
@@ -54,7 +49,7 @@ def eye_msg(eye_id=0, **kw) -> OSCMessage:
 
 
 def set_output_mode(settings, mode: str) -> None:
-    """Select exactly one VRChat output mode: v1, v2, native or pyvrcft."""
+    # Select exactly one VRChat output mode: v1, v2, native or pyvrcft
     settings.gui_osc_vrcft_v1 = mode == "v1"
     settings.gui_osc_vrcft_v2 = mode == "v2"
     settings.gui_vrc_native = mode == "native"
@@ -62,28 +57,19 @@ def set_output_mode(settings, mode: str) -> None:
 
 
 def use_free_ports(settings) -> None:
-    """Point every fixed port in the settings at a free one (conftest uses 8889 /
-    9001), so a real client never sends to, or binds, a port another app uses."""
+    # Point every fixed port in the settings at a free one, so a real client never sends to
     settings.gui_osc_port = free_udp_port()
     settings.gui_osc_receiver_port = free_udp_port()
     settings.gui_VRCFTModulePort = free_udp_port()
 
 
 def collect_stray_garbage() -> None:
-    """Collect garbage left by earlier test modules, on the main thread.
-
-    Tk tests elsewhere in the suite leave tkinter.Tk objects in reference cycles.
-    Whichever thread next triggers a full collection finalises them, and a Tk
-    finalised off the main thread aborts the whole process (Tcl_Panic in
-    Tcl_AsyncDelete, SIGTRAP on macOS). These modules start socket and sender
-    threads, so they clear that garbage first."""
+    # Collect garbage left by earlier test modules, on the main thread
     gc.collect()
 
 
 def isolate_gaze_outputs(monkeypatch, tmp_path) -> None:
-    """Foveation gaze is on by default, so any started OSCManager publishes gaze.
-    Keep it off the real shared memory block, Windows mutex and UDP port 9020
-    that a running EyeTrackVR / PimaxMagic4All use."""
+    # Foveation gaze is on by default, so any started OSCManager publishes gaze
     from osc import foveation_gaze_sender, gaze_shared_memory
     from osc import osc as osc_module
 
@@ -95,8 +81,7 @@ def isolate_gaze_outputs(monkeypatch, tmp_path) -> None:
 
 
 def no_pyvrcft_discovery(monkeypatch) -> None:
-    """A started pyVRCFT client must not run a real mDNS query (3 s, not joined on
-    stop) or read this machine's VRChat avatar folder."""
+    # A started pyVRCFT client must not run a real mDNS query or read this machine's VRChat avatar folder
     from pyvrcft import client as pyclient
 
     monkeypatch.setattr(pyclient.mdns, "discover_vrchat_oscquery", lambda timeout=3.0, **_: None)
@@ -104,7 +89,7 @@ def no_pyvrcft_discovery(monkeypatch) -> None:
 
 
 def no_multicast(monkeypatch) -> None:
-    """OSCQuery receivers advertise without binding the shared mDNS port."""
+    # OSCQuery receivers advertise without binding the shared mDNS port
     from osc.oscquery import MDNSResponder
 
     monkeypatch.setattr(MDNSResponder, "start", lambda self: None)
@@ -112,8 +97,7 @@ def no_multicast(monkeypatch) -> None:
 
 
 def fast_server_shutdown(monkeypatch) -> None:
-    """socketserver's serve_forever polls for shutdown every 0.5 s, so every OSC
-    receiver / OSCQuery HTTP stop costs up to that much. Poll faster in tests."""
+    # socketserver's serve_forever polls for shutdown every 0.5 s
     import socketserver
 
     real = socketserver.BaseServer.serve_forever
@@ -122,9 +106,7 @@ def fast_server_shutdown(monkeypatch) -> None:
 
 @contextlib.contextmanager
 def running_manager(config, *, mock_udp: bool = True):
-    """A started OSCManager fed through its queue; always shut down on exit.
-    Yields (manager, msg_queue). With mock_udp, VRChat / module / foveation
-    clients record into SimpleUDPClientMock.messages instead of sending."""
+    # A started OSCManager fed through its queue; always shut down on exit
     msg_queue = Queue()
     patch = mock.patch("osc.osc.udp_client.SimpleUDPClient", SimpleUDPClientMock) if mock_udp else None
     if patch is not None:
@@ -140,7 +122,7 @@ def running_manager(config, *, mock_udp: bool = True):
 
 
 def run_messages(config, messages):
-    """Feed messages through a mocked-UDP OSCManager and shut it down; the manager."""
+    # Feed messages through a mocked-UDP OSCManager and shut it down; the manager
     with running_manager(config) as (manager, msg_queue):
         for message in messages:
             msg_queue.put(message)
@@ -151,7 +133,7 @@ def run_messages(config, messages):
 
 @contextlib.contextmanager
 def udp_listener(timeout: float = 0.2):
-    """A local UDP socket standing in for VRChat's OSC input."""
+    # A local UDP socket standing in for VRChat's OSC input
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.bind((LOCALHOST, 0))
@@ -162,7 +144,7 @@ def udp_listener(timeout: float = 0.2):
 
 
 def drain(sock, settle: float = 0.3) -> list:
-    """Every (address, args) received on sock until it stays quiet for ``settle``."""
+    # Every (address, args) received on sock until it stays quiet for settle
     out = []
     deadline = time.monotonic() + settle
     while time.monotonic() < deadline:
@@ -176,8 +158,7 @@ def drain(sock, settle: float = 0.3) -> list:
 
 
 def receive_until(sock, done, timeout: float = 3.0) -> list:
-    """(address, args) received on sock until ``done(received)`` holds; for senders
-    that send from their own thread, where a fixed quiet window would race them."""
+    # received on sock until done holds; for senders that send from their own thread
     out = []
     deadline = time.monotonic() + timeout
     while not done(out) and time.monotonic() < deadline:
@@ -191,8 +172,7 @@ def receive_until(sock, done, timeout: float = 3.0) -> list:
 
 
 def wire(client) -> dict:
-    """address -> args of what a pyVRCFT client's next send tick puts on the wire.
-    Each bundle is parsed on its own: joined bundles parse as the first only."""
+    # address -> args of what a pyVRCFT client's next send tick puts on the wire
     return {a: v for bundle in pyosc.pack_bundles(client._collect_messages()) for a, v in pyosc.parse(bundle)}
 
 
@@ -216,9 +196,7 @@ class _OSCQueryHandler(BaseHTTPRequestHandler):
 
 @contextlib.contextmanager
 def vrchat_oscquery(body):
-    """A loopback HTTP server standing in for VRChat's OSCQuery: GET anything
-    returns ``body`` (a JSON-able tree, a raw string, or None for 404). Yields
-    the server; set ``server.body`` to change the answer, read ``server.requests``."""
+    # A loopback HTTP server standing in for VRChat's OSCQuery: GET anything returns body
     server = ThreadingHTTPServer((LOCALHOST, 0), _OSCQueryHandler)
     server.daemon_threads = True
     server.body = body
@@ -234,8 +212,7 @@ def vrchat_oscquery(body):
 
 
 def avatar_tree(avatar_id="avtr_x", params=None, full_face=None) -> dict:
-    """VRChat's GET /avatar tree: the current id, optional full-face flag and
-    {name: OSC type tag} parameters under /avatar/parameters."""
+    # VRChat's GET /avatar tree: the current id, optional full-face flag and {name
     contents = {
         "change": {"FULL_PATH": "/avatar/change", "TYPE": "s", "VALUE": [avatar_id]},
         "parameters": {

@@ -39,18 +39,17 @@ class BlinkAlgoSettingsValidationModel(BaseValidationModel):
         return finite_float(v)
 
 
-# Canvas geometry for the threshold visualizer.
+# Canvas geometry for the threshold visualizer
 _VIZ_W = 280
 _BAR_BOTTOM = 24
 _TICK_FONT = ("Segoe UI", 8)
 _VIZ_PAD = 4
-# Draggable range: extends beyond the 0–1 output clip so thresholds can be
-# pushed into the overshoot region when needed (e.g. forcing always-open).
+# Draggable range: extends beyond the 0–1 output clip
 _VIZ_RANGE_MIN = -0.3
 _VIZ_RANGE_MAX = 1.3
-# Min gap between close and widen so the remap range never collapses to 0.
+# Min gap between close and widen so the remap range never collapses to 0
 _VIZ_MIN_GAP = 0.02
-# EyeId int values used by eye_processor when publishing raw lid samples.
+# EyeId int values used by eye_processor when publishing raw lid samples
 _EYE_ID_RIGHT = 0
 _EYE_ID_LEFT = 1
 
@@ -59,12 +58,11 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
     def __init__(self, config, widget_id, **kwargs):
         super().__init__(config=config, widget_id=widget_id, **kwargs)
         self.validation_model = BlinkAlgoSettingsValidationModel
-        # The settings widget passes the full EyeTrackConfig as `settings`;
-        # we need it to bump per-eye recalibration counters from the Redo button.
+        # The settings widget passes the full EyeTrackConfig as `settings`
         self._main_config = kwargs.get("settings")
 
         self.gui_NEXT_lid = f"-NEXTLID{widget_id}-"
-        # Set in build_advanced; the settings widget hides it under NEXT and LEAP.
+        # Set in build_advanced; the settings widget hides it under NEXT and LEAP
         self.next_lid_checkbox = None
         self.calibration_duration = f"-CALIBRATIONDURATION{widget_id}-"
         self.leap_lid_close_threshold_left = f"-LEAPLIDCLOSELEFT{widget_id}-"
@@ -74,17 +72,16 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         self.leap_lid_min_calibration_span = f"-LEAPLIDMINCALSPAN{widget_id}-"
         self.leap_calibration_duration = f"-LEAPCALIBRATION{widget_id}-"
 
-        # Tracks the marker currently being dragged: (canvas, "close" | "widen").
+        # Tracks the marker currently being dragged: (canvas, "close" | "widen")
         self._viz_drag = None
-        # Per-canvas state polled by _tick_viz to redraw + update readouts.
-        # Items: (canvas, eye_id, close_var, widen_var, readout_label).
+        # Per-canvas state polled by _tick_viz to redraw + update readouts
         self._viz = []
         self._viz_items = {}
         self._viz_after_id = None
         self._manual_threshold_vars = ()
 
     def _build_threshold_entry(self, parent, var, step=0.05):
-        """Entry field with - / + bump buttons matching slider control styling."""
+        # Entry field with - / + bump buttons matching slider control styling
         frame = ttk.Frame(parent)
 
         def bump(delta):
@@ -122,10 +119,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             return default
 
     def _build_viz_canvas(self, parent, eye_id, close_var, widen_var):
-        """Compact horizontal bar showing close/widen markers + live raw lid.
-        Markers are click-draggable: pressing near a marker grabs it; motion
-        updates the underlying StringVar in real time. A polling tick (~12 Hz)
-        keeps the live ▼ indicator and numeric readout fresh."""
+        # Compact horizontal bar showing close/widen markers + live raw lid
         wrap = ttk.Frame(parent)
         canvas = tk.Canvas(
             wrap,
@@ -176,11 +170,11 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             "zone_wide": canvas.create_rectangle(0, 0, 0, 0, fill=color("wide_zone"), outline=""),
         }
 
-        # Overshoot overlays: distinct dark tint over the regions outside 0–1.
+        # Overshoot overlays: distinct dark tint over the regions outside 0–1
         canvas.create_rectangle(inner_left, bar_top, x_zero, bar_bot, fill=color("off_scale"), outline="")
         canvas.create_rectangle(x_one, bar_top, inner_right, bar_bot, fill=color("off_scale"), outline="")
 
-        # Boundary lines and labels at 0.0 and 1.0.
+        # Boundary lines and labels at 0.0 and 1.0
         for bx, lbl in ((x_zero, "0"), (x_one, "1")):
             canvas.create_line(bx, bar_top, bx, bar_bot + 2, fill=color("muted"), width=1)
             canvas.create_text(
@@ -192,13 +186,13 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
                 anchor="n",
             )
 
-        # Threshold markers with grab-handle nubs, drawn on top of all zones.
+        # Threshold markers with grab-handle nubs, drawn on top of all zones
         ids["close_line"] = canvas.create_line(0, 0, 0, 0, fill=color("blink_point"), width=3)
         ids["close_nub"] = canvas.create_rectangle(0, 0, 0, 0, fill=color("blink_point"), outline="")
         ids["widen_line"] = canvas.create_line(0, 0, 0, 0, fill=color("wide_point"), width=3)
         ids["widen_nub"] = canvas.create_rectangle(0, 0, 0, 0, fill=color("wide_point"), outline="")
 
-        # Live raw lid indicator (yellow ▼ on top + thin vertical guide).
+        # Live raw lid indicator (yellow ▼ on top + thin vertical guide)
         ids["live_marker"] = canvas.create_polygon(0, 0, 0, 0, 0, 0, fill=color("live"), outline="", state="hidden")
         ids["live_line"] = canvas.create_line(0, 0, 0, 0, fill=color("live"), width=1, state="hidden")
         return {"ids": ids, "key": None, "live_shown": False}
@@ -300,7 +294,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             self._viz_drag = None
 
     def _build_eye_column(self, parent, label, eye_id, close_var, widen_var):
-        """One eye's column: heading + the two threshold rows + visualizer."""
+        # One eye's column: heading + the two threshold rows + visualizer
         col = ttk.Frame(parent)
         ttk.Label(col, text=label, font=("Segoe UI", 9, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
@@ -319,12 +313,9 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         return col
 
     def build(self, parent):
-        # The NEXT Lid toggle and Manual Eyelid Tuning live on the Advanced page
-        # (see build_advanced). The settings widget builds it eagerly, so
-        # validation finds their tk vars whether or not the page has been opened.
+        # The NEXT Lid toggle and Manual Eyelid Tuning live on the Advanced page (see build_advanced)
 
-        # Build manual threshold variables eagerly so validation and live model
-        # updates work whether or not the Advanced page has been opened.
+        # Build manual threshold variables eagerly
         left_close = tk.StringVar(value=f"{float(self.config.leap_lid_close_threshold_left):.2f}")
         left_widen = tk.StringVar(value=f"{float(self.config.leap_lid_widen_threshold_left):.2f}")
         right_close = tk.StringVar(value=f"{float(self.config.leap_lid_close_threshold_right):.2f}")
@@ -368,10 +359,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             _live_float(self.config, "leap_lid_widen_threshold_right", right_widen),
         )
 
-        # Row 3: the Redo button lives where the calibration entries used to.
-        # Calibration duration + min blink size now live under Advanced; the
-        # tk vars are created here so they exist for the validation model
-        # whether or not the user has expanded the Advanced section.
+        # Row 3: the Redo button lives where the calibration entries used to
         self._eyelid_duration_var = tk.StringVar(value=str(self.config.calibration_duration))
         self.tk_vars[self.leap_calibration_duration] = self._eyelid_duration_var
         self.tk_vars[self.calibration_duration] = self._eyelid_duration_var
@@ -399,8 +387,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         right_widen.set(f"{DEFAULT_LID_WIDEN_THRESHOLD:.2f}")
 
     def build_advanced(self, parent):
-        # Row 0: eyelids from the NEXT model for the pupil trackers. Built eagerly
-        # (page shown or not) so its tk var exists for validation.
+        # Row 0: eyelids from the NEXT model for the pupil trackers
         next_lid_var = tk.BooleanVar(value=bool(self.config.gui_NEXT_lid))
         self.tk_vars[self.gui_NEXT_lid] = next_lid_var
         self.next_lid_checkbox = ttk.Checkbutton(parent, text=tr("algo_blink.next_lid"), variable=next_lid_var)
@@ -430,7 +417,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         self._build_manual_tuning(parent, row=4)
 
     def _build_manual_tuning(self, parent, row):
-        """Manual eyelid thresholds, per eye, on the Advanced page."""
+        # Manual eyelid thresholds, per eye, on the Advanced page
         left_close, left_widen, right_close, right_widen = self._manual_threshold_vars
         ttk.Label(parent, text=tr("algo_blink.manual_tuning"), style="Section.TLabel").grid(
             row=row, column=0, columnspan=3, sticky="w", padx=8, pady=(10, 2)
@@ -439,7 +426,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
         manual.grid(row=row + 1, column=0, columnspan=3, sticky="ew")
         manual.columnconfigure((0, 2), weight=1, uniform="eye")
 
-        # Hint text applies to both eye columns below.
+        # Hint text applies to both eye columns below
         ttk.Label(
             manual,
             text=tr("algo_blink.hint"),
@@ -459,15 +446,11 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             command=self._reset_manual_eyelid_tuning,
         ).grid(row=2, column=0, columnspan=3, sticky="w", padx=8, pady=(6, 2))
 
-        # Kick off polling now that all canvases exist.
+        # Kick off polling now that all canvases exist
         self._tick_viz()
 
     def _on_redo_eyelid_calib(self):
-        """Bump every eye's recalibration sequence so LEAP_C resets its
-        sampling window on the next frame. We bump all three (left/right/bsb2e)
-        because the per-eye instance that's actually running depends on the
-        current capture mode, and missing one would leave a stale calibration
-        in place if the user switches modes later."""
+        # Bump every eye's recalibration sequence so LEAP_C resets its sampling window on the next frame
         cfg = self._main_config
         if cfg is None:
             return
@@ -490,7 +473,7 @@ class BlinkAlgoSettingsModule(BaseSettingsModule):
             self._flash_redo_button()
 
     def _flash_redo_button(self):
-        """Briefly swap the button label so the click registers visually."""
+        # Briefly swap the button label so the click registers visually
         btn = getattr(self, "_redo_button", None)
         if btn is None:
             return

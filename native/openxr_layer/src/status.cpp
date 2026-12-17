@@ -54,7 +54,7 @@ namespace etvr_status {
         }
 #endif
 
-        // The status folder, created if needed; "" when there is none (then nothing is written).
+        // The status folder, created if needed; "" when there is none (then nothing is written)
         std::string statusDir() {
             if (const char* overridden = std::getenv("ETVR_XR_STATUS_DIR"); overridden && *overridden)
                 return overridden;
@@ -73,7 +73,7 @@ namespace etvr_status {
             const std::string dir = "/dev/shm/eyetrackvr_openxr_apps_" + std::to_string(getuid());
             if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
                 return {};
-            // Only our own real folder: /dev/shm is shared by every user.
+            // Only our own real folder: /dev/shm is shared by every user
             struct stat st {};
             if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid())
                 return {};
@@ -114,8 +114,7 @@ namespace etvr_status {
 #endif
         }
 
-        // Heap allocated and never freed: a static std::thread still running at process exit
-        // (an app that never destroys its instance) would call std::terminate.
+        // Heap allocated and never freed
         struct Writer {
             std::mutex lifecycle;
             std::mutex mutex;
@@ -132,7 +131,7 @@ namespace etvr_status {
                 std::unique_lock lock(mutex);
                 for (;;) {
                     wake.wait(lock, [&] { return stop || !pending.empty(); });
-                    // Let bursts settle: a throwaway instance (QVF's probe) is gone before this.
+                    // Let bursts settle: a throwaway instance (QVF's probe) is gone before this
                     if (!stop)
                         wake.wait_for(lock, kCoalesce, [&] { return stop; });
                     auto batch = std::move(pending);
@@ -211,7 +210,7 @@ namespace etvr_status {
             finished = std::move(w.thread);
         }
         w.wake.notify_all();
-        // Before the loader unloads this library: removals still queued are written first.
+        // Before the loader unloads this library: removals still queued are written first
         if (finished.joinable())
             finished.join();
     }

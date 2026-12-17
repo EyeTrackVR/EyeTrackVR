@@ -17,11 +17,7 @@ LOG_NAME_PREFIX = "eyetrackapp"
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
 
-# Libraries that log through loggers of their own and are far too chatty below
-# this level for a size-capped log: comtypes writes dozens of DEBUG lines per
-# DirectShow enumeration (one per COM interface Release), numba thousands per
-# compiled function, PIL one per image chunk, matplotlib its font search, and
-# urllib3 one per request, with the URL.
+# Libraries that log through loggers of their own and are far too chatty below this level for a size-capped log
 _LIBRARY_LOG_LEVELS = {
     "comtypes": logging.WARNING,
     "numba": logging.WARNING,
@@ -34,15 +30,7 @@ _current_log_path: Path | None = None
 
 
 class RootLoggerNoiseFilter(logging.Filter):
-    """Keeps DEBUG / INFO records logged straight on the root logger out of a handler.
-
-    Every EyeTrackVR module logs through a named logger (``logging.getLogger(__name__)``);
-    only libraries call ``logging.debug(...)`` on the root, and those can't be capped by
-    logger name. python-osc's dispatcher did it once per received OSC message ("No handler
-    matched but default handler present, added it."): about 1 MB of log every few minutes
-    with VRChat running, which rotated everything useful out of the file. The root logger
-    itself has to stay at DEBUG, because every named logger inherits its level.
-    Warnings and errors on the root still pass (the unhandled-exception hooks log there)."""
+    # Keeps DEBUG / INFO records logged straight on the root logger out of a handler
 
     def filter(self, record: logging.LogRecord) -> bool:
         return record.name != "root" or record.levelno >= logging.WARNING
@@ -82,7 +70,7 @@ def _prune_old_logs(log_dir: Path) -> None:
     dated.sort(key=lambda item: item[0], reverse=True)
     logs = [path for _mtime, path in dated]
     for old_log in logs[LOG_RETENTION_COUNT:]:
-        # Also drop the session's rotated siblings (<name>.log.1 ...).
+        # Also drop the session's rotated siblings (<name>.log.1 ...)
         for path in [old_log, *log_dir.glob(f"{old_log.name}.*")]:
             try:
                 path.unlink()
@@ -112,8 +100,7 @@ def _install_exception_hooks(logger: logging.Logger) -> None:
 
 
 def _has_usable_console_stream() -> bool:
-    """False when PyInstaller windowed builds leave sys.stderr/stdout as None,
-    which would crash StreamHandler on every emit."""
+    # False when PyInstaller windowed builds leave sys.stderr/stdout as None
     stream = sys.stderr or sys.stdout
     if stream is None:
         return False
@@ -166,8 +153,7 @@ def setup_logging(app_name: str = "EyeTrackApp") -> Path:
 
     _current_log_path = log_path
     logging.getLogger(__name__).info("%s logging to %s", app_name, log_path)
-    # The user data folder (and any settings migration) is resolved at import,
-    # before this handler existed.
+    # The user data folder (and any settings migration) is resolved at import, before this handler existed
     log_startup_messages()
     return log_path
 
@@ -178,8 +164,7 @@ def current_log_path() -> Path | None:
 
 def log_directory() -> Path:
     if os.name == "nt" and getattr(sys, "frozen", False):
-        # The install folder is not user-writable, and os.access() ignores
-        # Windows ACLs, so the probe below can't tell: use the user data home.
+        # The install folder is not user-writable, and os.access ignores Windows ACLs, so the probe below can't tell
         fallback = Path(windows_data_home()) / LOG_DIR_NAME
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback
@@ -190,8 +175,7 @@ def log_directory() -> Path:
             return log_dir
     except OSError:
         pass
-    # App root is read-only (system-installed Linux/macOS build): fall back to
-    # a per-user state dir so logging never silently disables itself.
+    # App root is read-only: fall back to a per-user state dir so logging never silently disables itself
     if os.name == "nt":
         base = Path(windows_data_home()).parent
     elif sys.platform == "darwin":
@@ -204,26 +188,7 @@ def log_directory() -> Path:
 
 
 class TrackingLogger:
-    """Per-frame CSV logger for diagnosing gaze artifacts.
-
-    Activated by dropping a file named ``enable_tracking_log`` in the app
-    root directory or the user data folder.  A new CSV is created in ``logs/`` each time the sentinel
-    is detected.  Delete the sentinel file to stop logging and flush the CSV.
-
-    Columns
-    -------
-    t          - monotonic timestamp (seconds)
-    eye        - L or R
-    cx / cy    - raw pupil-keypoint pixel coords (pre-calibration)
-    cal_x/y    - calibrated output before velocity-falloff
-    out_x/y    - final output after falloff and One-Euro filter
-    snap       - always 0 (snap-hold was removed; column kept for CSV compatibility)
-    hold_f     - always 0 (as above)
-    drift      - always 0.000 (as above)
-    kp_noise   - normalised raw-keypoint noise (rolling 15-frame avg)
-    velocity   - smoothed calibrated-output velocity
-    latch      - which eye the outer-side falloff is currently mirroring
-    """
+    # Per-frame CSV logger for diagnosing gaze artifacts
 
     _instance: "TrackingLogger | None" = None
     _class_lock = threading.Lock()
@@ -258,15 +223,12 @@ class TrackingLogger:
 
     @classmethod
     def _sentinel_present(cls) -> bool:
-        # The installed build's folder isn't user-writable, so the user data
-        # folder works too.
+        # The installed build's folder isn't user-writable, so the user data folder works too
         return (_app_root() / cls.SENTINEL).exists() or os.path.exists(user_data_path(cls.SENTINEL))
 
     @classmethod
     def get(cls) -> "TrackingLogger | None":
-        """Return the active logger if the sentinel file is present, else None.
-        Creates or tears down the logger automatically as the sentinel changes.
-        """
+        # Return the active logger if the sentinel file is present, else None
         now = time.monotonic()
         if now < cls._next_check:  # called per tracked frame: keep the disk out of it
             return cls._instance
@@ -336,8 +298,7 @@ class TrackingLogger:
 
 
 def open_logs() -> None:
-    """Reveal the current log in the OS file manager (or open the log
-    directory on Linux, where xdg-open has no reveal-in-folder equivalent)."""
+    # Reveal the current log in the OS file manager
     log_dir = log_directory()
     current = current_log_path()
 

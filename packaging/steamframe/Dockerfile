@@ -1,10 +1,7 @@
-# arm64 builder image for the Steam Frame release (see build.sh).
-# packaging/build_release.bat builds and runs it with --platform linux/arm64; on an x86
-# host Docker Desktop runs it under QEMU, on an arm64 host it runs natively.
+# arm64 builder image for the Steam Frame release. packaging/build_release.bat builds and runs it with --platform linux/arm64; on an x86 host Docker Desktop runs it under QEMU, on an arm64 host it runs natively
 FROM ubuntu:24.04
 
-# Python itself is installed by build.sh (install_python.sh)
-# into the cached build volume, so it is shared with the CI path.
+# Python itself is installed by build.sh into the cached build volume, so it is shared with the CI path
 ENV DEBIAN_FRONTEND=noninteractive
 
 COPY apt-packages.txt /tmp/apt-packages.txt

@@ -1,18 +1,5 @@
 #!/usr/bin/env bash
-# Build the EyeTrackVR Steam Frame (Linux ARM64) release for FrameDrop.
-#
-#   bash build.sh <version> <file-safe-version> <repo-root> <out-dir>
-#
-# Runs on arm64 Ubuntu 24.04 with packaging/steamframe/apt-packages.txt installed:
-# the packaging/steamframe/Dockerfile image (packaging/build_release.bat) or the ubuntu-24.04-arm
-# CI runner.
-#
-# Produces in <out-dir>:
-#   EyeTrackVR-<file-safe-version>-steamframe-arm64.zip
-#   EyeTrackVR-<file-safe-version>-steamframe.framedrop.json
-#
-# The manifest points at the zip on the GitHub release tagged
-# EyeTrackApp-<file-safe-version>; override with ETVR_RELEASE_BASE_URL.
+# Build the EyeTrackVR Steam Frame (Linux ARM64) release for FrameDrop
 set -euo pipefail
 
 VERSION="${1:?version required}"
@@ -21,11 +8,10 @@ REPO_ROOT="${3:?repo root required}"
 OUT_DIR="${4:?output dir required}"
 
 RELEASE_BASE_URL="${ETVR_RELEASE_BASE_URL:-https://github.com/EyeTrackVR/EyeTrackVR/releases/download/EyeTrackApp-$SAFE_VERSION}"
-# OpenVR SDK matching the pyopenvr 2.12 bindings; the wheel has no aarch64 lib.
+# OpenVR SDK matching the pyopenvr 2.12 bindings; the wheel has no aarch64 lib
 OPENVR_TAG="v2.12.14"
 OPENVR_SHA256="7fcdc649e5371c60530080c7ed3daef978daefd97304e1ff45b312aa344b3e76"
-# Highest glibc the bundle may require: the Frame's own SteamOS (2.39).
-# FrameDrop launches titles in Steam Linux Runtime 4.0, which is newer.
+# Highest glibc the bundle may require: the Frame's own SteamOS (2.39)
 MAX_GLIBC="2.39"
 
 BUILD_ROOT="${ETVR_FRAME_BUILD_ROOT:-$HOME/etvr-frame-build}"
@@ -59,10 +45,13 @@ rsync -a --delete \
     --exclude "*.pyc" --exclude "v[0-9]*_*_ETVR_*" \
     "$REPO_ROOT/$APP_SUBDIR/" "$SRC_DIR/$APP_SUBDIR/"
 rsync -a --delete "$REPO_ROOT/packaging/" "$SRC_DIR/packaging/"
-# The spec downloads the pinned overlay unless overlay/ holds a local build.
+# The spec downloads the pinned overlay unless overlay/linux-arm64 is there
 rm -rf "$SRC_DIR/overlay"
-if [ -d "$REPO_ROOT/overlay" ]; then cp -a "$REPO_ROOT/overlay" "$SRC_DIR/"; fi
-# The requirements file's "\" line continuations break on a trailing CR too.
+if [ -d "$REPO_ROOT/overlay/linux-arm64" ]; then
+    mkdir -p "$SRC_DIR/overlay"
+    cp -a "$REPO_ROOT/overlay/linux-arm64" "$SRC_DIR/overlay/"
+fi
+# The requirements file's "\" line continuations break on a trailing CR too
 find "$SRC_DIR/packaging" \( -name "*.sh" -o -name "requirements.txt" \) -exec sed -i 's/\r$//' {} +
 
 echo "[frame-build] fetching aarch64 libopenvr_api ($OPENVR_TAG)..."
@@ -74,31 +63,41 @@ if ! echo "$OPENVR_SHA256  $OPENVR_LIB" | sha256sum -c --status 2>/dev/null; the
     echo "$OPENVR_SHA256  $OPENVR_LIB" | sha256sum -c -
 fi
 
-echo "[frame-build] installing python 3.14 and creating venv..."
-# pip rather than uv: uv's extraction fails under QEMU (see install_python.sh).
+echo "[frame-build] installing python 3.14..."
+# pip rather than uv: uv's extraction fails under QEMU (see install_python.sh)
 bash "$SRC_DIR/packaging/steamframe/install_python.sh" "$PYTHON_DIR"
-"$PYTHON_DIR/bin/python3.14" -m venv --clear "$VENV_DIR"
-# shellcheck disable=SC1091
-source "$VENV_DIR/bin/activate"
 
-echo "[frame-build] installing dependencies..."
-# pye3d has no aarch64 wheel and compiles from source (slow under QEMU; pip
-# caches the built wheel for the next run). The pip bundled with the pinned CPython
-# is used as is, not upgraded to whatever is newest. Exactly the poetry.lock versions
-# CI tests, hash-checked (packaging/export_requirements.py); pye3d's build-time
-# dependencies are resolved by its build backend and are not hash-pinned.
-python -m pip --version
-python -m pip install --require-hashes -r "$SRC_DIR/packaging/linux/requirements.txt"
+# The venv of the previous build is used again only if everything it was made from is the same
+VENV_KEY="$({
+    cat "$SRC_DIR/packaging/linux/requirements.txt" "$SRC_DIR/packaging/steamframe/install_python.sh" \
+        "$SRC_DIR/packaging/steamframe/build.sh"
+    dpkg-query -W
+} | sha256sum | cut -d' ' -f1)"
+if [ "$(cat "$VENV_DIR/.etvr-key" 2>/dev/null)" = "$VENV_KEY" ]; then
+    echo "[frame-build] dependencies unchanged, using the venv of the previous build"
+    # shellcheck disable=SC1091
+    source "$VENV_DIR/bin/activate"
+else
+    echo "[frame-build] creating venv and installing dependencies..."
+    rm -f "$VENV_DIR/.etvr-key"
+    "$PYTHON_DIR/bin/python3.14" -m venv --clear "$VENV_DIR"
+    # shellcheck disable=SC1091
+    source "$VENV_DIR/bin/activate"
+    # pye3d has no aarch64 wheel and compiles from source
+    python -m pip --version
+    CC=gcc CXX=g++ python -m pip install --require-hashes -r "$SRC_DIR/packaging/linux/requirements.txt"
+    sync
+    echo "$VENV_KEY" > "$VENV_DIR/.etvr-key"
+fi
 
 echo "[frame-build] running PyInstaller..."
 cd "$SRC_DIR"
 rm -rf build/linux
-# See packaging/linux/build.sh: exposes the standalone CPython's libtcl9/libtk9 so
-# PyInstaller bundles them.
+# See packaging/linux/build.sh: exposes the standalone CPython's libtcl9/libtk9 so PyInstaller bundles them
 PY_LIBDIR="$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR") or "")')"
 LD_LIBRARY_PATH="${PY_LIBDIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     ETVR_OPENVR_LIB="$OPENVR_LIB" \
-    pyinstaller packaging/linux/eyetrackapp.spec --noconfirm --distpath build/linux/dist --workpath build/linux/work
+    python packaging/steamframe/run_pyinstaller.py packaging/linux/eyetrackapp.spec --noconfirm --distpath build/linux/dist --workpath build/linux/work
 
 BUNDLE="$SRC_DIR/build/linux/dist/EyeTrackVR"
 test -x "$BUNDLE/eyetrackvr" || { echo "ERROR: bundle missing eyetrackvr binary"; exit 1; }
@@ -108,8 +107,8 @@ echo "[frame-build] bundling espeak-ng for the data-collection voice prompts..."
 # The Frame has no text-to-speech engine, on the host or in Steam Linux Runtime
 # 4, so the prompts were silent. espeak-ng is a separate GPL-3.0 program run as
 # a subprocess, shipped with its libraries (PulseAudio client included; the
-# runtime passes the session's sound server through) and its license notices.
-# glibc, libstdc++ and libgcc stay system-provided.
+# runtime passes the session's sound server through) and its license notices
+# glibc, libstdc++ and libgcc stay system-provided
 TTS="$BUNDLE/_internal/tools/tts"
 rm -rf "$TTS"
 mkdir -p "$TTS/lib" "$TTS/licenses"
@@ -141,8 +140,7 @@ if [ "$(printf '%s\n%s\n' "$NEEDED_GLIBC" "$MAX_GLIBC" | sort -V | tail -1)" != 
 fi
 
 echo "[frame-build] smoke test: bundled binary starts and imports..."
-# Same pass conditions as packaging/linux/build.sh. Under QEMU the app may still be
-# importing when the timeout hits, which also counts as running.
+# Same pass conditions as packaging/linux/build.sh
 set +e
 SMOKE_OUT="$(timeout 60 env -u LD_LIBRARY_PATH "$BUNDLE/eyetrackvr" 2>&1)"
 SMOKE_RC=$?
@@ -155,13 +153,10 @@ else
     echo "$SMOKE_OUT" | tail -20
     exit 1
 fi
-# The smoke run writes its log into logs/ next to the binary; keep it out of
-# the release.
+# The smoke run writes its log into logs/ next to the binary; keep it out of the release
 rm -rf "$BUNDLE/logs"
 echo "[frame-build] assembling zip..."
-# FrameDrop unpacks the zip on Windows, which cannot recreate symlinks, so they
-# are dereferenced into real files. eyetrackvr must stay the only executable at
-# the top level: FrameDrop uses it as the Steam start command.
+# FrameDrop unpacks the zip on Windows, which cannot recreate symlinks
 STAGE_ROOT="$BUILD_ROOT/stage"
 STAGE="$STAGE_ROOT/EyeTrackVR"
 rm -rf "$STAGE_ROOT"
@@ -171,8 +166,7 @@ install -m 0644 "$SRC_DIR/packaging/steamframe/README-STEAMFRAME.txt" "$STAGE/RE
 sed -i 's/\r$//' "$STAGE/README-STEAMFRAME.txt"
 echo "$VERSION" > "$STAGE/VERSION"
 
-# NTFS is case-insensitive: two paths differing only by case would clobber
-# each other when FrameDrop unpacks on Windows.
+# NTFS is case-insensitive: two paths differing only by case would clobber each other when FrameDrop unpacks on Windows
 CASE_DUPES="$(cd "$STAGE_ROOT" && find . | sort -f | uniq -di)"
 if [ -n "$CASE_DUPES" ]; then
     echo "ERROR: paths collide on case-insensitive filesystems:" >&2
@@ -183,7 +177,7 @@ fi
 mkdir -p "$OUT_DIR"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 rm -f "$ZIP_PATH"
-(cd "$STAGE_ROOT" && zip -qr -X "$ZIP_PATH" EyeTrackVR)
+python "$SRC_DIR/packaging/steamframe/make_zip.py" "$STAGE" "$ZIP_PATH"
 echo "[frame-build] wrote $ZIP_PATH ($(du -h "$ZIP_PATH" | cut -f1))"
 
 echo "[frame-build] writing FrameDrop manifest..."

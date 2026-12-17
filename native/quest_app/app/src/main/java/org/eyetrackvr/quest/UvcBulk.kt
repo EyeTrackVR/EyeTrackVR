@@ -11,13 +11,10 @@ import android.util.Log
 
 private const val TAG = "EtvrCamera"
 
-/** One MJPEG mode of a camera, from its VideoStreaming descriptors. */
+// One MJPEG mode of a camera, from its VideoStreaming descriptors
 class UvcMode(val format: Int, val frame: Int, val width: Int, val height: Int, val interval: Int)
 
-/**
- * The parts of UVC a camera with a bulk video endpoint needs: EyeTrackVR boards
- * are such cameras (UVC 1.5, MJPEG), and UVCAndroid's libuvc cannot open them.
- */
+// The parts of UVC a camera with a bulk video endpoint needs: EyeTrackVR boards are such cameras
 object UvcBulk {
     private const val SUBCLASS_CONTROL = 1
     private const val SUBCLASS_STREAMING = 2
@@ -36,7 +33,7 @@ object UvcBulk {
             it.interfaceClass == UsbConstants.USB_CLASS_VIDEO && it.interfaceSubclass == subclass && it.alternateSetting == 0
         }
 
-    /** The VideoStreaming interface when the camera sends its pictures over a bulk endpoint. */
+    // The VideoStreaming interface when the camera sends its pictures over a bulk endpoint
     fun streamInterface(device: UsbDevice): UsbInterface? =
         videoInterface(device, SUBCLASS_STREAMING)?.takeIf { bulkIn(it) != null }
 
@@ -48,7 +45,7 @@ object UvcBulk {
     private fun u16(raw: ByteArray, at: Int) = u8(raw, at) or (u8(raw, at + 1) shl 8)
     private fun u32(raw: ByteArray, at: Int) = u16(raw, at) or (u16(raw, at + 2) shl 16)
 
-    /** The camera's UVC version (0x0150 is 1.5) and its MJPEG modes, from the raw descriptors. */
+    // The camera's UVC version (0x0150 is 1.5) and its MJPEG modes, from the raw descriptors
     fun describe(raw: ByteArray): Pair<Int, List<UvcMode>> {
         var version = 0x0100
         val modes = ArrayList<UvcMode>()
@@ -68,7 +65,7 @@ object UvcBulk {
                 } else if (subclass == SUBCLASS_STREAMING && kind == VS_FORMAT_MJPEG && length >= 4) {
                     format = u8(raw, at + 3)
                 } else if (subclass == SUBCLASS_STREAMING && kind == VS_FRAME_MJPEG && length >= 26 && format != 0) {
-                    // The shortest interval on offer: a list, or a range's lower end.
+                    // The shortest interval on offer: a list, or a range's lower end
                     val listed = u8(raw, at + 25)
                     val intervals = (0 until maxOf(listed, 1)).map { at + 26 + it * 4 }.filter { it + 4 <= at + length }
                     val interval = intervals.minOfOrNull { u32(raw, it) } ?: u32(raw, at + 21)
@@ -80,13 +77,13 @@ object UvcBulk {
         return version to modes
     }
 
-    /** The fastest mode of a small picture: eye cameras are about 240x240. */
+    // The fastest mode of a small picture: eye cameras are about 240x240
     fun choose(modes: List<UvcMode>): UvcMode? {
         val order = compareBy<UvcMode>({ it.interval }, { it.width * it.height })
         return modes.filter { it.width in 160..800 }.minWithOrNull(order) ?: modes.minWithOrNull(order)
     }
 
-    /** The probe/commit block asking for [mode], as long as the camera's UVC version has it. */
+    // The probe/commit block asking for [mode], as long as the camera's UVC version has it
     fun request(mode: UvcMode, length: Int): ByteArray {
         val block = ByteArray(length)
         block[0] = 1 // bmHint: keep the frame interval
@@ -98,12 +95,7 @@ object UvcBulk {
 
     fun maxPayload(block: ByteArray): Int = if (block.size >= 26) u32(block, 22) else 0
 
-    /**
-     * The header length of the payload of [count] bytes at [at], which every
-     * payload starts with: its first byte. 0 when that cannot be a header. The
-     * flags after it are not checked: EyeTrackVR boards leave the end-of-header
-     * bit clear.
-     */
+    // The header length of the payload of [count] bytes at [at], which every payload starts with
     fun headerLength(data: ByteArray, at: Int, count: Int): Int {
         if (count < 2) return 0
         val length = u8(data, at)
@@ -111,11 +103,7 @@ object UvcBulk {
     }
 }
 
-/**
- * A UVC camera with a bulk video endpoint, read with Android's own USB calls:
- * USB access -> probe and commit the MJPEG mode -> one payload per bulk read,
- * the camera's JPEGs found in them by their markers.
- */
+// A UVC camera with a bulk video endpoint, read with Android's own USB calls
 class UvcBulkSource(private val context: Context, private val camera: CameraDevice, onFrame: (Frame) -> Unit) :
     CameraSource(onFrame) {
     @Volatile private var running = false
@@ -134,7 +122,7 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
         running = false
     }
 
-    /** Until stopped: a camera that fell silent is opened again. */
+    // Until stopped: a camera that fell silent is opened again
     private fun read() {
         while (running) {
             session()
@@ -156,7 +144,7 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
             val (version, modes) = UvcBulk.describe(opened.rawDescriptors ?: ByteArray(0))
             val mode = UvcBulk.choose(modes) ?: throw IllegalStateException("The camera has no MJPEG mode")
             Log.i(TAG, "${camera.label}: UVC 0x%04x, %dx%d every %d00 ns".format(version, mode.width, mode.height, mode.interval))
-            // Taken from the system's own camera driver, if it holds them.
+            // Taken from the system's own camera driver, if it holds them
             for (usbInterface in listOfNotNull(UvcBulk.controlInterface(device), streaming)) {
                 if (!opened.claimInterface(usbInterface, true)) throw IllegalStateException("The camera is in use")
                 claimed += usbInterface
@@ -165,8 +153,7 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
             error = null
             step("Open (${mode.width}x${mode.height}), waiting for pictures…")
 
-            // Several payloads per read when they are whole packets: a read ends at the
-            // first short packet, so the payloads in it stay in step with the buffer.
+            // Several payloads per read when they are whole packets: a read ends at the first short packet
             val whole = payload % endpoint.maxPacketSize == 0
             val buffer = ByteArray(if (whole) payload * maxOf(1, READ_BYTES / payload) else payload)
             val stream = JpegStream()
@@ -206,12 +193,9 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
         }
     }
 
-    /**
-     * Probe, then commit: the camera starts sending once the mode is committed.
-     * Returns the size of one payload, which is what one bulk read must ask for.
-     */
+    // Probe, then commit: the camera starts sending once the mode is committed
     private fun negotiate(connection: UsbDeviceConnection, streaming: Int, version: Int, mode: UvcMode): Int {
-        // The block grew with the UVC version; a camera may still only take a shorter one.
+        // The block grew with the UVC version; a camera may still only take a shorter one
         val lengths = listOf(48, 34, 26).filter { it <= if (version >= 0x0150) 48 else if (version >= 0x0110) 34 else 26 }
         for (length in lengths) {
             val block = UvcBulk.request(mode, length)

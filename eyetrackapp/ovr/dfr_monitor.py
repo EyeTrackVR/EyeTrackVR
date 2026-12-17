@@ -1,23 +1,4 @@
-"""
-SteamVR companion for the app, run as its own process (`--dfr-monitor <port>`).
-
-It holds a background OpenVR session separate from the app's (ovr/openvr_service.py
-only connects while "Start and stop with SteamVR" is on, and owns quit handling). Over
-the app's localhost socket, one JSON line per message (the frozen GUI build has no
-usable stdout), it:
-
-- reports the current scene application, for per-game DFR (ovr/dfr.py):
-
-    {"type": "scene", "pid": 1234, "key": "steam.app.546560", "name": "Half-Life: Alyx", "exe": "C:\\...\\hlvr.exe"}
-    {"type": "scene", "pid": 0}                       no SteamVR game in front
-    {"type": "quit"}                                  SteamVR is closing; the monitor exits
-
-- shows EyeTrackVR's dashboard panel once the app sends a "state" message, and reports
-  clicks on it as "action" messages (ovr/vr_dashboard.py has both formats).
-
-It exits when SteamVR quits (acknowledging the quit, which is true) or when the app
-closes the socket.
-"""
+# SteamVR companion for the app, run as its own process (`--dfr-monitor <port>`)
 
 import json
 import queue
@@ -32,7 +13,7 @@ MARKER_TICK_S = 1 / 90  # while the gaze marker shows: it should move with the e
 
 
 def process_image_path(pid: int) -> str:
-    """Full path of a process's executable, or "" (Windows)."""
+    # Full path of a process's executable, or "" (Windows)
     if sys.platform != "win32" or pid <= 0:
         return ""
     import ctypes
@@ -63,8 +44,7 @@ def process_image_path(pid: int) -> str:
 
 
 def app_key_for_pid(openvr, apps, pid: int) -> str:
-    """SteamVR app key of a process. Calls the function table with a full-size buffer:
-    pyopenvr's wrapper sizes its buffer from the error code of a probe call."""
+    # SteamVR app key of a process
     import ctypes
 
     try:
@@ -81,7 +61,7 @@ def app_key_for_pid(openvr, apps, pid: int) -> str:
 
 
 def _watch_socket(sock: socket.socket, stop: threading.Event, inbox: queue.Queue) -> None:
-    """Messages from the app, until it closes the socket (it exited, or stopped us)."""
+    # Messages from the app, until it closes the socket (it exited, or stopped us)
     try:
         for line in sock.makefile("r", encoding="utf-8"):
             try:
@@ -117,8 +97,7 @@ def run(port: int) -> int:
     finally:
         try:
             out.flush()
-            # FIN after the last line. A bare close() while the watcher thread sits
-            # in recv() makes Windows reset the connection, which can drop "quit".
+            # FIN after the last line
             sock.shutdown(socket.SHUT_WR)
         except OSError:
             pass
@@ -170,7 +149,7 @@ def _monitor(emit, stop: threading.Event, inbox: queue.Queue | None = None) -> i
         event = openvr.VREvent_t()
         last = None
         next_scene_check = 0.0
-        try:  # the headset's per-eye view, for the app's foveation gaze (osc/foveation_gaze_sender.py)
+        try:  # the headset's per-eye view, for the app's foveation gaze
             emit(
                 {
                     "type": "hmd",

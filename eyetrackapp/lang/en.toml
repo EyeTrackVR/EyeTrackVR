@@ -407,7 +407,7 @@ ransac_thresh_add = "RANSAC threshold offset"
 # ---------------------------------------------------------------------------
 [next_crop]
 enable = "Crop, flip or turn the camera pictures for NEXT"
-enable_tip = "Most headsets don't need this. When off, only camera rotation applies."
+enable_tip = "Most headsets don't need this. When off, only camera rotation and mirroring apply."
 hint = "Drag to crop. Run Smart Calib again after changes."
 no_picture = "No picture"
 turn_left = "Turn left"
@@ -876,7 +876,8 @@ cameras_guess = "We guessed which camera is which. If left and right are mixed u
 cameras_manual_hint = "Not in the list? Type the address instead, for example 192.168.1.20, COM5 or a camera number like 0."
 rotate_title = "Turn the cameras"
 rotate_intro = "Turn each eye's picture so it is upright: the top eyelid and eyebrow at the top, just like when you look at someone."
-rotate_tilt_hint = "Turn both eyes the same way. If they still look a little tilted, choose the turn where each eye's outer corner (ear side) is lower than its inner corner (nose side):"
+rotate_tilt_hint = "Turn both eyes the same way. Each eye's outer corner (ear side) should be on the outside, as pictured; if not, mirror that eye. If they still look a little tilted, choose the turn where the outer corner is lower than the inner corner (nose side):"
+rotate_mirror = "Mirror left to right"
 rotate_waiting = "Waiting for a picture from this camera…"
 rotate_no_camera = "No camera is chosen, so there is nothing to turn. Press Back to choose your cameras."
 check_left_eye = "Left eye"

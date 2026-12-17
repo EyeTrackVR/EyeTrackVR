@@ -9,11 +9,6 @@ import org.junit.Test
 import java.util.Base64
 import kotlin.math.abs
 
-/**
- * The Quest's ports against the desktop app's Python: golden.json holds what
- * the Python gives for fixed inputs (tools/make_golden.py writes it), and the
- * Kotlin must give the same.
- */
 class GoldenTest {
     private val golden = JSONObject(javaClass.getResource("/golden.json")!!.readText())
     private val limits = SmartCal.Limits()
@@ -36,8 +31,6 @@ class GoldenTest {
     }
 
     private fun done() = assertTrue(problems.joinToString("\n"), problems.isEmpty())
-
-    // ── Smart Calib ──────────────────────────────────────────────────────────
 
     @Test
     fun smartCalFitsMatchTheDesktop() {
@@ -75,7 +68,6 @@ class GoldenTest {
             check("$name: b", close(fit?.b, want.array("b"))) { "${fit?.b?.toList()} wanted ${want.array("b")?.toList()}" }
             check("$name: lid", close(lid, want.number("lid"), 1e-9)) { "$lid" }
             check("$name: brow", close(brow, want.number("brow"), 1e-9)) { "$brow" }
-            // The saved fit as it is used on every frame afterwards.
             val saved = want.array("w")?.let { SmartCal.Fit(it, want.array("b")!!) }
             for (row in want.getJSONArray("gaze").rows()) {
                 val gaze = SmartCal.gaze(saved!!, row[0], row[1], limits)
@@ -128,8 +120,6 @@ class GoldenTest {
         done()
     }
 
-    // ── Gaze capture ─────────────────────────────────────────────────────────
-
     @Test
     fun restDetectionMatchesTheDesktop() {
         val capture = golden.getJSONObject("capture")
@@ -175,8 +165,6 @@ class GoldenTest {
         done()
     }
 
-    // ── Gaze refinement ────────────────────────────────────────────────────────
-
     private fun record(row: JSONArray) = GazeRefine.Record(
         row.getDouble(0),
         row.getJSONArray(3).doubles(),
@@ -200,7 +188,6 @@ class GoldenTest {
             for (dot in held.keys()) frames[dot.toInt()] = held.getJSONArray(dot).let { rows -> List(rows.length()) { record(rows.getJSONArray(it)) } }
             val want = case.getJSONObject("expect")
 
-            // Where each dot should read, then the fit, as SmartCalRun does them.
             val targets = GazeRefine.targets(frames, SmartCal.dotTangents(null), sources, limits)
             val wantTargets = want.getJSONObject("targets")
             check("$name: dots targeted", targets.keys.map { it.toString() }.toSet() == wantTargets.keys().asSequence().toSet()) { "${targets.keys}" }
@@ -232,7 +219,6 @@ class GoldenTest {
             check("$name: kept", (state == null) == want.isNull("payload"))
             if (want.isNull("payload")) continue
 
-            // The desktop's stored form reads, applies and writes back the same.
             val payload = want.getString("payload")
             val stored = GazeRefine.State.fromPayload(payload)
             check("$name: model", stored.model == GazeRefine.modelKey(NEXT_MODEL) && stored.featDim == featDim) { stored.model }
@@ -246,7 +232,6 @@ class GoldenTest {
                 val read = pass.vec.copyOf()
                 stored.apply(read, pass.feat, pass.validL, pass.validR)
                 check("$name: probe $k from the desktop's payload", close(read, out, 1e-9)) { "${read.toList()} wanted ${out.toList()}" }
-                // The Quest's own fit of the same run.
                 val own = pass.vec.copyOf()
                 state?.apply(own, pass.feat, pass.validL, pass.validR)
                 worst = maxOf(worst, own.indices.maxOf { abs(own[it] - out[it]) })
@@ -266,7 +251,6 @@ class GoldenTest {
             check("refused ${bad.take(12)}", runCatching { GazeRefine.State.fromPayload(bad) }.isFailure)
         }
         check("model key", GazeRefine.modelKey("NEXT_ETVR_121126.onnx").length == 16)
-        // numpy's float16, at the edges of its rounding.
         for ((value, bits) in listOf(1.0f to 0x3C00, -2.0f to 0xC000, 65504f to 0x7BFF, 1e-8f to 0x0000, 5.9604645e-8f to 0x0001,
             2.9802322e-8f to 0x0000, 1.0004883f to 0x3C00, 1.0014648f to 0x3C02, 0.33333334f to 0x3555)) {
             val got = GazeRefine.State.toHalf(value).toInt() and 0xFFFF
@@ -287,7 +271,6 @@ class GoldenTest {
             seed = (seed * 6364136223846793005L + 1442695040888963407L)
             return ((seed ushr 11).toDouble() / (1L shl 53)) - 0.5
         }
-        // Rank 12, as the kernel of fewer features than passes is.
         val factors = Array(n) { DoubleArray(12) { next() } }
         val a = Array(n) { i -> DoubleArray(n) { j -> (0 until 12).sumOf { factors[i][it] * factors[j][it] } } }
         val q = Array(n) { a[it].copyOf() }
@@ -302,8 +285,6 @@ class GoldenTest {
         assertEquals(12, values.count { it > 1e-9 })
     }
 
-    // ── Gaze smoothing ───────────────────────────────────────────────────────
-
     @Test
     fun gazeSmoothingMatchesTheDesktop() {
         val steps = golden.getJSONArray("smooth")
@@ -315,13 +296,10 @@ class GoldenTest {
             val got = smoother.filter(step.getDouble(0), step.getJSONArray(1).doubles(), valid.getBoolean(0), valid.getBoolean(1))
             val want = step.getJSONArray(3).doubles()
             worst = maxOf(worst, abs(got[0] - want[0]), abs(got[1] - want[1]))
-            // The Python hands its result back as float32.
             if (problems.size < 5) check("step $i", close(got, want, 1e-6)) { "${got.toList()} wanted ${want.toList()}" }
         }
         assertTrue("worst difference $worst\n" + problems.joinToString("\n"), problems.isEmpty())
     }
-
-    // ── Everything between the model and the calibration ─────────────────────
 
     @Test
     fun postProcessingMatchesTheDesktop() {
@@ -365,8 +343,6 @@ class GoldenTest {
         assertTrue("worst difference $worst\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
-    // ── Model input ──────────────────────────────────────────────────────────
-
     @Test
     fun modelInputMatchesOpenCv() {
         val cases = golden.getJSONArray("resize")
@@ -375,7 +351,6 @@ class GoldenTest {
             val width = case.getInt("width")
             val height = case.getInt("height")
             val size = case.getInt("size")
-            // The picture tools/make_golden.py draws.
             val luma = ByteArray(width * height)
             for (y in 0 until height) for (x in 0 until width) {
                 luma[y * width + x] = ((x * x * 3 + y * 7 + ((x * y) % 97) * 5) and 255).toByte()
@@ -390,15 +365,12 @@ class GoldenTest {
                 worst = maxOf(worst, difference)
                 if (difference > 0.5f) off++
             }
-            // OpenCV rounds its own float sums: a value on a .5 edge may land one level away.
             val name = "${width}x$height -> $size turned ${case.getInt("rotation")}"
             check("$name: worst", worst <= 1.001f) { "$worst" }
             check("$name: values a level off", off == 0) { "$off of ${out.size}" }
         }
         done()
     }
-
-    // ── The pass sent to the PC ──────────────────────────────────────────────
 
     @Test
     fun passMessageIsWhatThePcParses() {

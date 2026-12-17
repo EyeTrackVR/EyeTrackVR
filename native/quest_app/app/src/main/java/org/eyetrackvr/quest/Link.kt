@@ -16,14 +16,10 @@ private const val TAG = "EtvrLink"
 const val LINK_PORT = 28350
 const val PASS_ADDRESS = "/etvr/quest/next"
 
-/** A PC running EyeTrackVR, heard through its probe. */
+// A PC running EyeTrackVR, heard through its probe
 class Pc(val name: String, val address: InetAddress, val seenMs: Long)
 
-/**
- * The Quest's side of quest_link.py. PCs probe by broadcast; the Quest answers
- * with what it offers. A PC that wants the model's passes subscribes once a
- * second, and gets them only if it is the PC the user confirmed ([trustedPc]).
- */
+// The Quest's side of quest_link.py
 class PcLink(
     private val mode: () -> String,
     private val eyes: () -> List<String>,
@@ -45,13 +41,13 @@ class PcLink(
         socket?.close()
     }
 
-    /** PCs heard in the last few seconds, by name. */
+    // PCs heard in the last few seconds, by name
     fun pcs(): List<Pc> {
         val now = System.currentTimeMillis()
         return pcs.values.filter { now - it.seenMs <= PC_TTL_MS }.sortedBy { it.name }
     }
 
-    /** True while the confirmed PC is asking for eye data. */
+    // True while the confirmed PC is asking for eye data
     fun subscribed(): Boolean {
         val now = System.currentTimeMillis()
         return subscribers.values.any { it > now }
@@ -104,7 +100,7 @@ class PcLink(
                     .put("mode", mode())
                     .put("stream", STREAM_PORT)
                     .put("eyes", JSONArray(eyes()))
-                    // The PC chosen here: that PC offers to change over to this Quest's tracking.
+                    // The PC chosen here: that PC offers to change over to this Quest's tracking
                     .put("pc", trustedPc())
                     .put("v", 1)
                     .toString().toByteArray(Charsets.UTF_8)
@@ -116,7 +112,7 @@ class PcLink(
         }
     }
 
-    /** One model pass, untouched, to the confirmed PC: it does everything after the model. */
+    // One model pass, untouched, to the confirmed PC: it does everything after the model
     fun sendPass(pass: NextPass, nowNs: Long) {
         val s = socket ?: return
         val now = System.currentTimeMillis()
@@ -130,7 +126,7 @@ class PcLink(
             try {
                 s.send(DatagramPacket(bytes, bytes.size, address))
             } catch (e: Exception) {
-                // The network dropped: the PC subscribes again when it is back.
+                // The network dropped: the PC subscribes again when it is back
             }
         }
     }
@@ -141,11 +137,7 @@ class PcLink(
     }
 }
 
-/**
- * quest_link.parse_pass: sequence number, valid eyes (bit 0 left, bit 1 right),
- * age of the camera pictures in ms, the model's file name, its 12 outputs and
- * the two pupil values (NaN without a pupil head).
- */
+// quest_link.parse_pass: sequence number, valid eyes, age of the camera pictures in ms, the model's file name, its 12 outputs and the two pupil values
 fun passMessage(pass: NextPass, nowNs: Long): ByteArray {
     val args = ArrayList<Any>(4 + NEXT_OUTPUTS + 2)
     args += pass.seq
@@ -158,7 +150,7 @@ fun passMessage(pass: NextPass, nowNs: Long): ByteArray {
     return Osc.message(PASS_ADDRESS, *args.toTypedArray())
 }
 
-/** VRChat on this headset: its OSC input on 127.0.0.1:9000 (vrchat_osc_sender.py). */
+// VRChat on this headset: its OSC input on 127.0.0.1:9000 (vrchat_osc_sender.py)
 class VrchatSender {
     private val socket = DatagramSocket()
     private val target = InetSocketAddress(InetAddress.getLoopbackAddress(), 9000)
@@ -168,17 +160,17 @@ class VrchatSender {
         try {
             socket.send(DatagramPacket(bytes, bytes.size, target))
         } catch (e: Exception) {
-            // VRChat is not running: nothing listens yet.
+            // VRChat is not running: nothing listens yet
         }
     }
 
     fun send(left: EyeOut, right: EyeOut) {
-        // One eye tracked: the other mirrors it.
+        // One eye tracked: the other mirrors it
         val l = if (left.valid) left else right
         val r = if (right.valid) right else left
         if (!l.valid) return
         send("/tracking/eye/LeftRightVec", l.x, l.y, 1f, r.x, r.y, 1f)
-        // 0.75 is a normally open lid; VRChat wants 0 = open, 1 = closed.
+        // 0.75 is a normally open lid; VRChat wants 0 = open, 1 = closed
         val open = ((l.lid + r.lid) / 2f / SmartCal.LID_TARGET.toFloat()).coerceIn(0f, 1f)
         send("/tracking/eye/EyesClosedAmount", 1f - open)
         send("/avatar/parameters/v2/EyeLeftX", l.x)

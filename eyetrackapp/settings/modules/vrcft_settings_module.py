@@ -32,7 +32,7 @@ class VRCFTSettingsModuleValidationModel(BaseValidationModel):
     gui_SqueezeThresholdV2_max: float
     gui_EyebrowThresholdRising: float
     gui_EyebrowThresholdLowering: float
-    # Accept string-backed UI values while keeping the validated setting as a float.
+    # Accept string-backed UI values while keeping the validated setting as a float
     gui_OutputMultiplier: Annotated[float, AfterValidator(try_convert_to_float)]
 
 

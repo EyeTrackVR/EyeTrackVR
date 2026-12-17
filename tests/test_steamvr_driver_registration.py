@@ -1,5 +1,4 @@
-"""SteamVR driver registration: openvrpaths.vrpath's external_drivers follows the
-"Foveated rendering support" toggle, without disturbing other drivers or keys."""
+# SteamVR driver registration: openvrpaths.vrpath's external_drivers follows the "Foveated rendering support" toggle
 
 import json
 import sys

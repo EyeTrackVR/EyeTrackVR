@@ -1,28 +1,5 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 from dataclasses import dataclass
 from enum import Enum, IntEnum
@@ -59,10 +36,8 @@ class EyeInfo:
     avg_velocity: float
     eyebrow: float = float("nan")
     squeeze: float = 0.0
-    # time.perf_counter() when the camera frame behind this sample was captured.
+    # time.perf_counter() when the camera frame behind this sample was captured
     capture_ts: float | None = None
-    # Calibrated gaze with no smoothing (no median / One-Euro / falloff / snap
-    # hold / blink hold), for foveated rendering. x / y above stay the
-    # filtered gaze VRChat gets. None when the tracker has no unfiltered tap.
+    # Calibrated gaze with no smoothing, for foveated rendering. x / y above stay the filtered gaze VRChat gets
     dfr_x: float | None = None
     dfr_y: float | None = None

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Invoked by packaging/build_release.bat inside WSL:
-#   bash -c "tr -d '\r' < .../wsl_entry.sh | bash -s -- <version> <safe-version> <repo-wsl-path>"
-# Strips CRLF from the real scripts (the repo checkout is CRLF on Windows),
-# provisions the distro if needed, then runs the Linux build.
+# Invoked by packaging/build_release.bat inside WSL
 set -euo pipefail
 
 VERSION="${1:?version required}"

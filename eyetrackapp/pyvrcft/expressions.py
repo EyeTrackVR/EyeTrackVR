@@ -1,26 +1,11 @@
-"""Unified Expressions pipeline that fully ports the VRCFT parameter table.
-
-Feed raw tracking data (UE shape weights + per-eye gaze/openness/pupil +
-head pose) into :class:`UnifiedTrackingData`, and :func:`compute_outputs`
-produces the complete v2 parameter set VRCFT would send, including every base shape,
-the 8 "simple" blends, and all combined/compacted shapes, plus the
-VRChat-native eye endpoints.
-
-Formulas are ported 1:1 from:
-  VRCFaceTracking.Core/Params/Expressions/UnifiedExpressionsParameters.cs
-  VRCFaceTracking.Core/Params/Expressions/UnifiedSimpleExpressions.cs
-  VRCFaceTracking.Core/Params/Expressions/UnifiedHeadParameters.cs
-  VRCFaceTracking.Core/Params/Data/UnifiedData.cs   (eye Combined())
-  VRCFaceTracking.Core/Types/Vector2.cs             (gaze -> pitch/yaw)
-"""
+# Unified Expressions pipeline that fully ports the VRCFT parameter table
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
 
-# The UnifiedExpressions enum (VRCFT's ~70 base shapes), same names.
-# ("Max" is a C# sentinel, not a real shape, and is omitted.)
+# The UnifiedExpressions enum (VRCFT's ~70 base shapes), same names
 UNIFIED_EXPRESSIONS = (
     # Eye
     "EyeSquintRight",
@@ -127,9 +112,7 @@ UNIFIED_EXPRESSIONS = (
 
 _UNIFIED_EXPRESSION_SET = frozenset(UNIFIED_EXPRESSIONS)
 
-# VRChat's native face tracking keys, in /tracking/face/v1 payload order (one
-# byte each). The 14 eye keys VRChat derives from gaze/openness/pupil come
-# first; the rest is exactly the UnifiedExpressions enum order above.
+# VRChat's native face tracking keys, in /tracking/face/v1 payload order (one byte each)
 FACE_V1_EYE_KEYS = (
     "EyeLookOutRight",
     "EyeLookInRight",
@@ -163,8 +146,7 @@ SIMPLE_EXPRESSIONS = (
 
 
 class ShapeWeights(dict):
-    """UE shape name -> float weight. Unset shapes read as 0.0; setting an
-    unknown name raises immediately so typos don't silently do nothing."""
+    # UE shape name -> float weight
 
     def __missing__(self, key):
         if key not in _UNIFIED_EXPRESSION_SET:
@@ -179,15 +161,13 @@ class ShapeWeights(dict):
 
 @dataclass
 class SingleEyeData:
-    """One eye. Gaze is VRCFT's normalized vector: x right, y up, [-1, 1]."""
+    # One eye. Gaze is VRCFT's normalized vector: x right, y up, [-1, 1]
 
     gaze_x: float = 0.0
     gaze_y: float = 0.0
     pupil_diameter_mm: float = 0.0
     openness: float = 1.0
-    # Openness for VRChat's native endpoints (EyesClosedAmount, face/v1 EyeClosed*),
-    # whose meaning is fixed (1 = closed). Set it when ``openness`` carries an
-    # avatar-side remap such as an inverted eyelid; None means same as ``openness``.
+    # Openness for VRChat's native endpoints, whose meaning is fixed
     native_openness: float | None = None
 
     @property
@@ -203,11 +183,11 @@ class SingleEyeData:
         self.gaze_x, self.gaze_y = value
 
     def gaze_pitch(self) -> float:
-        """Degrees, positive looking down (Vector2.ToPitch)."""
+        # Degrees, positive looking down (Vector2.ToPitch)
         return -math.degrees(math.atan(self.gaze_y))
 
     def gaze_yaw(self) -> float:
-        """Degrees, positive looking right (Vector2.ToYaw)."""
+        # Degrees, positive looking right (Vector2.ToYaw)
         return math.degrees(math.atan(self.gaze_x))
 
 
@@ -222,9 +202,7 @@ class _PupilRange:
 
 
 class EyeData:
-    """Both eyes plus VRCFT's stateful pupil-dilation normalization
-    (UnifiedEyeData.Combined): running min/max of the average diameter,
-    updated only on frames where a diameter actually changed."""
+    # Both eyes plus VRCFT's stateful pupil-dilation normalization
 
     def __init__(self):
         self.left = SingleEyeData()
@@ -267,8 +245,7 @@ class EyeData:
 
 @dataclass
 class HeadData:
-    """Normalized [-1, 1]: yaw + = right, pitch + = down, roll + = tilt left;
-    positions are ~meters/2 from origin (see UnifiedHeadData docs)."""
+    # Normalized [-1, 1]: yaw + = right, pitch + = down, roll + = tilt left; positions are ~meters/2 from origin
 
     yaw: float = 0.0
     pitch: float = 0.0
@@ -279,27 +256,16 @@ class HeadData:
 
 
 class UnifiedTrackingData:
-    """Python equivalent of VRCFT's UnifiedTrackingData: fill in whatever
-    your tracker produces, then pass to VRCFTClient.update_tracking()."""
+    # Python equivalent of VRCFT's UnifiedTrackingData: fill in whatever your tracker produces
 
     def __init__(self):
         self.shapes = ShapeWeights()
         self.eye = EyeData()
         self.head = HeadData()
         # None = don't send the corresponding *TrackingActive bool at all
-        # (VRCFT only sends these once the module is initialized).
         self.eye_tracking_active = None
         self.expression_tracking_active = None
-        # Optional true-FOV angular scale for the native /tracking/eye/
-        # LeftRightPitchYaw endpoint. By default (all None) a unit gaze is
-        # treated as a tangent, so full gaze (+-1) maps to +-45 deg. When a
-        # tracker feeds *normalized* gaze whose +-1 means "edge of the tracked
-        # FOV" (e.g. EyeTrackVR), set these to the real FOV half-angles and the
-        # native output becomes atan(gaze * tan(max)) -> full gaze reflects the
-        # actual headset/calibration FOV instead of 45 deg. Yaw is symmetric;
-        # pitch caps are asymmetric (up vs down) to match typical oculomotor
-        # range. Only the native PitchYaw endpoint uses these; the normalized
-        # v2/v1 gaze params are unaffected.
+        # Optional true-FOV angular scale for the native /tracking/eye/ LeftRightPitchYaw endpoint
         self.gaze_yaw_max_deg = None
         self.gaze_pitch_up_deg = None
         self.gaze_pitch_down_deg = None
@@ -313,8 +279,7 @@ class UnifiedTrackingData:
         return copy
 
 
-# --------------------------------------------------------------------------
-# Simple expressions (UnifiedSimplifier.ExpressionMap)
+# -- Simple expressions (UnifiedSimplifier.ExpressionMap) --
 
 
 def compute_simple(w: ShapeWeights) -> dict:
@@ -330,27 +295,11 @@ def compute_simple(w: ShapeWeights) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
-# Full v2 output set (UnifiedExpressionsParameters + UnifiedHeadParameters)
+# -- Full v2 output set (UnifiedExpressionsParameters + UnifiedHeadParameters) --
 
 
 def compute_outputs(data: UnifiedTrackingData, face_v1: bool = True):
-    """Compute VRCFT's complete output for one frame.
-
-    face_v1=False leaves the /tracking/face/v1 payload out (102 byte
-    conversions the caller would throw away).
-
-    Returns (params, native):
-      params contains {"v2/<name>": float} for every base, simple, combined, and
-               head parameter (the client resolves which ones the avatar
-               actually declares and how to encode them)
-      native contains {"/tracking/eye/...": tuple} for VRChat-native eye endpoints
-               (send these only when the avatar has no FT eye params;
-               VRCFTClient.update_tracking handles that condition), plus
-               {"/tracking/face/v1": (bytes,)}, VRChat's native face tracking
-               payload (send only to avatars that report
-               /avatar/avatarfullfacetracking)
-    """
+    # Compute VRCFT's complete output for one frame
     w = data.shapes
     simple = compute_simple(w)
     left, right = data.eye.left, data.eye.right
@@ -526,22 +475,14 @@ def compute_outputs(data: UnifiedTrackingData, face_v1: bool = True):
 
 
 def _face_byte(value: float) -> int:
-    """0..1 strength -> payload byte (VRChat decodes byte / 255)."""
+    # 0..1 strength -> payload byte (VRChat decodes byte / 255)
     if not math.isfinite(value):
         return 0
     return int(round(min(max(value, 0.0), 1.0) * 255.0))
 
 
 def compute_face_v1(data: UnifiedTrackingData, combined: SingleEyeData | None = None) -> bytes:
-    """VRChat native face tracking payload for /tracking/face/v1: one byte per
-    FACE_V1_KEYS entry, all 102 every frame (VRChat ignores partial payloads).
-
-    Gaze (x right, y up, [-1, 1]) splits into the EyeLook halves: "Out" is
-    toward the eye's own side (right for the right eye). Openness becomes
-    EyeClosed. VRCFT's normalized pupil (0.5 = midpoint of the running range)
-    drives EyeDilation above the midpoint and EyeConstrict below it, both eyes
-    alike. Everything else is the UE shape weight as-is; untracked shapes are 0.
-    """
+    # VRChat native face tracking payload for /tracking/face/v1: one byte per FACE_V1_KEYS entry, all 102 every frame
     if combined is None:
         combined = data.eye.combined()
     left, right = data.eye.left, data.eye.right
@@ -568,13 +509,7 @@ def compute_face_v1(data: UnifiedTrackingData, combined: SingleEyeData | None = 
 
 
 def native_pitch_yaw(eye: SingleEyeData, data: "UnifiedTrackingData"):
-    """(pitch, yaw) degrees for one eye's native endpoint.
-
-    Default with no FOV scale set uses VRCFT's tangent convention based on atan(gaze), so
-    full normalized gaze = 45 deg. With a FOV scale set on `data`, normalized
-    gaze is mapped through the real FOV half-angle: atan(gaze * tan(max)), so
-    +-1 lands on the true edge angle (yaw symmetric; pitch asymmetric up/down).
-    Sign/monotonicity match the plain gaze_pitch()/gaze_yaw() exactly."""
+    # (pitch, yaw) degrees for one eye's native endpoint
     yaw_max = data.gaze_yaw_max_deg
     if yaw_max is None:
         yaw = eye.gaze_yaw()
@@ -585,39 +520,20 @@ def native_pitch_yaw(eye: SingleEyeData, data: "UnifiedTrackingData"):
     if up is None or down is None:
         pitch = eye.gaze_pitch()
     else:
-        # gaze_y is up-positive; pick the cap for the direction being looked.
+        # gaze_y is up-positive; pick the cap for the direction being looked
         cap = up if eye.gaze_y >= 0.0 else down
         pitch = -math.degrees(math.atan(eye.gaze_y * math.tan(math.radians(cap))))
     return pitch, yaw
 
 
-# --------------------------------------------------------------------------
-# VRCFT v1 (legacy / SRanipal-era) eye parameters
-#
-# Avatars built before Unified Expressions declare a flat, non-"v2/" parameter
-# set. compute_outputs covers the v2 namespace; this covers v1 so the same
-# tracking frame also drives legacy avatars. The client resolves each name
-# against the avatar and sends only the ones it actually declares, so emitting
-# the full set alongside the v2 set (and the native endpoints) is safe.
-#
-# Openness is 1 = open, 0 = closed. The packed "*LidExpanded" / "*LidExpandedSqueeze"
-# params use VRCFT's SRanipal packing (EyeWide*0.2 + Openness*0.8, minus the
-# squint-driven squeeze), so normal open sits at 0.8 and full widen reaches 1.
-#
-# That packing is the float / plain bool form only. The binary (bit) form of the
-# same names carries one quantity at full resolution instead: the widen while the
-# lid is past normal open, the squeeze while squeezed shut, else the openness.
-# The *WidenToggle / *SqueezeToggle bools say which one, so both belong together.
-# Follows VRCFT 5.x; before 5.0 the toggles were plain "widen > 0" / "squeeze > 0".
+# -- VRCFT v1 eye parameters Avatars built before Unified Expressions declare a flat, non-"v2/" parameter set. compute_outputs covers the v2 namespace; this covers v1 so the same tracking frame also drives legacy avatars --
 
-# Newer both-eye names that VRCFT gives no binary form (only Combined* has one).
+# Newer both-eye names that VRCFT gives no binary form (only Combined* has one)
 LEGACY_NO_BINARY = frozenset({"EyeLidExpanded", "EyeLidExpandedSqueeze"})
 
 
 def _legacy_lids(data: UnifiedTrackingData):
-    """((expanded, squeeze, widen, openness) left, the same right): the packed lid
-    (EyeTrackingParams: wide*0.2 + openness*0.8) and its Squeeze() =
-    (1 - openness^0.15) * squint, which only bites as the eye closes."""
+    # ( left, the same right): the packed lid and its Squeeze = * squint, which only bites as the eye closes
     w = data.shapes
     return tuple(
         (
@@ -631,11 +547,7 @@ def _legacy_lids(data: UnifiedTrackingData):
 
 
 def compute_legacy_lid_bits(data: UnifiedTrackingData) -> tuple[dict, dict]:
-    """(binary, toggles) of the legacy packed-eyelid family for one frame.
-
-    binary: {"*EyeLidExpanded(Squeeze)": float}, the value those names' bit params
-    encode. toggles: {"*WidenToggle" / "*SqueezeToggle": bool}, sent as-is. Empty
-    for a non-finite frame, so an avatar never gets new bits with a stale toggle."""
+    # (binary, toggles) of the legacy packed-eyelid family for one frame
     left, right = _legacy_lids(data)
     if not all(map(math.isfinite, left + right)):
         return {}, {}
@@ -650,7 +562,7 @@ def compute_legacy_lid_bits(data: UnifiedTrackingData) -> tuple[dict, dict]:
         is_wide, is_squeezed = expanded > 0.8, expanded - squeeze < 0.0
         toggles[f"{eyes}WidenToggle"] = is_wide
         toggles[f"{eyes}SqueezeToggle"] = is_squeezed
-        # VRCFT tests the both-eye Expanded on the widen alone, not the packed lid.
+        # VRCFT tests the both-eye Expanded on the widen alone, not the packed lid
         show_widen = widen > 0.0 if lid is both else is_wide
         binary[f"{side}LidExpanded"] = widen if show_widen else openness
         if expanded - squeeze > 0.8:
@@ -661,16 +573,10 @@ def compute_legacy_lid_bits(data: UnifiedTrackingData) -> tuple[dict, dict]:
 
 
 def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
-    """Compute VRCFT v1 (legacy) eye parameters for one frame.
-
-    Returns {"<Name>": float} with bare (non-"v2/") logical names; feed to
-    VRCFTClient.set_many(..., v2=False). The packed lids' bit params and toggles
-    come from compute_legacy_lid_bits."""
+    # Compute VRCFT v1 (legacy) eye parameters for one frame
     w = data.shapes
     left, right = data.eye.left, data.eye.right
-    # combined() is idempotent within a frame (its running min/max only moves
-    # when a diameter actually changes), so calling it after compute_outputs
-    # returns the same normalized pupil value without disturbing that state.
+    # combined is idempotent within a frame
     combined = data.eye.combined()
     avg_open = (left.openness + right.openness) / 2.0
 
@@ -683,9 +589,7 @@ def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
     expanded = (expanded_left + expanded_right) / 2.0
     expanded_squeeze = (expanded_left - squeeze_left + expanded_right - squeeze_right) / 2.0
 
-    # VRCFT renamed three both-eye params in its 2023 rewrite: EyesWiden ->
-    # EyeWiden (now the average, not the larger eye) and Combined* ->
-    # EyeLidExpanded(Squeeze). Avatars exist with either name, so send both.
+    # VRCFT renamed three both-eye params in its 2023 rewrite: EyesWiden -> EyeWiden and Combined* -> EyeLidExpanded
     return {
         # --- Gaze (x right, y up, [-1, 1])
         "EyesX": combined.gaze_x,
@@ -722,13 +626,7 @@ def compute_legacy_outputs(data: UnifiedTrackingData) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
-# Native-endpoint relevance (NativeParameter conditions)
-#
-# VRCFT only sends the native endpoints when the avatar has no FT eye
-# params of the corresponding kind. (VRCFT additionally cross-checks that
-# the matched avatar params are known VRCFT names; the name test alone is
-# a close, slightly more conservative approximation.)
+# -- Native-endpoint relevance VRCFT only sends the native endpoints when the avatar has no FT eye params of the corresponding kind --
 
 
 def native_gaze_relevant(avatar_params) -> bool:

@@ -16,7 +16,7 @@ from localization import tr
 
 logger = logging.getLogger(__name__)
 
-# The manifest lives with the settings file (tests patch this name).
+# The manifest lives with the settings file (tests patch this name)
 _USER_DATA_DIR = user_data_dir()
 
 
@@ -25,34 +25,22 @@ class OpenVRException(Exception):
 
 
 class SteamVRNotRunning(OpenVRException):
-    """SteamVR is closed: a soft condition, applied later when it starts."""
+    # SteamVR is closed: a soft condition, applied later when it starts
+    pass
 
 
-# How often to retry connecting while SteamVR is closed, and to check that a
-# connected SteamVR is still alive (a crashed vrserver sends no quit event).
+# How often to retry connecting while SteamVR is closed, and to check that a connected SteamVR is still alive
 _RECONNECT_S = 5.0
 _LIVENESS_S = 5.0
 
 
 def _is_frozen() -> bool:
-    """True when running from a PyInstaller/py2exe bundle."""
+    # True when running from a PyInstaller/py2exe bundle
     return bool(getattr(sys, "frozen", False))
 
 
 def _app_dir() -> str:
-    """Stable, absolute directory to anchor the vrmanifest in.
-
-    Frozen build : folder containing the executable.
-    From source  : folder containing the launched entry script.
-
-    The previous implementation used ``os.path.abspath("app.vrmanifest")``,
-    which resolves against the *current working directory*. That directory is
-    not stable between launches (Start-menu shortcut vs. running from the
-    folder vs. being relaunched by SteamVR itself), so SteamVR ended up storing
-    a manifest path that often pointed at a file that no longer existed. We
-    anchor to the executable/script location instead so the path is identical
-    on every run.
-    """
+    # Stable, absolute directory to anchor the vrmanifest in
     if _is_frozen():
         return os.path.dirname(os.path.abspath(sys.executable))
     entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
@@ -62,14 +50,7 @@ def _app_dir() -> str:
 
 
 def _launch_target():
-    """Return ``(binary_path, arguments)`` describing how SteamVR relaunches us.
-
-    Frozen build : launch the executable directly, no arguments.
-    From source  : launch the Python interpreter with the entry script as its
-                   (quoted) argument, so ``python eyetrackapp.py`` is
-                   reproduced. On Windows the windowless pythonw.exe is used
-                   when present so no console window opens with SteamVR.
-    """
+    # Return (binary_path, arguments) describing how SteamVR relaunches us
     binary = os.path.abspath(sys.executable)
     if _is_frozen():
         return binary, ""
@@ -80,7 +61,7 @@ def _launch_target():
     entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
     if not entry:
         return binary, ""
-    # SteamVR splits the arguments string itself; double quotes keep a path with spaces whole.
+    # SteamVR splits the arguments string itself; double quotes keep a path with spaces whole
     return binary, subprocess.list2cmdline([entry])
 
 
@@ -97,8 +78,7 @@ def _same_path(a: str, b: str) -> bool:
 
 
 def _vrserver_running() -> bool:
-    """Whether SteamVR's server process exists. Unknown platforms report True
-    so the check can only ever drop a dead connection, never a live one."""
+    # Whether SteamVR's server process exists
     try:
         if sys.platform.startswith("linux"):
             for pid in os.listdir("/proc"):
@@ -170,23 +150,21 @@ class OpenVRService:
         self.is_initialized: bool = False
         self.app = None
         self.window = None
-        # Tracks the user's desired state so poll/reconnect only run when the
-        # "Start and Stop With SteamVR" option is actually enabled.
+        # Tracks the user's desired state so poll/reconnect only run when the "Start and Stop With SteamVR" option is
+        # actually enabled
         self.autostart_enabled: bool = False
-        # Registration succeeded against the SteamVR we are connected to.
+        # Registration succeeded against the SteamVR we are connected to
         self._registered: bool = False
-        # The user turned the option on while SteamVR was closed: switch SteamVR's
-        # auto-launch on once it is reachable. Never set by startup re-registration.
+        # The user turned the option on while SteamVR was closed: switch SteamVR's auto-launch on once it is reachable
         self._auto_launch_pending: bool = False
-        # openvr.init can take ~100 ms while SteamVR is closed, so reconnects
-        # run on a worker thread; the lock serializes every OpenVR session change.
+        # openvr.init can take ~100 ms while SteamVR is closed, so reconnects run on a worker thread
         self._lock = threading.RLock()
         self._connecting = False
         self._next_reconnect = 0.0
         self._next_liveness = 0.0
         self._liveness_running = False
         self._server_gone = False
-        # IVRSystem and the event buffer poll_quit_event reuses each tick; per session.
+        # IVRSystem and the event buffer poll_quit_event reuses each tick; per session
         self._system = None
         self._event = None
         self.logger = getLogger(__name__)
@@ -194,12 +172,10 @@ class OpenVRService:
     @property
     def manifestPath(self) -> str:
         # Keep the manifest with the settings file: the user data folder
-        # (never the install folder on an installed Windows build), or the
-        # app folder for source checkouts that keep settings in the CWD.
         return os.path.join(_USER_DATA_DIR or _app_dir(), "app.vrmanifest")
 
     def _old_manifest_path(self):
-        """The manifest older versions wrote next to the app, if it is still there."""
+        # The manifest older versions wrote next to the app, if it is still there
         old = os.path.join(_app_dir(), "app.vrmanifest")
         if os.path.isfile(old) and not _same_path(old, self.manifestPath):
             return old
@@ -211,8 +187,7 @@ class OpenVRService:
             "app_key": self.appKey,
             "launch_type": "binary",
             "is_dashboard_overlay": True,
-            # The config and logs resolve relative to the app; never inherit
-            # whatever directory SteamVR happens to launch from.
+            # The config and logs resolve relative to the app
             "working_directory": _app_dir(),
             "strings": {
                 "en_us": {
@@ -221,9 +196,7 @@ class OpenVRService:
                 }
             },
         }
-        # Only emit the key for the platform we're actually running on: that's
-        # the machine that will launch us. Adding binary_path_linux here is what
-        # makes auto-launch work on Linux.
+        # Only emit the key for the platform we're actually running on: that's the machine that will launch us
         if sys.platform.startswith("linux"):
             application["binary_path_linux"] = binary
         elif sys.platform == "darwin":
@@ -244,7 +217,7 @@ class OpenVRService:
             try:
                 self.app = openvr.IVRApplications()
             except Exception:
-                # The session is open but unusable: close it, or every retry leaks one.
+                # The session is open but unusable: close it, or every retry leaks one
                 try:
                     openvr.shutdown()
                 except Exception:
@@ -261,8 +234,7 @@ class OpenVRService:
             raise OpenVRException("SteamVR might not be installed")
         except Exception as e:
             raise OpenVRException(f"Unknown SteamVR initialization error ({e.__class__.__name__})")
-        # Tell SteamVR this process is the auto-launch app, so it doesn't start
-        # a second copy of a manually opened EyeTrackVR.
+        # Tell SteamVR this process is the auto-launch app
         try:
             self.app.identifyApplication(os.getpid(), self.appKey)
         except Exception:
@@ -290,13 +262,7 @@ class OpenVRService:
             self._system = self._event = None
 
     def _call_app_api(self, action: str, callback) -> None:
-        """Call an IVRApplications method and normalize binding errors.
-
-        pyopenvr checks the native EVRApplicationError itself: it raises an
-        ApplicationError subclass on failure and returns ``None`` on success.
-        Treating that successful ``None`` as an error caused Beta 8 to reject
-        every manifest on Windows before it could enable auto-launch.
-        """
+        # Call an IVRApplications method and normalize binding errors
         try:
             callback()
         except Exception as e:
@@ -304,11 +270,7 @@ class OpenVRService:
             raise OpenVRException(f"{action} failed: {detail}") from e
 
     def _remove_stale_registration(self) -> None:
-        """Drop a registration for this app key that points at another install.
-
-        Linux tarballs unpack to a versioned folder, and a reinstall or a moved
-        checkout changes the path too. SteamVR refuses a second manifest with the
-        same key, so auto-launch would keep starting the old (or missing) binary."""
+        # Drop a registration for this app key that points at another install
         try:
             if not self.app.isApplicationInstalled(self.appKey):
                 return
@@ -354,15 +316,7 @@ class OpenVRService:
             return False
 
     def _register_connected(self, enable_auto_launch: bool = False) -> None:
-        """Write and register the manifest (session must be open).
-
-        SteamVR's own auto-launch flag is only switched on when the user just
-        turned the option on in this app (``enable_auto_launch``), or when
-        SteamVR has never seen this app before. Re-registering at startup or on
-        reconnect must not undo the user turning auto-launch off in SteamVR's
-        settings: "Start and Stop With SteamVR" still stops the app when
-        SteamVR quits either way.
-        """
+        # Write and register the manifest (session must be open)
         if not enable_auto_launch and not self._is_installed():
             enable_auto_launch = True  # first registration: opting in means auto-launch
         self.write_manifest()
@@ -376,7 +330,7 @@ class OpenVRService:
             key_taken = getattr(openvr.error_code, "ApplicationError_AppKeyAlreadyExists", ())
             if not isinstance(e.__cause__, key_taken):
                 raise
-            # A registration we could not identify still holds the key: replace it.
+            # A registration we could not identify still holds the key: replace it
             self._call_app_api(
                 "Register manifest",
                 lambda: self.app.removeApplicationManifest(self.manifestPath),
@@ -404,16 +358,13 @@ class OpenVRService:
             )
 
     def _register(self, enable_auto_launch: bool = False) -> None:
-        """(Re)write the manifest and register it with SteamVR.
-
-        Requires a running SteamVR: raises SteamVRNotRunning otherwise.
-        """
+        # (Re)write the manifest and register it with SteamVR
         with self._lock:
             self.initialize()
             self._register_connected(enable_auto_launch)
 
     def _unregister(self) -> None:
-        """Best-effort removal of the auto-launch registration and manifest."""
+        # Best-effort removal of the auto-launch registration and manifest
         with self._lock:
             paths = [self.manifestPath]
             old_manifest = self._old_manifest_path()
@@ -432,8 +383,7 @@ class OpenVRService:
                         except Exception:
                             logger.warning("Could not remove SteamVR registration %s", path, exc_info=True)
             except OpenVRException:
-                # SteamVR isn't running; deleting the manifest file is enough,
-                # since SteamVR won't auto-launch an app whose manifest no longer exists.
+                # SteamVR isn't running; deleting the manifest file is enough
                 pass
             self._registered = False
             self._auto_launch_pending = False
@@ -445,39 +395,32 @@ class OpenVRService:
                     pass
 
     def ensure_registered(self) -> None:
-        """Re-assert the SteamVR registration at startup.
-
-        Self-heals the common case where the user enabled the option while
-        SteamVR was closed: the manifest couldn't be registered then, but the
-        next time the app starts with SteamVR open we register it here. An
-        auto-launch flag the user turned off in SteamVR is left alone.
-        """
+        # Re-assert the SteamVR registration at startup
         if not self.autostart_enabled:
             return
         try:
             self._register()
         except OpenVRException as e:
-            # Quiet at startup: this will self-heal on a later run.
+            # Quiet at startup: this will self-heal on a later run
             self.logger.log(
                 INFO,
                 f"{Fore.CYAN}[INFO] SteamVR auto-launch not registered yet ({e.args[0]})",
             )
         except OSError as e:
-            # e.g. unwritable app dir for the manifest; never fatal at startup.
+            # e.g. unwritable app dir for the manifest; never fatal at startup
             self.logger.log(
                 WARN,
                 f"{Fore.YELLOW}[WARN] SteamVR auto-launch manifest could not be written ({e})",
             )
 
     def _connect_in_background(self) -> None:
-        """Worker: connect to a SteamVR that started after us, then register."""
+        # Worker: connect to a SteamVR that started after us, then register
         try:
             with self._lock:
                 if self.is_initialized or not self.autostart_enabled:
                     return
                 self._connect()
-                # Registering here covers enabling the option while SteamVR was
-                # closed: otherwise SteamVR would only learn of us on the next run.
+                # Registering here covers enabling the option while SteamVR was closed
                 if not self._registered:
                     try:
                         self._register_connected(self._auto_launch_pending)
@@ -500,16 +443,13 @@ class OpenVRService:
             self._liveness_running = False
 
     def poll_quit_event(self) -> bool:
-        """Drain the OpenVR event queue. Returns True if SteamVR sent a quit event.
-
-        Called on the Tk thread every tick; never blocks on SteamVR."""
+        # Drain the OpenVR event queue
         if not self.autostart_enabled:
             return False
         now = time.monotonic()
 
         if not self.is_initialized:
-            # Lazily (re)connect so we can still detect SteamVR shutting down
-            # even when SteamVR started *after* this app.
+            # Lazily (re)connect so we can still detect SteamVR shutting down even
             if not self._connecting and now >= self._next_reconnect:
                 self._next_reconnect = now + _RECONNECT_S
                 self._connecting = True
@@ -517,7 +457,7 @@ class OpenVRService:
             return False
 
         if self._server_gone:
-            # SteamVR crashed or was killed: no quit event will ever come.
+            # SteamVR crashed or was killed: no quit event will ever come
             self.logger.log(INFO, "[INFO] SteamVR is gone; waiting for it to start again")
             self._shutdown()
             self._server_gone = False
@@ -537,7 +477,7 @@ class OpenVRService:
             system, event = self._system, self._event
             while system.pollNextEvent(event):
                 if event.eventType == openvr.VREvent_Quit:
-                    # Tell SteamVR we are exiting so it doesn't wait on us.
+                    # Tell SteamVR we are exiting so it doesn't wait on us
                     try:
                         system.acknowledgeQuit_Exiting()
                     except Exception:
@@ -545,9 +485,7 @@ class OpenVRService:
                     self._shutdown()
                     return True
         except Exception:
-            # Lost the connection (e.g. SteamVR closed without a clean quit
-            # event). Drop it and let the reconnect above retry; don't
-            # force-quit the whole app on a transient polling error.
+            # Lost the connection (e.g. SteamVR closed without a clean quit event)
             self._shutdown()
         finally:
             self._lock.release()
@@ -557,18 +495,16 @@ class OpenVRService:
         self.autostart_enabled = enabled
         if enabled:
             try:
-                # The user just turned the option on: that is an explicit opt-in to auto-launch.
+                # The user just turned the option on: that is an explicit opt-in to auto-launch
                 self._register(enable_auto_launch=True)
             except SteamVRNotRunning:
                 self._auto_launch_pending = True
-                # SteamVR not running yet: keep the user's choice. The background
-                # reconnect registers as soon as SteamVR starts. Any other error
-                # propagates so the UI can surface it and revert the checkbox.
+                # SteamVR not running yet: keep the user's choice
                 self.logger.log(
                     INFO,
                     f"{Fore.CYAN}[INFO] SteamVR not running; auto-launch will be registered as soon as SteamVR starts.",
                 )
-                # Still drop a manifest so a manual SteamVR scan can find it.
+                # Still drop a manifest so a manual SteamVR scan can find it
                 try:
                     self.write_manifest()
                 except OSError:
@@ -576,7 +512,7 @@ class OpenVRService:
                 self._next_reconnect = 0.0
         else:
             self._unregister()
-            # Stop listening for SteamVR quit events once the option is off.
+            # Stop listening for SteamVR quit events once the option is off
             self._shutdown()
 
     # Called when general settings get updated in case autostart option is modified
@@ -602,8 +538,7 @@ class OpenVRService:
 
 
 def _show_warning(title: str, message: str) -> None:
-    # A second tk.Tk() alongside the app root breaks Tk variables/images, so
-    # parent the dialog to the existing root and only create one if none exists.
+    # A second tk.Tk alongside the app root breaks Tk variables/images
     import ui_dialog
 
     root = getattr(tk, "_default_root", None)

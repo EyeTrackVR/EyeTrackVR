@@ -1,6 +1,4 @@
-"""Run in background (background_mode.py): tracking only while a VR game runs or the
-window is open, a short grace period after, the sign-in start entry
-(utils/login_autostart.py), the game the DFR controller sees, and the tray icon module."""
+# Run in background: tracking only while a VR game runs or the window is open, a short grace period after
 
 import sys
 from types import SimpleNamespace
@@ -165,7 +163,7 @@ def test_linux_entry_is_added_and_removed(monkeypatch, tmp_path):
 def test_tray_structure_size_matches_windows():
     import ctypes
 
-    # NOTIFYICONDATAW_V3_SIZE + hBalloonIcon: 976 bytes on 64-bit, 956 on 32-bit.
+    # NOTIFYICONDATAW_V3_SIZE + hBalloonIcon: 976 bytes on 64-bit, 956 on 32-bit
     expected = 976 if ctypes.sizeof(ctypes.c_void_p) == 8 else 956
     assert ctypes.sizeof(tray_icon._NOTIFYICONDATAW) == expected
 

@@ -1,13 +1,4 @@
-"""
-App updates from the project's GitHub releases.
-
-Finds the newest release the user's channel allows (stable only, or stable and
-pre-releases), and on an installed Windows build can update in place: download that
-release's installer, check it against the SHA-256 GitHub publishes for the asset, and
-run it. Nothing here installs without the user asking (utils/update_dialog.py).
-
-Other builds (running from source, Linux tarball) get the release page instead.
-"""
+# App updates from the project's GitHub releases
 
 import hashlib
 import logging
@@ -25,17 +16,15 @@ logger = logging.getLogger(__name__)
 REPOSITORY = "EyeTrackVR/EyeTrackVR"
 RELEASES_API = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30"
 RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases"
-# Installers are only ever taken from this repository's own release downloads.
+# Installers are only ever taken from this repository's own release downloads
 DOWNLOAD_PREFIX = f"https://github.com/{REPOSITORY}/releases/download/"
-# This app's releases. The repository also holds releases of the project's earlier app
-# ("v2.0 BETA 14"), whose numbers would sort above every current version.
+# This app's releases
 RELEASE_NAME = re.compile(r"^EyeTrackApp[ \-]", re.IGNORECASE)
 WINDOWS_INSTALLER = re.compile(r"^EyeTrackVR-Setup-[\w.\-]+\.exe$")
 MAX_INSTALLER_BYTES = 2 * 1024 * 1024 * 1024
 CHUNK = 1024 * 256
 
-# Inno Setup: progress window only, no questions; our installer starts the app again
-# when it sees /RELAUNCH (packaging/windows/installer.iss).
+# Inno Setup: progress window only, no questions; our installer starts the app again when it sees /RELAUNCH
 INSTALLER_ARGUMENTS = "/SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH"
 
 
@@ -60,21 +49,20 @@ class Update:
 
     @property
     def installable(self) -> bool:
-        """This build can replace itself with this release."""
+        # This build can replace itself with this release
         return bool(
             sys.platform == "win32" and getattr(sys, "frozen", False) and self.installer_url and self.installer_sha256
         )
 
 
 def is_prerelease(version: str) -> bool:
-    """An alpha / beta / rc build."""
+    # An alpha / beta / rc build
     parsed = parse_app_version(version)
     return parsed is not None and parsed[1] < 3
 
 
 def include_prereleases(installed: str, opted_in: bool) -> bool:
-    """Someone already running a pre-release keeps getting them: for them "stable only"
-    would mean no updates until the final release."""
+    # Someone already running a pre-release keeps getting them
     return bool(opted_in) or is_prerelease(installed)
 
 
@@ -93,14 +81,14 @@ def _windows_installer(release: dict) -> dict:
 
 
 def pick_update(releases: list, installed: str, prereleases: bool, skipped: str = "") -> Update | None:
-    """The newest published release that is newer than ``installed``, or None."""
+    # The newest published release that is newer than installed, or None
     best = None
     for release in releases:
         if not isinstance(release, dict) or release.get("draft"):
             continue
         if release.get("prerelease") and not prereleases:
             continue
-        # The tag is the version: early 0.3.0 betas were all *named* "EyeTrackApp 0.3.0".
+        # The tag is the version: early 0.3.0 betas were all *named* "EyeTrackApp 0.3.0"
         tag = str(release.get("tag_name") or release.get("name") or "")
         if not RELEASE_NAME.match(tag):
             continue
@@ -132,7 +120,7 @@ def fetch_releases(timeout=(3, 10)) -> list:
 
 
 def check(installed: str, opted_in_prereleases: bool, skipped: str = "", fetch=fetch_releases) -> Update | None:
-    """Ask GitHub. Raises on a network or format problem."""
+    # Ask GitHub. Raises on a network or format problem
     return pick_update(fetch(), installed, include_prereleases(installed, opted_in_prereleases), skipped)
 
 
@@ -155,8 +143,7 @@ def download_installer(
     cancel: threading.Event | None = None,
     open_stream=_open_stream,
 ) -> Path:
-    """Download the release's installer and return its path once its size and SHA-256
-    match what GitHub lists. Anything else is deleted and raises UpdateError."""
+    # Download the release's installer and return its path once its size and SHA-256 match what GitHub lists
     if not (update.installer_url.startswith(DOWNLOAD_PREFIX) and update.installer_sha256):
         raise UpdateError("this release has no verifiable installer")
     if not WINDOWS_INSTALLER.match(update.installer_name) or update.installer_size > MAX_INSTALLER_BYTES:
@@ -204,9 +191,7 @@ def download_installer(
 
 
 def steamvr_running() -> bool:
-    """Whether SteamVR is up on Windows. vrserver.exe and the games it runs hold the
-    driver and OpenXR layer DLLs in the install folder open, so the silent installer
-    would close them or fail half-way. A check that raises doesn't block an update."""
+    # Whether SteamVR is up on Windows. vrserver.exe and the games it runs hold the driver
     if sys.platform != "win32":
         return False
     try:
@@ -219,6 +204,5 @@ def steamvr_running() -> bool:
 
 
 def launch_installer(path: Path) -> None:
-    """Start the downloaded installer. The caller then closes the app so its files can
-    be replaced. Through the shell: the installer asks for elevation itself (UAC)."""
+    # Start the downloaded installer
     os.startfile(str(path), "open", INSTALLER_ARGUMENTS)  # noqa: S606 (verified download)

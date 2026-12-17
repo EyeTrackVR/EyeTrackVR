@@ -13,39 +13,23 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
-/**
- * The session gaze refinement of eyetrackapp/next_refinement.py: fitted after
- * Smart Calib on the passes of the same run, it corrects the model's gaze from
- * the model's own features before anything else reads it. Each function names
- * its Python original. No Android in here; app/src/test compares it with the
- * Python.
- *
- * Per gaze slot (the shared gaze, each eye's own) the correction in pre-tanh
- * space is  delta = z A + b + ((f - mu) / sd) U,  with z and the feature term
- * held to what they spanned during the calibration. Only this closed-form part
- * (the desktop's L1) is fitted here; the desktop's trained spatial adapter (L3)
- * is not.
- */
 object GazeRefine {
     const val Z_CLIP = 0.999
-    const val MAX_DZ = 0.6 // MAX_GAZE_DZ
+    const val MAX_DZ = 0.6
     const val HOLD_MARGIN = 0.1
     const val KEEP_IF_BELOW = 0.95
     const val MIN_TARGETS = 5
     const val MIN_FRAMES_PER_TARGET = 3
-    const val MIN_LID = 0.3 // GAZE_MIN_LID
+    const val MIN_LID = 0.3
 
-    /** The most passes of one dot the fit reads, evenly spread: the fit's time grows with their cube. */
     const val MAX_FRAMES_PER_DOT = 24
 
-    /** RIDGE_ALPHAS. */
     val ALPHAS = DoubleArray(11) { 10.0.pow(-3.0 + 0.5 * it) }
 
     const val FUSED = 0
     const val MONO_L = 1
     const val MONO_R = 2
 
-    /** GAZE_SLOTS; slot s is columns 6 + 2 s and the next of a pass. */
     val SLOT_NAMES = arrayOf("fused", "mono_l", "mono_r")
 
     const val NONE = "none"
@@ -53,37 +37,24 @@ object GazeRefine {
 
     private val Z_MAX = preTanh(Z_CLIP)
 
-    /** pre_tanh: atanh of a model gaze, finite for a saturated one. */
     fun preTanh(y: Double): Double {
         val x = y.coerceIn(-Z_CLIP, Z_CLIP)
         return 0.5 * Math.log1p(2.0 * x / (1.0 - x))
     }
 
-    /** model_key: what a stored refinement is bound to. */
     fun modelKey(name: String): String =
         MessageDigest.getInstance("SHA-256").digest(name.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
 
-    /**
-     * PassRecord: one pass as the model gave it. [vec] is its 12 outputs with
-     * gaze up positive, [feat] each eye's features (left, then right).
-     */
     class Record(val t: Double, val vec: DoubleArray, val feat: FloatArray, val validL: Boolean, val validR: Boolean) {
         fun lid(eye: Int): Double = vec[1 + 3 * eye]
         fun valid(eye: Int): Boolean = if (eye == 0) validL else validR
     }
 
-    /** At most [most] of [frames], evenly spread. */
     fun <T> thin(frames: List<T>, most: Int = MAX_FRAMES_PER_DOT): List<T> {
         if (frames.size <= most) return frames
         return List(most) { frames[(it.toLong() * (frames.size - 1) / (most - 1)).toInt()] }
     }
 
-    // ── The correction of one slot ───────────────────────────────────────────
-
-    /**
-     * ResidualAdapter. [a] is 2 x 2 and [u] d x 2, both row by row; the ranges
-     * are low x, low y, high x, high y.
-     */
     class Adapter(
         val a: DoubleArray,
         val b: DoubleArray,
@@ -96,7 +67,6 @@ object GazeRefine {
     ) {
         val featDim: Int get() = mu.size
 
-        /** delta, for the features [feat] holds from [offset] on. */
         fun delta(zx: Double, zy: Double, feat: FloatArray, offset: Int): DoubleArray {
             var tx = 0.0
             var ty = 0.0
@@ -121,10 +91,8 @@ object GazeRefine {
         }
     }
 
-    /** np.clip: a NaN stays one, and the upper bound wins over a lower one above it. */
     private fun clip(v: Double, low: Double, high: Double): Double = if (v.isNaN()) v else min(max(v, low), high)
 
-    /** FitReport. */
     class Report(var kind: String, var lotoNone: Double) {
         var lotoL1: Double? = null
         var alpha: Double? = null
@@ -132,15 +100,7 @@ object GazeRefine {
         var targets = 0
     }
 
-    // ── The stored state ─────────────────────────────────────────────────────
-
-    /** GazeRefinement: the adapters of the three slots (null where none was kept). */
     class State(val model: String, val featDim: Int, val slots: Array<Adapter?>) {
-        /**
-         * apply: refines the gaze of a 12-vector (gaze up positive) in place.
-         * With one eye absent the shared gaze is that of the present eye (the
-         * model's own routing), so it takes that eye's adapter.
-         */
         fun apply(vec: DoubleArray, feat: FloatArray, validL: Boolean, validR: Boolean) {
             if (vec.size < 8) return
             val d = feat.size / 2
@@ -170,7 +130,6 @@ object GazeRefine {
             return tanh(clip(z + step, -Z_MAX, Z_MAX))
         }
 
-        /** to_payload: the desktop's compact binary form (version 3), base64. */
         fun toPayload(): String {
             val out = java.io.ByteArrayOutputStream()
             val kept = slots.indices.filter { slots[it] != null }
@@ -204,7 +163,6 @@ object GazeRefine {
             private const val HEADER_BYTES = 21
             private const val DAMAGED = "damaged gaze refinement"
 
-            /** _put: float16 for a large matrix that fits, float32 otherwise. */
             private fun put(out: java.io.ByteArrayOutputStream, values: DoubleArray, vararg shape: Int) {
                 val floats = FloatArray(values.size) { values[it].toFloat() }
                 var largest = 0f
@@ -221,7 +179,6 @@ object GazeRefine {
                 out.write(buffer.array())
             }
 
-            /** _take: one array and its shape. */
             private fun take(buffer: ByteBuffer): Pair<DoubleArray, IntArray> {
                 require(buffer.remaining() >= 2) { DAMAGED }
                 val half = buffer.get().toInt() and 0xFF
@@ -244,7 +201,6 @@ object GazeRefine {
                 return r
             }
 
-            /** from_payload. Throws IllegalArgumentException for anything else than a whole version 3 payload. */
             fun fromPayload(text: String): State {
                 val all = Base64.getDecoder().decode(text)
                 require(all.size >= HEADER_BYTES + 4) { DAMAGED }
@@ -256,14 +212,14 @@ object GazeRefine {
                 require(magic.contentEquals(MAGIC) && version == PAYLOAD_VERSION) { "unknown gaze refinement format" }
                 val key = ByteArray(8).also { buffer.get(it) }.joinToString("") { "%02x".format(it) }
                 val featDim = buffer.short.toInt() and 0xFFFF
-                repeat(3) { buffer.short } // the tap shape of the spatial adapters
+                repeat(3) { buffer.short }
                 val count = buffer.get().toInt() and 0xFF
                 val slots = arrayOfNulls<Adapter>(SLOT_NAMES.size)
                 repeat(count) {
                     require(buffer.remaining() >= 3) { DAMAGED }
                     val index = buffer.get().toInt() and 0xFF
                     val flags = buffer.get().toInt()
-                    buffer.get() // the spatial adapter's grid
+                    buffer.get()
                     require(index < slots.size) { DAMAGED }
                     if (flags and 1 != 0) {
                         val (a, aShape) = take(buffer)
@@ -281,14 +237,12 @@ object GazeRefine {
                         ) { DAMAGED }
                         slots[index] = Adapter(a, b, u, mu, sd, maxDelta[0], xRange, fRange)
                     }
-                    // A desktop payload may carry a spatial adapter: read past it.
                     if (flags and 2 != 0) repeat(9) { take(buffer) }
                 }
                 require(!buffer.hasRemaining()) { DAMAGED }
                 return State(key, featDim, slots)
             }
 
-            /** IEEE half precision from a float, to nearest, ties to even (numpy's float16). */
             fun toHalf(value: Float): Short {
                 val bits = value.toRawBits()
                 val sign = bits ushr 31
@@ -316,7 +270,6 @@ object GazeRefine {
                         if ((m and 0x1FFF) + (outM and 1) > 0x1000) outM++
                     }
                 }
-                // A mantissa rounded up past its ten bits carries into the exponent.
                 return ((sign shl 15) or ((outE shl 10) + outM)).toShort()
             }
 
@@ -333,13 +286,6 @@ object GazeRefine {
         }
     }
 
-    // ── Where each dot should read ───────────────────────────────────────────
-
-    /**
-     * invert_mapping: the raw gaze that [toTangents] maps onto [target], by
-     * damped Gauss-Newton from [start]. Null when it does not get there inside
-     * the model's range.
-     */
     fun invertMapping(toTangents: (Double, Double) -> DoubleArray, target: DoubleArray, start: DoubleArray): DoubleArray? {
         val p = doubleArrayOf(start[0].coerceIn(-0.98, 0.98), start[1].coerceIn(-0.98, 0.98))
         val h = 1e-4
@@ -361,12 +307,6 @@ object GazeRefine {
         return if (max(abs(f0[0] - target[0]), abs(f0[1] - target[1])) < 1e-3) p else null
     }
 
-    /**
-     * The targets of fit_session_gaze_refinement for the shared gaze: per dot,
-     * the raw gaze that the Smart Calib mapping now in use ([sources], one per
-     * calibrated eye) reads as that dot, so refined gaze goes through that
-     * mapping as raw gaze did.
-     */
     fun targets(
         dotFrames: Map<Int, List<Record>>, tangents: List<DoubleArray>, sources: List<SmartCal.Fit>, limits: SmartCal.Limits,
     ): Map<Int, DoubleArray> {
@@ -385,16 +325,7 @@ object GazeRefine {
         return targets
     }
 
-    // ── The fit ──────────────────────────────────────────────────────────────
-
-    /**
-     * fit_gaze_refinement: the three slots from each dot's passes and target.
-     * Returns the state as it is stored (null when no slot was worth keeping)
-     * and each slot's report.
-     */
     fun fit(dotFrames: Map<Int, List<Record>>, dotTargets: Map<Int, DoubleArray>, model: String, featDim: Int): Pair<State?, List<Report>> {
-        // Dots shown at the same place (the layout repeats the centre) are one
-        // target: a held-out target is then never also a training one.
         val places = LinkedHashMap<Pair<Long, Long>, Int>()
         fun place(target: DoubleArray) = Pair(Math.rint(target[0] * 1e6).toLong(), Math.rint(target[1] * 1e6).toLong())
         val dots = dotFrames.keys.sorted().filter { dotTargets[it] != null }
@@ -411,7 +342,6 @@ object GazeRefine {
             val features = ArrayList<DoubleArray>()
             for (dot in dots) {
                 val target = dotTargets.getValue(dot)
-                // _slot_data: a pass counts when the slot's eyes were seen and open.
                 val frames = dotFrames.getValue(dot).filter { fr ->
                     fr.vec.size >= col + 2 && fr.feat.size == 2 * featDim && eyes.all { fr.valid(it) && fr.lid(it) >= MIN_LID }
                 }
@@ -439,13 +369,6 @@ object GazeRefine {
         return Pair(State.fromPayload(State(modelKey(model), featDim, slots).toPayload()), reports)
     }
 
-    /**
-     * fit_gaze_adapter: the ridge residual  R ~ z A + b + std(f) U  with A and
-     * b free, its strength chosen by leaving one dot out at a time, and kept
-     * only when that beats leaving the gaze alone. [z] is the pre-tanh model
-     * gaze of each pass, [residual] how far it is from where it should be,
-     * [groups] its dot and [features] its features.
-     */
     fun fitAdapter(
         z: List<DoubleArray>, residual: List<DoubleArray>, groups: List<Int>, features: List<DoubleArray>,
     ): Pair<Adapter?, Report> {
@@ -458,7 +381,6 @@ object GazeRefine {
         if (report.targets < MIN_TARGETS || d == 0) return Pair(null, report)
         report.lotoNone = members.sumOf { k -> k.sumOf { abs(residual[it][0]) + abs(residual[it][1]) } / (2.0 * k.size) } / members.size
 
-        // _L1Kernel: the features standardized over every pass, as their kernel.
         val mu = DoubleArray(d) { j -> features.sumOf { it[j] } / n }
         val sd = DoubleArray(d) { j ->
             val s = sqrt(features.sumOf { (it[j] - mu[j]) * (it[j] - mu[j]) } / n)
@@ -476,18 +398,16 @@ object GazeRefine {
         }
         val energy = (0 until n).sumOf { k[it][it] }.let { if (it == 0.0) 1.0 else it / n }
 
-        // The free part: z and a constant. H projects onto it, P solves for it.
         val x0 = Array(n) { doubleArrayOf(z[it][0], z[it][1], 1.0) }
         val svd = Linear.svd(x0)
         val cutoff = 1e-15 * n * svd.s[0]
         val rank = (0 until 3).filter { svd.s[it] > cutoff }
         val ux = Array(n) { i -> DoubleArray(rank.size) { svd.u[i][rank[it]] } }
-        fun project(values: Array<DoubleArray>): Array<DoubleArray> { // H @ values
+        fun project(values: Array<DoubleArray>): Array<DoubleArray> {
             val inner = Array(rank.size) { r -> DoubleArray(values[0].size) { c -> (0 until n).sumOf { ux[it][r] * values[it][c] } } }
             return Array(n) { i -> DoubleArray(values[0].size) { c -> rank.indices.sumOf { ux[i][it] * inner[it][c] } } }
         }
 
-        // IH K IH, the kernel of what z and the constant do not explain.
         val kt = Array(n) { k[it].copyOf() }
         val hk = project(k)
         for (i in 0 until n) for (j in 0 until n) kt[i][j] -= hk[i][j]
@@ -498,7 +418,7 @@ object GazeRefine {
             kt[i][j] = mean
             kt[j][i] = mean
         }
-        val q = kt // its eigenvectors, one per column
+        val q = kt
         val values = Eigen.symmetric(q)
         for (i in 0 until n) values[i] = max(values[i], 0.0)
 
@@ -506,7 +426,6 @@ object GazeRefine {
         val hr = project(r)
         val qtr = Array(n) { i -> DoubleArray(2) { c -> (0 until n).sumOf { q[it][i] * r[it][c] } } }
 
-        // loo: each pass's delta from the fit without its own dot, in closed form.
         var best = Double.POSITIVE_INFINITY
         var bestAlpha = ALPHAS[0]
         val w = DoubleArray(n)
@@ -553,7 +472,6 @@ object GazeRefine {
         if (!(best <= KEEP_IF_BELOW * report.lotoNone)) return Pair(null, report)
         report.kind = L1
 
-        // _fit_l1 on every pass, in the kernel form: U = Fs^T v, [A; b] = P (R - K v).
         val lambda = bestAlpha * energy
         val ihr = Array(n) { i -> doubleArrayOf(r[i][0] - hr[i][0], r[i][1] - hr[i][1]) }
         val inner = Array(n) { i -> DoubleArray(2) { c -> (0 until n).sumOf { q[it][i] * ihr[it][c] } / (values[i] + lambda) } }
@@ -566,7 +484,7 @@ object GazeRefine {
             u[2 * j + 1] += fs[i][j] * v[i][1]
         }
         val term = Array(n) { i -> DoubleArray(2) { c -> (0 until n).sumOf { k[i][it] * v[it][c] } } }
-        val free = Array(3) { DoubleArray(2) } // rows: A (two), then b
+        val free = Array(3) { DoubleArray(2) }
         for (c in 0..1) for (j in rank.indices) {
             val along = (0 until n).sumOf { svd.u[it][rank[j]] * (r[it][c] - term[it][c]) } / svd.s[rank[j]]
             for (i in 0 until 3) free[i][c] += svd.v[i][rank[j]] * along
@@ -586,7 +504,6 @@ object GazeRefine {
         return Pair(adapter, report)
     }
 
-    /** held_range: low x, low y, high x, high y of [rows], a tenth of the span wider on each side. */
     fun heldRange(rows: List<DoubleArray>): DoubleArray {
         val out = DoubleArray(4)
         for (c in 0..1) {
@@ -599,7 +516,6 @@ object GazeRefine {
         return out
     }
 
-    /** np.linalg.solve(a, b) for a square [a], by elimination with row pivoting. Both are overwritten. */
     private fun solve(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
         val n = a.size
         for (col in 0 until n) {
@@ -628,12 +544,7 @@ object GazeRefine {
     }
 }
 
-/** Eigenvalues and eigenvectors of a symmetric matrix (EISPACK's tred2 and tql2). */
 object Eigen {
-    /**
-     * [v] = Q diag(values) Q^T. Returns the eigenvalues; [v] becomes Q, the
-     * eigenvector of values[i] in column i.
-     */
     fun symmetric(v: Array<DoubleArray>): DoubleArray {
         val n = v.size
         val d = DoubleArray(n)
@@ -644,7 +555,6 @@ object Eigen {
         return d
     }
 
-    /** Householder reduction to tridiagonal form: d the diagonal, e the off-diagonal, [v] the transform. */
     private fun tridiagonal(v: Array<DoubleArray>, d: DoubleArray, e: DoubleArray) {
         val n = v.size
         for (j in 0 until n) d[j] = v[n - 1][j]
@@ -720,7 +630,6 @@ object Eigen {
         e[0] = 0.0
     }
 
-    /** The tridiagonal form to its eigenvalues by implicit QL, turning [v] with it. */
     private fun diagonal(v: Array<DoubleArray>, d: DoubleArray, e: DoubleArray) {
         val n = v.size
         for (i in 1 until n) e[i - 1] = e[i]
@@ -782,10 +691,6 @@ object Eigen {
     }
 }
 
-/**
- * The passes of a Smart Calib run as the model gave them, for the refinement
- * fit (next_refinement's recording). The tracking thread adds, the run takes.
- */
 class PassRecorder(private val clock: () -> Double = { System.nanoTime() / 1e9 }) {
     private val held = ArrayDeque<GazeRefine.Record>()
     @Volatile private var closed = false
@@ -798,12 +703,10 @@ class PassRecorder(private val clock: () -> Double = { System.nanoTime() / 1e9 }
         val record = GazeRefine.Record(clock(), vec, feat.copyOf(), pass.valid[LEFT], pass.valid[RIGHT])
         synchronized(held) {
             held.addLast(record)
-            // A wait on the scene or the user holds far fewer than this.
             if (held.size > MOST_HELD) held.removeFirst()
         }
     }
 
-    /** The passes inside [window] (start, end); everything held so far is then let go. */
     fun take(window: DoubleArray?): List<GazeRefine.Record> = synchronized(held) {
         val taken = if (window == null) emptyList() else held.filter { it.t in window[0]..window[1] }
         held.clear()

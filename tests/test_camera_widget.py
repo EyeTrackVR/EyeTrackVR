@@ -1,6 +1,4 @@
-"""CameraWidget stop/start when a capture worker outlives its join: the next
-start waits for it instead of un-cancelling it, and a stop cancels that
-deferred start."""
+# CameraWidget stop/start when a capture worker outlives its join
 
 import threading
 import tomllib
@@ -19,8 +17,7 @@ EN_TOML = Path(__file__).resolve().parents[1] / "eyetrackapp" / "lang" / "en.tom
 
 
 class _BlockingCamera:
-    """A Camera.run stand-in that blocks in an un-interruptible 'open' first,
-    then runs until the shared cancellation_event is set, like the real one."""
+    # A Camera.run stand-in that blocks in an un-interruptible 'open' first
 
     def __init__(self, widget):
         self.widget = widget
@@ -50,8 +47,7 @@ class _BlockingCamera:
 
 @pytest.fixture
 def widget(monkeypatch):
-    """A widget whose camera worker blocks; ``widget.helpers`` lists every
-    thread camera_widget starts, so a test can wait for a deferred start."""
+    # A widget whose camera worker blocks; widget.helpers lists every thread camera_widget starts
     helpers = []
 
     class _Recorded(threading.Thread):
@@ -98,7 +94,7 @@ def test_restart_waits_for_worker_stuck_past_stop_timeout(widget):
     before = len(w.helpers)
     w.start()
     starter = _deferred_starter(w, before)
-    # The old worker must keep seeing the cancel; nothing new runs yet.
+    # The old worker must keep seeing the cancel; nothing new runs yet
     assert w.cancellation_event.is_set()
     assert not w.started()
     assert cam.running == 1
@@ -181,7 +177,7 @@ def test_other_settings_do_not_restart_the_camera(widget):
 
 
 def _status_text(camera_state, usb_conflict, shared=False, psvr2_problem=""):
-    """The status render_tick shows for a camera in this state."""
+    # The status render_tick shows for a camera in this state
 
     class _Shown(Exception):
         pass

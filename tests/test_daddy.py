@@ -1,12 +1,11 @@
-"""DADDY's heatmap decoding (daddy.get_final_preds): the landmark is read off
-each heatmap to sub-pixel precision and scaled to the camera image."""
+# DADDY's heatmaps: the landmark is read off each heatmap to sub-pixel precision
 
 import numpy as np
 import pytest
 
 import daddy
 
-# daddy.taylor solves its 2x2 system with np.matrix, which numpy discourages.
+# daddy.taylor solves its 2x2 system with np.matrix, which numpy discourages
 pytestmark = pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
 
 
@@ -20,7 +19,7 @@ def _heatmaps(*peaks, sigma=2.0):
 def test_landmarks_are_found_between_heatmap_pixels(peak):
     preds, maxvals = daddy.get_final_preds(_heatmaps(peak), 192)
 
-    # Scaled from the 48 px heatmap to the 192 px image, within a tenth of a heatmap pixel.
+    # Scaled from the 48 px heatmap to the 192 px image, within a tenth of a heatmap pixel
     np.testing.assert_allclose(preds[0, 0] / 192 * daddy.heatmap_size, peak, atol=0.1)
     assert 0.9 < maxvals[0, 0, 0] <= 1.0
 

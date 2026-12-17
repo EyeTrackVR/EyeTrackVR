@@ -1,22 +1,4 @@
-"""Lightweight hover tooltips that work under sv-ttk dark.
-
-Tk ships no built-in tooltip widget, and stdlib's ``idlelib.tooltip.Hovertip``
-uses a hardcoded light background that looks broken on a dark theme. This
-module is small enough to live inline rather than pulling in another dep.
-
-Design choices that fix the macOS/Aqua flicker we hit with a naïve approach:
-
-* **One Toplevel per Tooltip, reused.** Built lazily on first hover, then kept
-  around hidden between showings. Re-creating it on every Enter caused the
-  visible flicker: Aqua maps the new window at (0,0), processes layout,
-  applies overrideredirect, then jumps it into place. Reuse skips all that.
-* **``-alpha 0`` until placed.** Even with ``withdraw()`` + ``deiconify()``,
-  the first ``deiconify`` on macOS occasionally shows one frame at the old
-  geometry before settling. Setting alpha to 0, positioning, then alpha to 1
-  guarantees the user only ever sees the final placement.
-* **Hide via ``withdraw``.** Destroying the Toplevel each time is slow and
-  leaves a brief ghost on Aqua. ``withdraw`` is immediate.
-"""
+# Lightweight hover tooltips that work under sv-ttk dark
 
 from __future__ import annotations
 
@@ -25,12 +7,10 @@ from tkinter import ttk
 from ui_theme import color
 
 
-# Style applied to the inner label. Configured once on first use against
-# whichever root the first tooltip is attached to; ttk styles are tied to a
-# Tk interpreter, not a specific widget, so this is safe to share.
+# Style applied to the inner label
 _STYLE_NAME = "Tooltip.TLabel"
 
-# Set to True after we've configured the shared ttk style on the interpreter.
+# Set to True after we've configured the shared ttk style on the interpreter
 _STYLE_READY = False
 
 
@@ -48,7 +28,7 @@ def _ensure_style(widget: tk.Misc) -> None:
         )
         _STYLE_READY = True
     except tk.TclError:
-        # Style call can fail during shutdown; tooltips just won't show.
+        # Style call can fail during shutdown; tooltips just won't show
         pass
 
 
@@ -67,16 +47,12 @@ class Tooltip:
         self._tip: tk.Toplevel | None = None
         self._label: ttk.Label | None = None
         self._after_id: str | None = None
-        # Track whether the tip is currently mapped so we don't re-deiconify
-        # mid-hover (which can cause Aqua to bounce the window briefly).
+        # Track whether the tip is currently mapped so we don't re-deiconify mid-hover
         self._visible = False
-        # Last cursor screen position seen for this widget. We position the
-        # tooltip near the cursor (not the widget origin) so it tracks where
-        # the user is actually looking.
+        # Last cursor screen position seen for this widget
         self._last_x_root = 0
         self._last_y_root = 0
-        # ``add="+"`` so tooltip bindings don't clobber existing handlers on
-        # the same widget (e.g. a custom <Enter> on a button for visual flair).
+        # add="+" so tooltip bindings don't clobber existing handlers on the same widget
         widget.bind("<Enter>", self._on_enter, add="+")
         widget.bind("<Motion>", self._on_motion, add="+")
         widget.bind("<Leave>", self._on_leave, add="+")
@@ -102,10 +78,7 @@ class Tooltip:
             self._after_id = None
 
     def _on_motion(self, event) -> None:
-        # While the tooltip is *not* yet visible we track the cursor so it
-        # appears near where the user is hovering. Once visible we leave it
-        # alone: sliding the tooltip around feels jittery and is also how
-        # we get into <Enter>/<Leave> ping-pong.
+        # While the tooltip is *not* yet visible we track the cursor so it appears near where the user is hovering
         if self._visible:
             return
         self._last_x_root = event.x_root
@@ -137,7 +110,7 @@ class Tooltip:
             self._after_id = None
 
     def _ensure_tip(self) -> tk.Toplevel | None:
-        """Build the Toplevel + label once, then reuse them for every show."""
+        # Build the Toplevel + label once, then reuse them for every show
         if self._tip is not None:
             return self._tip
         try:
@@ -156,18 +129,14 @@ class Tooltip:
             tip.wm_attributes("-topmost", True)
         except tk.TclError:
             pass
-        # ``-alpha 0`` keeps the window invisible during the first deiconify
-        # so position changes never flash to the user. We flip it to 1 once
-        # geometry is in place. If the platform doesn't support alpha (rare
-        # under modern Tk) we just skip the trick; withdraw/deiconify alone
-        # works well enough on those platforms.
+        # -alpha 0 keeps the window invisible during the first deiconify so position changes never flash to the user
         self._alpha_supported = True
         try:
             tip.wm_attributes("-alpha", 0.0)
         except tk.TclError:
             self._alpha_supported = False
         tip.configure(bg=color("tooltip_border"))
-        # 1px outer border in #3a3a3a around the body.
+        # 1px outer border in #3a3a3a around the body
         inner = tk.Frame(tip, bg=color("tooltip_bg"), padx=0, pady=0)
         inner.pack(padx=1, pady=1)
         label = ttk.Label(
@@ -194,7 +163,7 @@ class Tooltip:
         except tk.TclError:
             return
 
-        # Make sure size info is current before placing the window.
+        # Make sure size info is current before placing the window
         try:
             tip.update_idletasks()
         except tk.TclError:
@@ -231,7 +200,7 @@ class Tooltip:
         if tip is None:
             return
         try:
-            # Re-arm the alpha gate so the next show doesn't flash old contents.
+            # Re-arm the alpha gate so the next show doesn't flash old contents
             if self._alpha_supported:
                 tip.wm_attributes("-alpha", 0.0)
             tip.withdraw()
@@ -240,6 +209,5 @@ class Tooltip:
 
 
 def attach_tooltip(widget: tk.Widget, text: str, **kwargs) -> Tooltip:
-    """Attach a hover tooltip to ``widget``. Returns the Tooltip instance so
-    callers can later update text via ``.update_text()`` if needed."""
+    # Attach a hover tooltip to widget
     return Tooltip(widget, text, **kwargs)

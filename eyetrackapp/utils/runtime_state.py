@@ -1,6 +1,4 @@
-"""Process-local live state shared between camera threads and the settings UI.
-Not persisted; values flow one-way from producer (eye processor) to consumer
-(tk canvas). A single lock protects the dict; writes are tiny floats."""
+# Process-local live state shared between camera threads and the settings UI
 
 from __future__ import annotations
 from threading import Lock

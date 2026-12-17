@@ -1,23 +1,4 @@
-"""
-OpenXR apps as EyeTrackVR's OpenXR layer sees them (native/openxr_layer/src/status.h).
-
-The layer is implicit, so it loads into every OpenXR app on any runtime (SteamVR, VDXR, WMR,
-Pimax, Monado, WiVRn...). Each instance leaves a small JSON report:
-
-- the app, engine, executable, runtime, headset and graphics API;
-- whether the layer serves EyeTrackVR's gaze to it ("etvr"), the runtime's own eye tracking is in
-  use ("runtime"), or the app doesn't use eye gaze ("none");
-- the support flag it last reported, and whether Quad-Views-Foveated set up its eye tracker
-  (it only does for games that asked for quad views);
-- how often gaze was located, for QVF and for the game itself, and when last.
-
-A report is a claim, not proof: an app that crashed leaves its file behind, and a process id
-can be reused. A report only counts while its process is alive with the same executable.
-On Windows the others are deleted. On Linux a game can run in another PID namespace
-(Flatpak Steam, a container started with PRESSURE_VESSEL_SHARE_PID=0; Steam's default
-container shares the host's), where its pid means nothing here: such reports are ignored,
-and only deleted once a day old. Everything here only reads, except that cleanup.
-"""
+# OpenXR apps as EyeTrackVR's OpenXR layer sees them (native/openxr_layer/src/status.h)
 
 from __future__ import annotations
 
@@ -74,13 +55,13 @@ class XrApp:
         return ntpath.basename(self.exe).lower()
 
     def gaze_recent(self, now_ms: int | None = None) -> bool:
-        """Gaze was located for this app within the last few seconds."""
+        # Gaze was located for this app within the last few seconds
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         return bool(self.last_gaze_unix_ms) and now_ms - self.last_gaze_unix_ms <= GAZE_RECENT_MS
 
 
 def status_dir() -> Path | None:
-    """Where the layer writes its reports (status.h), or None on an OS without the layer."""
+    # Where the layer writes its reports (status.h), or None on an OS without the layer
     overridden = os.environ.get("ETVR_XR_STATUS_DIR")
     if overridden:
         return Path(overridden)
@@ -93,7 +74,7 @@ def status_dir() -> Path | None:
 
 
 def parse(text: str, key: str = "") -> XrApp | None:
-    """One report, or None if it isn't one."""
+    # One report, or None if it isn't one
     try:
         data = json.loads(text)
     except ValueError:
@@ -156,7 +137,7 @@ def pid_alive(pid: int) -> bool:
 
 
 def process_exe(pid: int) -> str:
-    """The process's executable, or "" when it can't be read."""
+    # The process's executable, or "" when it can't be read
     if sys.platform == "win32":
         from ovr.dfr_monitor import process_image_path
 
@@ -172,7 +153,7 @@ def _same_exe(a: str, b: str) -> bool:
         return True  # can't tell: trust the live pid
     if "\\" in a or "\\" in b:  # Windows paths: case-insensitive
         return ntpath.normcase(a) == ntpath.normcase(b)
-    # Linux appends " (deleted)" to replaced executables.
+    # Linux appends " (deleted)" to replaced executables
     return a.removesuffix(" (deleted)") == b.removesuffix(" (deleted)")
 
 
@@ -186,7 +167,7 @@ def read_apps(
     exe_of: Callable[[int], str] = process_exe,
     cleanup: bool = True,
 ) -> list[XrApp]:
-    """Live OpenXR apps, most recently updated first."""
+    # Live OpenXR apps, most recently updated first
     directory = directory if directory is not None else status_dir()
     if directory is None:
         return []
@@ -224,7 +205,7 @@ def read_apps(
 
 
 def for_pid(apps: list[XrApp], pid: int) -> XrApp | None:
-    """The report that best describes this process: the one serving gaze, else the newest."""
+    # The report that best describes this process: the one serving gaze, else the newest
     mine = [a for a in apps if a.pid == pid]
     if not mine:
         return None
@@ -232,7 +213,7 @@ def for_pid(apps: list[XrApp], pid: int) -> XrApp | None:
 
 
 def foreground(apps: list[XrApp]) -> XrApp | None:
-    """The OpenXR app most likely in the headset: gaze being read, else served, else newest."""
+    # The OpenXR app most likely in the headset: gaze being read, else served, else newest
     if not apps:
         return None
     now = int(time.time() * 1000)

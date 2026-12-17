@@ -1,6 +1,4 @@
-"""HTTP cameras against a real local server: which streams open through FFmpeg as
-before, which need the plain reader (http_mjpeg), and the reason logged when
-nothing works. Includes a PSVR2-sized picture with both eyes on one connection."""
+# HTTP cameras against a real local server: which streams open through FFmpeg as before
 
 import logging
 import queue
@@ -21,7 +19,7 @@ from utils.img_utils import eye_frame
 
 
 def _eyes_jpeg():
-    """Both eyes side by side, 400x200 like the PSVR2: left dark, right bright."""
+    # Both eyes side by side, 400x200 like the PSVR2: left dark, right bright
     frame = np.full((200, 400, 3), 40, np.uint8)
     frame[:, 200:] = 210
     return cv2.imencode(".jpg", frame)[1].tobytes()
@@ -89,7 +87,7 @@ def _closed_port_url():
 
 
 def _run_camera(url, frames=3, extra=None, timeout=20.0):
-    """Run a real capture thread until it delivered ``frames`` frames."""
+    # Run a real capture thread until it delivered frames frames
     out = queue.Queue(maxsize=20)
     cam = Camera(
         types.SimpleNamespace(capture_source=url),
@@ -151,7 +149,7 @@ def test_one_stream_feeds_both_eyes_over_one_connection(serve):
     left = eye_frame(frames[0], "bigscreen", True, 0)
     assert left.shape == right.shape == (200, 200, 3)
     assert left.mean() < 60 and right.mean() > 190
-    # ETVR mode gives each eye the whole picture; the crop boxes pick the eyes.
+    # ETVR mode gives each eye the whole picture; the crop boxes pick the eyes
     assert eye_frame(frames[0], "etvr", True, 0).shape == (200, 400, 3)
 
 

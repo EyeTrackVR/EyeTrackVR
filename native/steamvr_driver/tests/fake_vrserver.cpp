@@ -1,12 +1,4 @@
-// A minimal stand-in for vrserver: loads the real driver binary, registers a fake HMD the way
-// a headset driver does, runs frames, and prints what reaches the eye tracking component.
-//
-//   fake_vrserver <driver .dll/.so> <shim|direct> [frames] [deny]
-//     shim    HMD is added after the driver loads (goes through the patched TrackedDeviceAdded)
-//     direct  HMD is added before the driver loads (driver must find it on its own)
-//     deny    HMD container refuses other drivers' writes, like a strict vrserver might
-//
-// Output is one key=value line per event, for tests to parse.
+// A minimal stand-in for vrserver
 
 #include <chrono>
 #include <cstdio>
@@ -151,7 +143,7 @@ namespace {
         DriverPose_t GetPose() override { return {}; }
     } g_hmd;
 
-    char g_dummy[64]; // settings / driver manager / resources: required non-null, never called here
+    char g_dummy[64]; // settings / driver manager / resources
 
     struct FakeContext : IVRDriverContext {
         void* GetGenericInterface(const char* version, EVRInitError* error) override {
@@ -171,11 +163,10 @@ namespace {
         DriverHandle_t GetDriverHandle() override { return 1; }
     } g_context;
 
-    // The headset's own driver registering its HMD through its own host object.
+    // The headset's own driver registering its HMD through its own host object
     void addHmd() {
         g_otherDriverHost.pendingReal = &g_hmd;
-        // A real headset driver only has the interface pointer SteamVR gave it. volatile keeps the
-        // compiler from seeing the concrete type and devirtualizing the call past the vtable.
+        // A real headset driver only has the interface pointer SteamVR gave it. volatile keeps the compiler from seeing the concrete type and devirtualizing the call past the vtable
         IVRServerDriverHost* volatile host = &g_otherDriverHost;
         host->TrackedDeviceAdded("FAKE-HMD-1", TrackedDeviceClass_HMD, &g_hmd);
         ITrackedDeviceServerDriver* registered = g_otherDriverHost.hmd ? g_otherDriverHost.hmd : &g_hmd;

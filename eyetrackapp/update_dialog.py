@@ -1,11 +1,4 @@
-"""
-The "a new version is available" window, and the checks that open it.
-
-One check runs at startup (if "Check For Updates" is on); General settings has a button
-for another. The window offers to update in place where the build can (utils/updater.py),
-the release page otherwise, and "Skip this version". Installing only ever starts from
-the user's click.
-"""
+# The "a new version is available" window, and the checks that open it
 
 import logging
 import threading
@@ -22,14 +15,12 @@ logger = logging.getLogger(__name__)
 
 NOTES_MAX_CHARS = 4000
 
-# Set by install(): what check_now() needs from the running app.
+# Set by install(): what check_now() needs from the running app
 _app: dict = {}
 
 
 def install(root, config, version: str, quit_app, style_window=None) -> None:
-    """Remember the running app, for the startup check and General settings' button.
-    ``quit_app`` closes the app (so the installer can replace it); ``style_window``
-    themes a new Toplevel."""
+    # Remember the running app, for the startup check and General settings' button. quit_app closes the app
     _app.update(root=root, config=config, version=version, quit_app=quit_app, style_window=style_window)
 
 
@@ -39,7 +30,7 @@ def check_at_startup() -> None:
 
 
 def check_now() -> None:
-    """The user asked: also say so when there is nothing new, or it failed."""
+    # The user asked: also say so when there is nothing new, or it failed
     if _app:
         _check(manual=True)
 
@@ -47,7 +38,7 @@ def check_now() -> None:
 def _check(manual: bool) -> None:
     root, settings, version = _app["root"], _app["config"].settings, _app["version"]
     prereleases = bool(getattr(settings, "gui_update_beta", False))
-    # A manual check shows a version the user chose to skip again.
+    # A manual check shows a version the user chose to skip again
     skipped = "" if manual else str(getattr(settings, "gui_update_skip_version", "") or "")
 
     def work():
@@ -87,8 +78,7 @@ class UpdateWindow:
         self.window: tk.Toplevel | None = None
         self._cancel = threading.Event()
         self._busy = False
-        # A verified installer kept while SteamVR blocks the install: a retry
-        # starts it without downloading again.
+        # A verified installer kept while SteamVR blocks the install: a retry starts it without downloading again
         self._downloaded = None
 
     def show(self) -> None:
@@ -155,7 +145,7 @@ class UpdateWindow:
             self.window = None
 
     def _ui(self, callback) -> None:
-        """Run on the Tk thread, unless the window is gone."""
+        # Run on the Tk thread, unless the window is gone
 
         def run():
             if self.window is not None:
@@ -214,7 +204,7 @@ class UpdateWindow:
 
     def _run_installer(self, path) -> None:
         if updater.steamvr_running():
-            # Checked here, not before the download: SteamVR may have started since.
+            # Checked here, not before the download: SteamVR may have started since
             logger.info("Update held back: SteamVR is running.")
             self._downloaded = path
             self._failed(tr("update.close_steamvr"))

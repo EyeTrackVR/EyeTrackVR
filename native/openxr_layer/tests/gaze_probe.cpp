@@ -1,21 +1,4 @@
-// Headless OpenXR app that uses XR_EXT_eye_gaze_interaction the way a game does, to test the
-// layer against any runtime with XR_MND_headless (Monado, the fake test runtime).
-//
-//   gaze_probe [iterations]                          through the system OpenXR loader
-//   gaze_probe [iterations] --direct <layer> <runtime>
-//       no loader: load the layer and runtime libraries and chain them the way the loader does
-//       (negotiate, XrApiLayerCreateInfo, the layer's xrGetInstanceProcAddr)
-// Prints key=value lines. With EyeTrackVR (or a test writer) publishing gaze it should show
-// supports=1, active=1 and a gaze forward vector matching the published direction.
-//
-// ETVR_PROBE_QVF=1 uses eye gaze the way Quad-Views-Foveated does: it first creates a throwaway
-// instance without extensions and enumerates extensions through that instance's
-// xrGetInstanceProcAddr (the chain below, not the loader), then uses an action with no subaction
-// paths and locates it against VIEW at the predicted display time. Its action set has QVF's name,
-// so the layer reports it as QVF.
-//
-// With ETVR_XR_STATUS_DIR set (the layer writes its status reports there), it prints this
-// process's report as status=<json> before exiting.
+// Headless OpenXR app that uses XR_EXT_eye_gaze_interaction the way a game does, to test the layer against any runtime with XR_MND_headless
 
 #include <cmath>
 #include <cstdio>
@@ -43,14 +26,13 @@
 #define XR_USE_TIMESPEC
 #endif
 
-// ETVR_PROBE_VULKAN=1 at run time (when built with Vulkan): a Vulkan session instead of a headless
-// one, for runtimes that only focus real graphics sessions (Monado before late 2023).
+// ETVR_PROBE_VULKAN=1 at run time
 #ifdef ETVR_PROBE_VULKAN
 #include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
 #endif
 
-// Every OpenXR call goes through the function pointers below, named like the API.
+// Every OpenXR call goes through the function pointers below, named like the API
 #ifndef XR_NO_PROTOTYPES
 #define XR_NO_PROTOTYPES
 #endif
@@ -97,7 +79,7 @@ namespace {
 #endif
     }
 
-    // --direct: what the loader would do for one layer on top of one runtime.
+    // --direct: what the loader would do for one layer on top of one runtime
     PFN_xrGetInstanceProcAddr g_runtimeGipa;
     PFN_xrGetInstanceProcAddr g_layerGipa;
     PFN_xrCreateApiLayerInstance g_layerCreate;
@@ -114,7 +96,7 @@ namespace {
         std::strcpy(next.layerName, "XR_APILAYER_EYETRACKVR_eye_gaze");
         next.nextGetInstanceProcAddr = g_runtimeGipa;
         next.nextCreateApiLayerInstance = terminatorCreate;
-        // ETVR_PROBE_LAYER_TWICE: the layer in the chain twice, as when the loader finds its manifest twice.
+        // ETVR_PROBE_LAYER_TWICE: the layer in the chain twice, as when the loader finds its manifest twice
         XrApiLayerNextInfo twice = next;
         twice.nextGetInstanceProcAddr = g_layerGipa;
         twice.nextCreateApiLayerInstance = g_layerCreate;
@@ -124,7 +106,7 @@ namespace {
         create.nextInfo = std::getenv("ETVR_PROBE_LAYER_TWICE") ? &twice : &next;
         return g_layerCreate(info, &create, instance);
     }
-    // The loader adds the extensions a layer's manifest declares.
+    // The loader adds the extensions a layer's manifest declares
     XrResult XRAPI_CALL directEnumerate(const char* layer, uint32_t cap, uint32_t* count, XrExtensionProperties* props) {
         uint32_t n = 0;
         XrResult r = g_runtimeEnumerate(layer, 0, &n, nullptr);
@@ -306,7 +288,7 @@ int main(int argc, char** argv) {
     XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO};
     sci.systemId = system;
 #ifdef ETVR_PROBE_VULKAN
-    // The runtime creates the Vulkan instance and device itself (XR_KHR_vulkan_enable2).
+    // The runtime creates the Vulkan instance and device itself (XR_KHR_vulkan_enable2)
     XrGraphicsBindingVulkan2KHR binding2{XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
     if (vulkan) {
         PFN_xrGetVulkanGraphicsRequirements2KHR getReqs;
@@ -414,8 +396,7 @@ int main(int argc, char** argv) {
     rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     CHECK(xrCreateReferenceSpace(session, &rsci, &localSpace));
 
-    // Session state machine and an empty frame loop, like a game. Runtimes such as Monado only
-    // move a session past READY (and give it focus) once it submits frames, headless or not.
+    // Session state machine and an empty frame loop, like a game
     XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     bool running = false;
     auto pumpEvents = [&]() -> XrResult {
@@ -437,7 +418,7 @@ int main(int argc, char** argv) {
         }
         return XR_SUCCESS;
     };
-    // One empty frame; returns the predicted display time (0 before the session runs).
+    // One empty frame; returns the predicted display time (0 before the session runs)
     auto frame = [&]() -> XrTime {
         if (!running) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -520,7 +501,7 @@ int main(int argc, char** argv) {
 
     if (const char* dir = std::getenv("ETVR_XR_STATUS_DIR")) {
         std::this_thread::sleep_for(std::chrono::milliseconds(600)); // the layer coalesces writes
-        // This process's first served instance: "<pid>-<n>.json" with the highest n.
+        // This process's first served instance: "<pid>-<n>.json" with the highest n
         std::string found;
         for (int n = 1; n <= 8; n++) {
             std::ifstream file(std::string(dir) + "/" + std::to_string(PROBE_PID) + "-" + std::to_string(n) + ".json");

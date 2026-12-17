@@ -1,33 +1,9 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import sys
 
-# A separate native webview event loop is needed alongside Tk. Handle it before
-# camera/model initialization, including in the frozen desktop executable.
+# A separate native webview event loop is needed alongside Tk
 if __name__ == "__main__" and sys.argv[1:2] == ["--contribution-verification"]:
     from contributions.verification import run_helper
 
@@ -37,13 +13,13 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--contribution-verification"]:
         raise SystemExit(1) from None
     raise SystemExit(0)
 
-# Per-game DFR's SteamVR game monitor (ovr/dfr.py starts it; its own OpenVR session).
+# Per-game DFR's SteamVR game monitor (ovr/dfr.py starts it; its own OpenVR session)
 if __name__ == "__main__" and sys.argv[1:2] == ["--dfr-monitor"] and len(sys.argv) > 2:
     from ovr import dfr_monitor
 
     raise SystemExit(dfr_monitor.run(int(sys.argv[2])))
 
-# Run by the uninstallers: remove EyeTrackVR's SteamVR driver registration and OpenXR layer.
+# Run by the uninstallers: remove EyeTrackVR's SteamVR driver registration and OpenXR layer
 if __name__ == "__main__" and sys.argv[1:2] == ["--unregister-integrations"]:
     from ovr import openxr_layer_registration, steamvr_driver_registration
 
@@ -54,8 +30,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--unregister-integrations"]:
     login_autostart.set_enabled(False)
     raise SystemExit(0)
 
-# "Check VR eye gaze" self-test (ovr/gaze_selftest.py): a text report, no GUI. The probe is its
-# short-lived OpenVR child (openvr.init is per process; the app may hold a session already).
+# "Check VR eye gaze" self-test (ovr/gaze_selftest.py): a text report, no GUI
 if __name__ == "__main__" and sys.argv[1:2] == ["--gaze-selftest"]:
     from ovr import gaze_selftest
 
@@ -133,10 +108,7 @@ if is_nt:
 # Random environment variable to speed up webcam opening on the MSMF backend.
 # https://github.com/opencv/opencv/issues/17687
 os.environ["OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"] = "0"
-# FFmpeg prints "[mjpeg @ ...] error dc" for every truncated frame of a wireless
-# stream, e.g. one cut off at exit; the capture code already handles bad frames.
-# Quiet (AV_LOG_QUIET): OpenCV's log callback still prints some decoder errors at
-# AV_LOG_FATAL. Set the variable yourself (e.g. 16) to see them again.
+# FFmpeg prints "[mjpeg @ ...] error dc" for every truncated frame of a wireless stream, e.g. one cut off at exit
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
 WINDOW_NAME = "EyeTrackApp"
 
@@ -144,7 +116,7 @@ _pywinstyles_mod = None
 
 
 def apply_theme_to_titlebar(win: tk.Misc) -> None:
-    """Match the Windows 10/11 caption bar to sv-ttk dark or light (requires pywinstyles on Windows)."""
+    # Match the Windows 10/11 caption bar to sv-ttk dark or light (requires pywinstyles on Windows)
     global _pywinstyles_mod
     if not is_nt:
         return
@@ -184,13 +156,11 @@ def set_timer_resolution(enabled):
 
 
 def main():
-    # One copy per user: a second (opened by hand, or auto-launched by SteamVR
-    # while one already runs) would fight the first over cameras and OSC ports.
-    # Checked before the config is touched so the second copy writes nothing.
+    # One copy per user: a second would fight the first over cameras and OSC ports
     from utils import relaunch, single_instance
 
     if relaunch.RELAUNCH_ARG in sys.argv[1:]:
-        # Started by Clear settings: the old copy is still shutting down.
+        # Started by Clear settings: the old copy is still shutting down
         acquired = relaunch.acquire_after_relaunch(single_instance.acquire)
     else:
         acquired = single_instance.acquire()
@@ -219,32 +189,27 @@ def main():
         return
 
     if relaunch.CLEARED_ARG in sys.argv[1:]:
-        # Started by Clear settings: blank settings (no cameras, setup not done),
-        # even if the old copy could not delete a file, so the setup wizard opens.
+        # Started by Clear settings: blank settings, even if the old copy could not delete a file
         logger.info("Settings were cleared: starting on defaults with the setup wizard")
         config: EyeTrackConfig = EyeTrackConfig()
         config.save(write_backup=False)
     else:
         config = EyeTrackConfig.load()
-        # A request of the last session, saved while it was under way: it would
-        # recenter on the first frames of this one.
+        # A request of the last session, saved while it was under way
         config.settings.gui_recenter_eyes = False
         config.save()
         psvr2_toolkit.fix_saved_source(config)
 
-    # Load the UI language before any widgets are built. tkinter fixes widget
-    # text at creation time, so the language must be resolved up front; changing
-    # it in Settings persists the choice and prompts a restart.
+    # Load the UI language before any widgets are built. tkinter fixes widget text at creation time
     init_localization(getattr(config.settings, "gui_language", "en"))
 
-    # "Run in background" (background_mode.py): keep the sign-in entry pointing at this
-    # copy (an update or a moved folder changes the path), and start minimized from it.
+    # "Run in background": keep the sign-in entry pointing at this copy, and start minimized from it
     if config.settings.gui_background_mode or login_autostart.is_enabled():
         login_autostart.set_enabled(bool(config.settings.gui_background_mode))
     start_hidden = background_mode.start_hidden(sys.argv[1:], config.settings)
 
     def _bug_report_details() -> str:
-        """Non-identifying setup summary appended to bug reports (user can untick it)."""
+        # Non-identifying setup summary appended to bug reports (user can untick it)
         import platform
         from next_model import variant_from_settings
 
@@ -267,10 +232,7 @@ def main():
     # Ensure we always have a local reference, even if OpenVR autostart is disabled
     openvr_service = None
 
-    # Wire up the OpenVR service so the app can register for SteamVR
-    # auto-launch and shut down when SteamVR closes. We always register the
-    # config listener (when OpenVR is importable and we're not on macOS) so
-    # that toggling the option on at runtime works even if it started off.
+    # Wire up the OpenVR service so the app can register for SteamVR auto-launch and shut down when SteamVR closes
     if not is_macos:
         try:
             from ovr.openvr_service import openvr_service as _openvr_service
@@ -282,16 +244,12 @@ def main():
             openvr_service = _openvr_service
             openvr_service.autostart_enabled = bool(config.settings.gui_openvr_autostart)
             config.register_listener_callback(openvr_service.on_config_update)
-            # Re-assert the SteamVR registration at startup; self-heals the case
-            # where it was enabled while SteamVR was closed. Leaves SteamVR's
-            # auto-launch flag alone if the user turned it off there.
+            # Re-assert the SteamVR registration at startup
             if config.settings.gui_openvr_autostart:
                 openvr_service.ensure_registered()
 
     if is_steam_frame() and not config.settings.gui_osc_auto_on_frame:
-        # VRChat runs on the PC the headset streams from, not on the headset, so
-        # default the OSC address to "auto" once. An address the user typed is
-        # kept, and so is 127.0.0.1 typed later (VRChat running on the headset).
+        # VRChat runs on the PC the headset streams from, not on the headset
         if str(config.settings.gui_osc_address).strip() in ("127.0.0.1", "localhost"):
             config.settings.gui_osc_address = "auto"
         config.settings.gui_osc_auto_on_frame = True
@@ -300,14 +258,7 @@ def main():
     osc_queue: queue.Queue[OSCMessage] = queue.Queue(maxsize=10)
 
     def _next_smartcal_selected() -> bool:
-        """Smart Calib is the calibration for NEXT and only for NEXT.
-
-        It is tied to the tracker, not to a setting: NEXT gaze is an end-to-end
-        model output that the (warp + affine) fit polishes, while every other
-        tracker calibrates pupil pixels through cal_osc's ellipse fit. Feeding
-        either one the other's calibration produces nothing usable, so there is
-        no opt-out here and no opt-in for the rest. gui_NEXT_BSB is the retired
-        stereo-tracker flag, honored for configs that predate the migration."""
+        # Smart Calib is the calibration for NEXT and only for NEXT
         return bool(config.settings.gui_NEXT) or bool(config.settings.gui_NEXT_BSB)
 
     eyes = [
@@ -342,11 +293,7 @@ def main():
     osc_recalibrate_pending = threading.Event()
 
     def _osc_recalibrate(osc_message: OSCMessage):
-        """Route the in-VR recalibrate trigger the same way as the GUI's
-        Start Calibration button: Smart Calib for NEXT, the overlay spiral for
-        other trackers, classic on-screen sampling when overlay calibration is
-        disabled. The old per-eye classic-only handler silently never completed
-        for NEXT users."""
+        # Route the in-VR recalibrate trigger the same way as the GUI's Start Calibration button
         if not isinstance(osc_message.data, bool) or not osc_message.data:
             return
         use_smartcal = _next_smartcal_selected()
@@ -381,7 +328,7 @@ def main():
 
     osc_manager.start()
 
-    # Per-game DFR for SteamVR games (Windows only; start() is a no-op elsewhere).
+    # Per-game DFR for SteamVR games (Windows only; start() is a no-op elsewhere)
     from ovr.dfr import dfr_controller
 
     dfr_controller.config = config
@@ -408,25 +355,21 @@ def main():
                     logger.warning(f"DPI scaling failed: {e}")
             try:
                 if is_nt:
-                    # default= also covers child Toplevels (else they get the Tk feather).
+                    # default= also covers child Toplevels (else they get the Tk feather)
                     self.root.iconbitmap(default=resource_path("assets/images/logo.ico"))
                 else:
-                    # .ico iconbitmap raises TclError on Linux/macOS; use the
-                    # PNG via iconphoto (default=True covers child Toplevels).
+                    # .ico iconbitmap raises TclError on Linux/macOS
                     self._icon_photo = tk.PhotoImage(file=resource_path("assets/images/logo.png"))
                     self.root.iconphoto(True, self._icon_photo)
             except Exception:
                 logger.debug("Could not set the window icon", exc_info=True)
-            # Light or dark (Settings > Light mode), chosen once here: switching asks for a restart.
-            sv_ttk.set_theme(ui_theme.set_light(bool(getattr(config.settings, "gui_light_mode", False))))
+            # Light or dark (Settings > Light mode), chosen once here: switching asks for a restart
+            ui_theme.apply_ttk_theme(self.root, bool(getattr(config.settings, "gui_light_mode", False)))
             if is_nt and self._dpi_scale > 1.05:
                 try:
                     import tkinter.font as tkfont
 
-                    # Only pixel sizes (negative) need scaling here: point sizes
-                    # already follow tk scaling. The theme's fonts are pixel
-                    # sized; a theme that scales them itself no longer has its
-                    # body font at the stock -14, so leave those alone then.
+                    # Only pixel sizes (negative) need scaling here: point sizes already follow tk scaling
                     try:
                         theme_scaled = tkfont.nametofont("SunValleyBodyFont", root=self.root).cget("size") != -14
                     except Exception:
@@ -443,10 +386,7 @@ def main():
                             logger.debug("Could not scale font %s", name, exc_info=True)
                 except Exception as e:
                     logger.warning(f"Font scaling failed: {e}")
-            # Entries, comboboxes and spinboxes made after the theme's first
-            # <<ThemeChanged>> keep Tk's TkTextFont instead of the theme's body
-            # font, so they did not match the labels beside them. Make
-            # TkTextFont the body font.
+            # Entries, comboboxes and spinboxes made after the theme's first <<ThemeChanged>> keep Tk's TkTextFont
             try:
                 import tkinter.font as tkfont
 
@@ -456,8 +396,7 @@ def main():
                 )
             except Exception:
                 logger.debug("Could not match the entry font to the theme", exc_info=True)
-            # The language the window's text was built in (the setup wizard can
-            # switch languages; the rest of the window follows on restart).
+            # The language the window's text was built in
             self.ui_language = getattr(config.settings, "gui_language", "en") or "en"
             apply_theme_to_titlebar(self.root)
             self.focus_paused = False
@@ -466,8 +405,7 @@ def main():
             on_frame = is_steam_frame()
             if initial_mode not in ("etvr", "bigscreen", "frame") or (initial_mode == "frame" and not on_frame):
                 initial_mode = "etvr"
-            # Running on a Steam Frame with nothing configured yet: use the
-            # headset's own eye cameras without the user having to pick anything.
+            # Running on a Steam Frame with nothing configured yet
             if (
                 on_frame
                 and initial_mode == "etvr"
@@ -477,7 +415,7 @@ def main():
                 initial_mode = "frame"
             self.mode_var = tk.StringVar(value=initial_mode)
             self._last_camera_tracking_key = None
-            # Run in background (background_mode.py): cameras stay off while paused.
+            # Run in background (background_mode.py): cameras stay off while paused
             self._tracking_paused = start_hidden
             self._tracking_gate = background_mode.TrackingGate()
             self._background_next = 0.0
@@ -488,29 +426,24 @@ def main():
             self._grow_checks_left = 0
             self._timer_high_res = False
             self._nav_teardown_seq = 0
-            # Maps the friendly display label shown in the camera dropdown to
-            # the actual capture_source string we store/resolve (e.g.
-            # ``"OBS Virtual Camera"`` → ``"uvc:OBS Virtual Camera@\\?\..."``).
-            # Populated by scan_sources; consulted by _normalize_camera_input.
-            # The PSVR2 Toolkit's cameras are always in it on Windows: nothing to scan for.
+            # Maps the friendly display label shown in the camera dropdown to the actual capture_source string we
+            # store/resolve
             self._source_display_map: dict[str, str] = psvr2_toolkit.dropdown_sources()
             self._source_choices: list[str] = []  # the last scan's dropdown entries
             self._scan_generation = 0
-            # The Quest app changing between tracking and streaming (quest_link.switch_offer):
-            # the (Quest, mode) already asked about, and when to look next.
+            # The Quest app changing between tracking and streaming: the already asked about, and when to look next
             self._quest_switch_seen = None
             self._quest_switch_next = 0.0
 
             nav = ttk.Frame(self.root)
             self._nav = nav
-            # Left edge 24 px, the same as the tracking sidebar's and the bottom row's.
+            # Left edge 24 px, the same as the tracking sidebar's and the bottom row's
             self._nav_pack = {"fill": "x", "padx": 24, "pady": (12, 3)}
             nav.pack(**self._nav_pack)
-            # Reserve the full width before packing the buttons from the left.
+            # Reserve the full width before packing the buttons from the left
             tk.Frame(nav, height=1, bg=ui_theme.color("border")).pack(side="bottom", fill="x", pady=(10, 0))
             self._nav_buttons = {}
-            # Each button's icon in both button styles' text colours, so the icon
-            # follows the text when the button is highlighted.
+            # Each button's icon in both button styles' text colours
             import ui_icons
 
             self._nav_icons = {}
@@ -546,15 +479,13 @@ def main():
             from scroll_page import ScrollPage
             from tracking_actions import ButtonRow, RecenterButton
 
-            # Each page scrolls once the window is too short for it.
+            # Each page scrolls once the window is too short for it
             self.tracking_page = ScrollPage(self.content)
             self.tracking_tab = ttk.Frame(self.tracking_page.body)
             self.tracking_tab.pack(fill="both", expand=True)
 
             def scrolling(name, widget, build):
-                # The page, and its Advanced page ("<name>_advanced"): a full page
-                # in place of the others, without the navigation, like the setup
-                # wizard. Its Back button returns to the page.
+                # The page, and its Advanced page
                 page = ScrollPage(self.content)
                 advanced = ScrollPage(self.content)
                 widget.advanced_parent = advanced.body
@@ -568,8 +499,7 @@ def main():
                     advanced.destroy()
                 return page
 
-            # Settings pages are built the first time they open: building all
-            # three up front cost ~0.4 s and two thirds of the startup widgets.
+            # Settings pages are built the first time they open
             self._page_builders = {
                 "settings": lambda: scrolling("settings", settings[0], settings[0].build),
                 "algo": lambda: scrolling(
@@ -581,19 +511,17 @@ def main():
             }
             self._page_frames = {}
 
-            # "Having Issues?" popup: floats over the current page, same pattern
-            # as the Advanced Algo Settings popup.
+            # "Having Issues?" popup: floats over the current page, same pattern as the Advanced Algo Settings popup
             self._issues_popup_visible = False
             self._issues_popup = tk.Toplevel(self.root)
             self._issues_popup.title(tr("issues.title"))
             self._issues_popup.withdraw()
             self._issues_popup.resizable(False, False)
             self._issues_popup.protocol("WM_DELETE_WINDOW", self._on_issues_popup_close)
-            # Themed on first show: a withdrawn Toplevel has no native frame yet.
+            # Themed on first show: a withdrawn Toplevel has no native frame yet
             self._issues_popup_themed = False
 
-            # show_page("data"): data collection in place of the pages, without the
-            # navigation (like the setup wizard). Its Close button returns to Tracking.
+            # show_page("data"): data collection in place of the pages, without the navigation (like the setup wizard)
             self._data_collection = DataCollectionWindow(
                 self.content, eyes, on_close=lambda: self.show_page("tracking")
             )
@@ -648,8 +576,7 @@ def main():
             ).pack(side="left", padx=(0, 8))
             ttk.Button(issues_btn_row, text=tr("issues.discord_btn"), command=_open_discord).pack(side="left")
 
-            # Bug reports: written description plus logs, encrypted to the
-            # developers and kept apart from dataset contributions.
+            # Bug reports: written description plus logs
             tk.Label(
                 _issues_content,
                 text=tr("issues.header_bug"),
@@ -691,10 +618,10 @@ def main():
             sidebar_inner = ttk.Frame(tracking_sidebar, padding=16)
             sidebar_inner.pack(fill="both", expand=True)
             tracking_main = ttk.Frame(tracking_outer)
-            # Starts at the sidebar's padding, so the eye headings sit level with "Camera Settings".
+            # Starts at the sidebar's padding, so the eye headings sit level with "Camera Settings"
             tracking_main.pack(side="left", fill="both", expand=True, pady=(16, 0))
 
-            # The setup type (ETVR, Bigscreen Beyond, Steam Frame) is picked in the setup wizard.
+            # The setup type (ETVR, Bigscreen Beyond, Steam Frame) is picked in the setup wizard
             _tracking_controls_outer = ttk.Frame(sidebar_inner)
             _tracking_controls_outer.pack(fill="x", pady=(0, 24))
             ttk.Label(_tracking_controls_outer, text=tr("tracking.camera_settings"), style="Section.TLabel").pack(
@@ -712,11 +639,7 @@ def main():
             )
             self.left_camera_label = ttk.Label(tracking_controls, text=tr("tracking.left_eye_btn"))
             self.left_camera_label.pack(anchor="w", pady=(0, 2))
-            # Combobox (not Entry) so Scan can populate a dropdown of detected
-            # UVC cameras while still letting the user type a COM port / URL /
-            # index by hand. Picked dropdown entries are written as
-            # ``uvc:<name>@<address>`` strings, which the capture thread
-            # re-resolves to a live cv2 index every loop.
+            # Combobox so Scan can populate a dropdown of detected UVC cameras
             self.left_camera_entry = ttk.Combobox(
                 tracking_controls, textvariable=self.left_camera_var, values=(), foreground=ui_theme.color("fg")
             )
@@ -735,11 +658,7 @@ def main():
                 self.right_camera_entry,
                 tr("tracking.right_source_tip"),
             )
-            # Picking a value from the dropdown auto-connects (matches what
-            # users expect after running Scan). Typed input intentionally does
-            # NOT auto-connect; that's what the Connect button is for, and
-            # firing on every keystroke would thrash the capture thread.
-            # <<ComboboxSelected>> only fires on dropdown selection, not edits.
+            # Picking a value from the dropdown auto-connects (matches what users expect after running Scan)
             for entry in (self.left_camera_entry, self.right_camera_entry):
                 entry.configure(postcommand=self._refresh_source_choices)
             self.left_camera_entry.bind("<<ComboboxSelected>>", lambda _e: self.apply_camera_inputs())
@@ -768,12 +687,10 @@ def main():
             attach_tooltip(setup_wizard_btn, tr("wizard.open_btn_tip"))
             from setup_wizard import AppAdapter, WizardPage
 
-            # show_page("wizard"): the setup wizard in place of the pages, without the navigation.
+            # show_page("wizard"): the setup wizard in place of the pages, without the navigation
             self._wizard_page = WizardPage(self.content, nav, setup_wizard_btn, lambda: AppAdapter(self, config, eyes))
 
-            # Global mode toggle: flips both eyes between Tracking and
-            # Cropping at once. Per-eye buttons used to live inside each
-            # camera widget; users always wanted them paired.
+            # Global mode toggle: flips both eyes between Tracking and Cropping at once
             mode_row = ttk.Frame(tracking_main)
             mode_row.pack(fill="x", pady=(0, 32))
             self._mode_row = mode_row
@@ -800,7 +717,7 @@ def main():
                 tr("tracking.cropping_mode_btn_tip"),
             )
 
-            # Eye selector shown below the mode buttons only while in crop mode.
+            # Eye selector shown below the mode buttons only while in crop mode
             self._crop_active_eye = "left"
             self._crop_eye_row = ttk.Frame(mode_row)
             _crop_inner = ttk.Frame(self._crop_eye_row)
@@ -822,11 +739,7 @@ def main():
             self._sync_global_mode_buttons()
 
             self.tracking_eyes_row = ttk.Frame(tracking_main)
-            # anchor="center": keeps both eye panels as a unit in the middle of
-            # tracking_main rather than stretching them edge-to-edge. The two
-            # panels share one width (uniform columns), so the camera feeds sit
-            # symmetrically and the buttons below centre on them, whatever each
-            # eye's status line says.
+            # anchor="center": keeps both eye panels as a unit in the middle of tracking_main
             self.tracking_eyes_row.pack(anchor="center")
             self.tracking_eyes_row.columnconfigure((0, 1), uniform="eye")
             self.left_frame = eyes[1].build(
@@ -839,13 +752,7 @@ def main():
             for eye in eyes:
                 eye.on_capture_source_rebound = self._on_capture_source_rebound
 
-            # Global calibration / recenter row. Replaces the per-eye buttons
-            # that used to live in each camera widget; left/right always need
-            # to calibrate together, and two pairs of buttons made it ambiguous
-            # which eye's state was being toggled.
-            # fill="x" on the outer frame so the inner button group can center
-            # within the full tracking_main width. Tight top padding keeps the
-            # buttons close to the visualization above.
+            # Global calibration / recenter row
             self._tracking_actions = ttk.Frame(tracking_main)
             self._tracking_actions.pack(fill="x", pady=(24, 0))
             self._actions_row = actions_inner = ButtonRow(self._tracking_actions)
@@ -859,14 +766,10 @@ def main():
             )
             actions_inner.show(self._global_calibration_btn)
             attach_tooltip(self._global_calibration_btn, tr("tracking.start_calibration_tip"))
-            # For when the headset has moved since the calibration. The OSC recenter
-            # address (camera_widget.osc_recenter_eyes) does the same from VR.
+            # For when the headset has moved since the calibration
             self._recenter_btn = RecenterButton(actions_inner, eyes)
             actions_inner.show(self._recenter_btn)
-            # Per-user NEXT expression refinement (next_refine_overlay): its own
-            # guided run, kept across sessions. One button: Refine runs it, and
-            # once there is a refinement it becomes Clear, which forgets it. Shown
-            # with the NEXT tracker only (see _sync_next_refine_buttons).
+            # Per-user NEXT expression refinement (next_refine_overlay): its own guided run, kept across sessions
             self._next_refine_btn = ttk.Button(
                 actions_inner,
                 text=tr("refine.button"),
@@ -876,10 +779,10 @@ def main():
             self._next_refine_state = (False, False)  # (shown, refined)
             bottom = ttk.Frame(self.root)
             bottom.pack(fill="x", padx=24, pady=(0, 16))
-            # Help buttons; hidden on the Bug Report page, which is where they lead.
+            # Help buttons; hidden on the Bug Report page, which is where they lead
             self._help_actions_row = ttk.Frame(bottom)
             self._help_actions_row.pack(side="left")
-            # The "Having Issues?" button is hidden; its popup (_toggle_issues_popup) is kept for now.
+            # The "Having Issues?" button is hidden; its popup (_toggle_issues_popup) is kept for now
             ttk.Button(
                 self._help_actions_row, text=tr("tracking.contribute_data_btn"), command=self._open_data_collection
             ).pack(side="left")
@@ -890,16 +793,15 @@ def main():
             self.focus_label.pack(side="left", padx=12)
             self.focus_label.pack_forget()
 
-            # Settings-only actions, shown only while a settings page is active.
+            # Settings-only actions, shown only while a settings page is active
             self._settings_actions_row = ttk.Frame(bottom)
-            # Clear settings: asks first, then wipes the config and restarts (base_settings).
+            # Clear settings: asks first, then wipes the config and restarts (base_settings)
             ttk.Button(
                 self._settings_actions_row,
                 text=tr("tracking.delete_config_btn"),
                 command=self._active_settings_delete_config,
             ).pack(side="right", padx=(8, 0))
-            # Opens the page's Advanced page; shown to the left of Clear settings
-            # on the pages that have one (show_page).
+            # Opens the page's Advanced page; shown to the left of Clear settings on the pages that have one
             self._advanced_btn = ttk.Button(
                 self._settings_actions_row,
                 text=tr("settings_base.show_advanced"),
@@ -921,7 +823,7 @@ def main():
             self._tick()
 
         def _vrcft_module_settings_enabled(self) -> bool:
-            """The module settings only apply to the VRCFT UE (v2) output."""
+            # The module settings only apply to the VRCFT UE (v2) output
             return bool(config.settings.gui_osc_vrcft_v2)
 
         def _sync_vrcft_nav_visibility(self) -> None:
@@ -931,8 +833,7 @@ def main():
 
             if self._vrcft_module_settings_enabled():
                 if not button.winfo_manager():
-                    # VRCFT is the final navigation item, so repacking it keeps
-                    # the original tab order.
+                    # VRCFT is the final navigation item, so repacking it keeps the original tab order
                     button.pack(side="left", padx=(0, 8))
             else:
                 button.pack_forget()
@@ -942,17 +843,14 @@ def main():
         def _on_vrcft_output_config_update(self, data: dict) -> None:
             if "gui_osc_vrcft_v2" not in data:
                 return
-            # Settings updates normally arrive on Tk's thread. Scheduling the
-            # UI mutation also keeps this safe if a future caller updates the
-            # output mode from a worker.
+            # Settings updates normally arrive on Tk's thread
             try:
                 self.root.after_idle(self._sync_vrcft_nav_visibility)
             except tk.TclError:
                 pass
 
         def _active_settings_widget(self):
-            """Return the settings widget that owns the currently visible page,
-            or None if the current page is not a settings page."""
+            # Return the settings widget that owns the currently visible page
             return {
                 "settings": settings[0],
                 "algo": settings[1],
@@ -970,23 +868,18 @@ def main():
                 widget.show_advanced()
 
         def _sync_nav_buttons(self):
-            """Highlight the current page with Sun Valley accent (blue) vs default TButton."""
+            # Highlight the current page with Sun Valley accent (blue) vs default TButton
             for page_id, btn in self._nav_buttons.items():
                 style = "Accent.TButton" if page_id == self.current_page else "TButton"
                 btn.configure(style=style, image=self._nav_icons[page_id][style])
 
         def _apply_initial_window_geometry(self):
-            # Allow for fixed-pixel padding and controls at lower DPI. The eye
-            # panels reach full width only after the window is up, so the size
-            # requested now is short of it; the floor avoids a visible jump.
-            # Cropping mode, the ET debug images and some pages in longer
-            # languages need more: _grow_to_fit widens the window for them.
+            # Allow for fixed-pixel padding and controls at lower DPI
             self.root.update_idletasks()
             s = self._dpi_scale
             min_w, min_h = round(720 * s), round(540 * s)
             w = max(self.root.winfo_reqwidth(), min_w)
-            # ScrollPage asks for only a small height. Include the actual eye panels
-            # so the calibration button is visible at intermediate DPI scales too.
+            # ScrollPage asks for only a small height
             chrome = self.root.winfo_reqheight() - self.tracking_page.winfo_reqheight()
             content_height = chrome + self.tracking_tab.winfo_reqheight() + 12
             h = max(min_h, min(content_height, self.root.winfo_screenheight() - 80))
@@ -1005,12 +898,8 @@ def main():
                 self._grow_to_fit()
 
         def _grow_to_fit(self):
-            """Widen the window when the page shown needs more room than it has:
-            cropping mode and the ET debug images make the eye panels wider than
-            the default width allows, and some pages are wider in longer
-            languages. Never narrows it."""
-            # A page asks for its content's width only when its own size changes,
-            # so content that has since grown wider (eye panels filling in) asks now.
+            # Widen the window when the page shown needs more room than it has
+            # A page asks for its content's width only when its own size changes
             for page in (self.tracking_page, *self._page_frames.values()):
                 if page.winfo_ismapped():
                     page.sync_width()
@@ -1021,7 +910,7 @@ def main():
                 self.root.geometry(f"{need}x{self.root.winfo_height()}")
 
         def set_openvr_autostart(self, value):
-            # The settings page may not be built yet; it then reads config when it opens.
+            # The settings page may not be built yet; it then reads config when it opens
             for module in settings[0].initialized_modules:
                 if hasattr(module, "gui_openvr_autostart"):
                     var = module.tk_vars.get(getattr(module, "gui_openvr_autostart"))
@@ -1029,17 +918,13 @@ def main():
                         var.set(bool(value))
 
         def _on_capture_source_rebound(self, eye_id, new_source):
-            """A capture thread rebound its uvc:Name@Address source to a new
-            address (camera replugged into another USB port). Point the source
-            fields at it; otherwise apply_camera_inputs writes the old address
-            back to config on the next page switch and the rebind never sticks."""
+            # A capture thread rebound its uvc:Name@Address source to a new address
             new_source = str(new_source)
             new_name, _ = parse_uvc_named_source(new_source)
             left_old = self._normalize_camera_input(self.left_camera_var.get())
             right_old = self._normalize_camera_input(self.right_camera_var.get())
             old_key = self._camera_tracking_state_key(left_old, right_old)
-            # One camera thread feeds both eyes when they share a source
-            # (Bigscreen / same device), so both fields move together.
+            # One camera thread feeds both eyes when they share a source, so both fields move together
             if left_old is not None and left_old == right_old:
                 targets = [(self.left_camera_var, left_old), (self.right_camera_var, right_old)]
             elif eye_id == EyeId.LEFT:
@@ -1047,12 +932,12 @@ def main():
             else:
                 targets = [(self.right_camera_var, right_old)]
             for var, old in targets:
-                # Leave a field the user has since pointed elsewhere alone.
+                # Leave a field the user has since pointed elsewhere alone
                 if not is_uvc_named_source(old) or parse_uvc_named_source(old)[0] != new_name:
                     continue
                 label = var.get().strip()
                 if label in self._source_display_map:
-                    # Keep the friendly dropdown label; just re-target it.
+                    # Keep the friendly dropdown label; just re-target it
                     self._source_display_map[label] = new_source
                 else:
                     var.set(new_source)
@@ -1060,8 +945,7 @@ def main():
                     config.left_eye.capture_source = new_source
                 else:
                     config.right_eye.capture_source = new_source
-            # Same layout, new address: don't let the next apply_camera_inputs
-            # read this as a source change and restart both eyes.
+            # Same layout, new address: don't let the next apply_camera_inputs read this as a source change
             if self._last_camera_tracking_key == old_key:
                 self._last_camera_tracking_key = self._camera_tracking_state_key(
                     self._normalize_camera_input(self.left_camera_var.get()),
@@ -1072,11 +956,8 @@ def main():
             value = (raw_value or "").strip()
             if value == "":
                 return None
-            # If the user picked (or typed) one of the friendly labels from
-            # the scan dropdown, translate it back to the encoded
-            # uvc:<name>@<address> capture-source string before any further
-            # parsing; otherwise it'd fall through to the "looks like a URL?"
-            # branch below and get http://-prefixed.
+            # If the user picked one of the friendly labels from the scan dropdown
+            # If the user picked (or typed) one of the friendly labels from the scan dropdown
             mapped = self._source_display_map.get(value)
             if mapped is not None:
                 value = mapped
@@ -1097,15 +978,14 @@ def main():
             mode = self.mode_var.get()
             is_bigscreen = mode == "bigscreen"
             is_frame = mode == "frame"
-            # Frame mode pins both sources to the headset's eye cameras; leaving
-            # it clears them so the next mode starts from empty fields.
+            # Frame mode pins both sources to the headset's eye cameras
             sources_changed = False
             for var, frame_source in (
                 (self.left_camera_var, FRAME_LEFT_SOURCE),
                 (self.right_camera_var, FRAME_RIGHT_SOURCE),
             ):
                 current = var.get().strip()
-                # The PSVR2's picture holds both eyes: only Bigscreen mode splits it.
+                # The PSVR2's picture holds both eyes: only Bigscreen mode splits it
                 leaving = is_frame_capture_source(current) or (
                     not is_bigscreen and psvr2_toolkit.is_psvr2_source(self._normalize_camera_input(current))
                 )
@@ -1128,44 +1008,37 @@ def main():
                 self.right_camera_entry.state(["!disabled"])
                 self.left_camera_label.configure(text=tr("tracking.left_eye_btn"))
                 self.right_camera_label.configure(text=tr("tracking.right_eye_btn"))
-            # Persist so the next launch reopens in the same mode rather than
-            # falling back to ETVR (which then reuses the BSB-era right_eye
-            # source, the same camera as the left).
+            # Persist so the next launch reopens in the same mode rather than falling back to ETVR
             if getattr(config.settings, "gui_setup_mode", None) != mode:
                 config.settings.gui_setup_mode = mode
                 config.save()
 
-            # Auto-pick the matching model variant for the setup mode, unless the
-            # user has manually chosen one (then we leave their choice alone).
-            # Routed through config.update so the settings combobox stays in sync.
+            # Auto-pick the matching model variant for the setup mode, unless the user has manually chosen one
             if not getattr(config.settings, "gui_model_variant_user_set", False):
                 default_variant = "BSB" if is_bigscreen else "ETVR"
                 if getattr(config.settings, "gui_model_variant", None) != default_variant:
                     config.update({"gui_model_variant": default_variant}, save=True)
 
-            # Switching into or out of Frame mode rewrote the sources: connect
-            # right away, like picking a source from the dropdown. At startup the
-            # tracking page applies them once the window is up.
+            # Switching into or out of Frame mode rewrote the sources
             if sources_changed and self._mode_ui_ready:
                 self.apply_camera_inputs()
 
         def _refresh_source_choices(self):
-            """Fill both camera dropdowns, also each time one opens: the PSVR2's
-            cameras are only offered in PSVR2 mode."""
+            # Fill both camera dropdowns, also each time one opens: the PSVR2's cameras are only offered in PSVR2 mode
             values = ["", *psvr2_toolkit.dropdown_labels(config.settings), *self._source_choices]
             for entry in (self.left_camera_entry, self.right_camera_entry):
                 entry.configure(values=values)
 
         def scan_sources(self, on_update=None):
-            """on_update(source_map, done), if given, runs on the Tk thread after each partial result."""
-            # A scan is a request for the devices plugged in now, not the cached list.
+            # on_update(source_map, done), if given, runs on the Tk thread after each partial result
+            # A scan is a request for the devices plugged in now, not the cached list
             invalidate_uvc_camera_cache(force=True)
             self._scan_generation += 1
             generation = self._scan_generation
             finished = [False]
 
             def _scan():
-                # Results dict: None means that source is still in-flight.
+                # Results dict: None means that source is still in-flight
                 results: dict[str, list | None] = {
                     "uvc": None,
                     "mdns": None,
@@ -1199,12 +1072,7 @@ def main():
                         source_map[label] = format_uvc_named_source(n, c["address"])
                         uvc_display_values.append(label)
 
-                    # When UVC scan is still in flight, preserve the previous UVC
-                    # entries. Without this, mDNS/serial returning first empties
-                    # source_map of UVC entries, and any navigation that triggers
-                    # apply_camera_inputs will see _source_display_map without the
-                    # friendly labels, causing _normalize_camera_input to treat
-                    # "Camera (1)" as a URL and corrupt the saved config.
+                    # When UVC scan is still in flight, preserve the previous UVC entries
                     if results["uvc"] is None:
                         for k, v in self._source_display_map.items():
                             if is_uvc_named_source(v) and k not in source_map:
@@ -1221,8 +1089,7 @@ def main():
                         serial_display_values.append(display_label)
 
                     source_map.update(psvr2_toolkit.dropdown_sources())
-                    # mDNS → serial → UVC ordering in the dropdown (network
-                    # trackers are the primary source; UVC is fallback).
+                    # mDNS → serial → UVC ordering in the dropdown
                     self._source_choices = mdns_values + serial_display_values + uvc_display_values
                     self._source_display_map = source_map
                     self._refresh_source_choices()
@@ -1241,8 +1108,7 @@ def main():
                     futures = {
                         pool.submit(list_uvc_cameras): "uvc",
                         pool.submit(lambda: discover_quest_sources() + discover_etvr_mdns_sources()): "mdns",
-                        # Configured ports are skipped: on Linux/macOS a probe
-                        # would share the live tracker port and steal its bytes.
+                        # Configured ports are skipped: on Linux/macOS a probe would share the live tracker port
                         pool.submit(
                             discover_etvr_serial_cameras,
                             skip_devices=(
@@ -1265,12 +1131,11 @@ def main():
             threading.Thread(target=_scan, daemon=True).start()
 
         def open_setup_wizard(self):
-            """Show the setup wizard page: a paused wizard at its step, else a new one (setup_wizard.WizardPage)."""
+            # Show the setup wizard page: a paused wizard at its step, else a new one (setup_wizard.WizardPage)
             self.show_page("wizard")
 
         def _camera_tracking_state_key(self, left_source, right_source):
-            # Use explicit None checks: UVC index 0 is a valid source but is falsy in Python,
-            # so `not left_source` would mis-classify it as "no source" and skip starting trackers.
+            # Use explicit None checks: UVC index 0 is a valid source but is falsy in Python
             has_left = left_source is not None and left_source != ""
             has_right = right_source is not None and right_source != ""
             if not has_left and not has_right:
@@ -1312,9 +1177,7 @@ def main():
 
             new_key = self._camera_tracking_state_key(left_source, right_source)
             if new_key != self._last_camera_tracking_key:
-                # Signal both, then one short shared wait: this runs on the Tk thread, and a
-                # camera stuck in a network read would freeze the window for 5 s per eye.
-                # A thread still alive is kept as stale and start() waits for it.
+                # Signal both, then one short shared wait: this runs on the Tk thread
                 for eye in (eyes[1], eyes[0]):
                     eye.request_stop()
                 stop_deadline = time.monotonic() + 1.0
@@ -1322,7 +1185,7 @@ def main():
                     eye.stop(join_timeout=max(0.0, stop_deadline - time.monotonic()), warn_if_alive=False)
                 self._last_camera_tracking_key = new_key
 
-            # UVC index 0 is falsy but valid; check for explicit "set" rather than truthiness.
+            # UVC index 0 is falsy but valid; check for explicit "set" rather than truthiness
             has_left = left_source is not None and left_source != ""
             has_right = right_source is not None and right_source != ""
 
@@ -1390,7 +1253,7 @@ def main():
                 return False
 
         def _from_tray(self, action) -> None:
-            """Tray icon callbacks come from its own thread: run them on Tk's."""
+            # Tray icon callbacks come from its own thread: run them on Tk's
             try:
                 self.root.after(0, action)
             except (tk.TclError, RuntimeError):
@@ -1410,7 +1273,7 @@ def main():
         def _on_root_map(self, event) -> None:
             if event.widget is not self.root or self._window_shown:
                 return
-            # First show after starting hidden: what was put off until someone looks.
+            # First show after starting hidden: what was put off until someone looks
             self._window_shown = True
             apply_theme_to_titlebar(self.root)
             callbacks, self._on_first_show = self._on_first_show, []
@@ -1420,7 +1283,7 @@ def main():
         def _on_root_unmap(self, event) -> None:
             if event.widget is not self.root or self._tray is None:
                 return
-            # Minimized with the tray icon up: leave the taskbar, the icon brings it back.
+            # Minimized with the tray icon up: leave the taskbar, the icon brings it back
             try:
                 if self.root.state() == "iconic":
                     self.root.after_idle(self.root.withdraw)
@@ -1437,7 +1300,7 @@ def main():
                 pass
 
         def _sync_background_mode(self) -> None:
-            """Put the tray icon up or take it down to match the setting."""
+            # Put the tray icon up or take it down to match the setting
             enabled = self._background_enabled()
             dfr_controller.scene_wanted = enabled  # the SteamVR game monitor runs for it
             if enabled and self._tray is None and tray_icon.supported():
@@ -1508,14 +1371,14 @@ def main():
             return frame
 
         def show_page(self, page_name: str):
-            """Switch tabs. Heavy work (camera thread joins, config apply) is deferred so the UI can redraw first."""
+            # Switch tabs
             if page_name == "vrcft" and not self._vrcft_module_settings_enabled():
                 page_name = "settings"
             if page_name == "bug":
                 self._build_bug_report()
             if page_name == "data" and not self._data_collection.build():
                 page_name = "tracking"
-            # "<page>_advanced": that settings page's Advanced page, built with it.
+            # "<page>_advanced": that settings page's Advanced page, built with it
             base_page = page_name.removesuffix("_advanced")
             if base_page != page_name:
                 self._page_frame(base_page)
@@ -1532,7 +1395,7 @@ def main():
                 self._bug_report.window.pack_forget()
             if not self._nav.winfo_manager():
                 self._nav.pack(**self._nav_pack, before=self.content)
-            # Shows or pauses the setup wizard; hides the navigation while it shows.
+            # Shows or pauses the setup wizard; hides the navigation while it shows
             if not self._wizard_page.sync(page_name):
                 page_name = self.current_page = "tracking"
 
@@ -1576,11 +1439,11 @@ def main():
                 self.root.update_idletasks()
                 self.root.after(0, lambda s=seq: self._deferred_enter_vrcft(s))
             elif page_name == "wizard":
-                # Cameras run as on the Tracking page while the wizard checks them.
+                # Cameras run as on the Tracking page while the wizard checks them
                 self.root.update_idletasks()
                 self.root.after(0, lambda s=seq: self._deferred_enter_tracking(s))
             elif page_name != base_page:
-                # Like the setup wizard: no navigation, its own Back button is the way out.
+                # Like the setup wizard: no navigation, its own Back button is the way out
                 self._nav.pack_forget()
                 self._page_frames[page_name].pack(fill="both", expand=True)
                 self.root.update_idletasks()
@@ -1591,21 +1454,20 @@ def main():
                 }[base_page]
                 self.root.after(0, lambda s=seq: enter(s))
             elif page_name == "data":
-                # Like the setup wizard: no navigation, its own Close button is the way out.
+                # Like the setup wizard: no navigation, its own Close button is the way out
                 self._nav.pack_forget()
                 self._data_collection.window.pack(fill="both", expand=True)
-                # Cameras run as on the Tracking page so they can be recorded.
+                # Cameras run as on the Tracking page so they can be recorded
                 self.root.update_idletasks()
                 self.root.after(0, lambda s=seq: self._deferred_enter_tracking(s))
             elif page_name == "bug":
-                # Like data collection: no navigation, its own Close button returns to Tracking.
+                # Like data collection: no navigation, its own Close button returns to Tracking
                 self._nav.pack_forget()
                 self._bug_report.show()  # before packing, so it lays out at its final size
                 self._bug_report.window.pack(fill="both", expand=True)
                 self.root.update_idletasks()
                 self.root.after(0, lambda s=seq: self._deferred_enter_tracking(s))
-            # Some pages are wider than the default window in longer languages
-            # (French Advanced Algorithms); widen for them once they have laid out.
+            # Some pages are wider than the default window in longer languages; widen for them once they have laid out
             self.root.after(100, self._grow_to_fit)
 
         def _deferred_enter_tracking(self, seq: int) -> None:
@@ -1620,12 +1482,7 @@ def main():
         def _deferred_enter_settings(self, seq: int) -> None:
             if seq != self._nav_teardown_seq:
                 return
-            # Keep eye trackers running while on a settings page so users can
-            # see live effects of tweaks. Camera-config changes that require
-            # a thread restart (capture_source, ROI, rotation, focal length)
-            # are handled via on_config_update which soft-restarts only the
-            # affected eye. Algo/filter toggles are read live by eye_processor
-            # each iteration and apply without restart.
+            # Keep eye trackers running while on a settings page so users can see live effects of tweaks
             self.apply_camera_inputs()
             settings[1].stop()
             settings[2].stop()
@@ -1661,7 +1518,7 @@ def main():
                 self.show_page("data")
 
         def _build_bug_report(self):
-            # Built on first use so startup never pays for it.
+            # Built on first use so startup never pays for it
             if self._bug_report is None:
                 from contributions.report_window import ReportWindow
 
@@ -1707,12 +1564,10 @@ def main():
             return False
 
         def _on_global_calibration_toggle(self):
-            # NEXT calibrates via the Smart Calib overlay dot sequence; the
-            # ellipse spiral would collect nothing, because the NEXT path never
-            # feeds cal_osc. Every other tracker gets the spiral.
+            # NEXT calibrates via the Smart Calib overlay dot sequence; the ellipse spiral would collect nothing
             use_smartcal = _next_smartcal_selected()
             if self._overlay_run_is(calibration_state.OVERLAY_RUN_SMARTCAL):
-                # The button reads Stop Calibration while a Smart Calib runs.
+                # The button reads Stop Calibration while a Smart Calib runs
                 calibration_state.request_overlay_stop()
                 return
             if config.settings.gui_use_overlay_cal:
@@ -1722,9 +1577,7 @@ def main():
                     self._on_ellipse_calibration()
                 return
             if use_smartcal:
-                # No on-screen equivalent exists for the NEXT smart calibration,
-                # and the classic sampler would never finish (cal_osc is never
-                # fed by the NEXT path).
+                # No on-screen equivalent exists for the NEXT smart calibration
                 logger.warning(
                     "NEXT Smart Calib requires the SteamVR overlay. Enable "
                     "'Use SteamVR Overlay for Calibration' in General Settings, "
@@ -1733,7 +1586,7 @@ def main():
                 )
                 calibration_state.notify_user("status.next_needs_overlay")
                 return
-            # Classic on-screen calibration toggle: stop if running, start if not.
+            # Classic on-screen calibration toggle: stop if running, start if not
             if self._any_eye_calibrating():
                 for eye in eyes:
                     rs = getattr(eye, "ransac", None)
@@ -1753,7 +1606,7 @@ def main():
         def _show_crop_frames(self, eye_name: str):
             self.left_frame.grid_forget()
             self.right_frame.grid_forget()
-            # One eye at a time: across both columns, centred.
+            # One eye at a time: across both columns, centred
             frame = self.left_frame if eye_name == "left" else self.right_frame
             frame.grid(row=0, column=0, columnspan=2, sticky="ns")
 
@@ -1790,29 +1643,24 @@ def main():
             in_roi = any(getattr(e, "in_roi_mode", False) for e in eyes)
             next_tracker = bool(config.settings.gui_NEXT) or bool(config.settings.gui_NEXT_BSB)
 
-            # NEXT consumes the uncropped camera frame, in both the regular
-            # ETVR setup and Bigscreen Beyond setup.  Cropping is therefore not
-            # applicable.  Also leave crop mode if NEXT was selected while the
-            # user was already editing an ROI, so no hidden state remains
-            # active after the button disappears.
+            # NEXT consumes the uncropped camera frame, in both the regular ETVR setup and Bigscreen Beyond setup
             if next_tracker and in_roi:
                 for eye in eyes:
                     eye._set_tracking_mode()
                 self._show_tracking_frames()
                 in_roi = False
 
-            # Runs every UI tick: only touch the widgets when an input changed.
+            # Runs every UI tick: only touch the widgets when an input changed
             state = (in_roi, next_tracker, hasattr(self, "_tracking_actions"), hasattr(self, "_crop_eye_row"))
             if state == getattr(self, "_mode_buttons_state", None):
                 return
             self._mode_buttons_state = state
 
-            # NEXT has no cropping, so a lone Tracking Mode button would do
-            # nothing: hide the whole mode row (both buttons and its padding).
+            # NEXT has no cropping, so a lone Tracking Mode button would do nothing: hide the whole mode row
             if next_tracker:
                 self._mode_row.pack_forget()
             elif not self._mode_row.winfo_manager():
-                # Restore it above the eye panels (first call runs before they exist).
+                # Restore it above the eye panels (first call runs before they exist)
                 before = {"before": self.tracking_eyes_row} if hasattr(self, "tracking_eyes_row") else {}
                 self._mode_row.pack(fill="x", pady=(0, 32), **before)
 
@@ -1831,8 +1679,7 @@ def main():
 
         @staticmethod
         def _overlay_run_is(run) -> bool:
-            """Whether ``run`` (calibration_state.OVERLAY_RUN_*) has the
-            overlay. Its button then stops it."""
+            # Whether run (calibration_state.OVERLAY_RUN_*) has the overlay
             return calibration_state.var.overlay_run == run
 
         def _on_ellipse_calibration(self):
@@ -1898,8 +1745,7 @@ def main():
                 self.root.after_idle(self._actions_row.fit)  # Start and Stop differ in width
 
         def _tick(self):
-            # The tick drives SteamVR quit detection as well as rendering, so
-            # an exception in one frame must never end the after() chain.
+            # The tick drives SteamVR quit detection as well as rendering
             interval = 33
             try:
                 interval = self._tick_body()
@@ -1909,8 +1755,7 @@ def main():
                 self.root.after(interval, self._tick)
 
         def _check_quest_switch(self):
-            """Ask once when the Quest app starts tracking for this PC, or goes back to
-            sending its cameras: one Yes changes both eyes' capture sources to match."""
+            # Ask once when the Quest app starts tracking for this PC, or goes back to sending its cameras
             now = time.monotonic()
             if now < self._quest_switch_next:
                 return
@@ -1923,7 +1768,7 @@ def main():
             if key == self._quest_switch_seen or self.current_page != "tracking":
                 return
             self._quest_switch_seen = key
-            # Outside the tick: the dialog waits for its answer and the tick must keep running.
+            # Outside the tick: the dialog waits for its answer and the tick must keep running
             self.root.after(0, lambda: self._offer_quest_switch(offer))
 
         def _offer_quest_switch(self, offer):
@@ -1940,7 +1785,7 @@ def main():
             self.apply_camera_inputs()
 
         def _tick_body(self):
-            """One UI frame. Returns the delay to the next tick, or None after shutdown."""
+            # One UI frame
             if osc_recalibrate_pending.is_set():
                 osc_recalibrate_pending.clear()
                 for eye in eyes:
@@ -1984,9 +1829,7 @@ def main():
                     self.focus_label.pack(side="left", padx=12)
                 interval = 100
 
-            # Run settings validation + debounce-save regardless of focus so
-            # changes made while the SteamVR overlay has focus still apply
-            # within ~650 ms without requiring a page switch.
+            # Run settings validation + debounce-save regardless of focus
             for setting in settings:
                 if setting.started():
                     setting.render_tick()
@@ -1998,24 +1841,20 @@ def main():
                 return
             self._shutting_down = True
             logger.info("Exiting EyeTrackApp")
-            # Whatever fails below, the process must exit: a half-stopped app
-            # left running after SteamVR quits would hold cameras and ports.
-            # A watchdog ends a shutdown that hangs in native code.
+            # Whatever fails below, the process must exit
             threading.Timer(8.0, lambda: os._exit(0)).start()
             if self._tray is not None:
                 try:
                     self._tray.stop()  # else a dead icon stays in the tray until hovered
                 except Exception:
                     logger.debug("Removing the tray icon failed", exc_info=True)
-            # The window goes away at once; the rest happens behind it.
+            # The window goes away at once; the rest happens behind it
             try:
                 self.root.withdraw()
                 self.root.update_idletasks()
             except Exception:
                 logger.debug("Hiding the window failed", exc_info=True)
-            # os._exit below would leave a preview or calibration overlay in the
-            # headset, holding its exe open. First, so a teardown that hangs until
-            # the watchdog can't skip it; bounded, so a hung overlay is killed.
+            # os._exit below would leave a preview or calibration overlay in the headset, holding its exe open
             try:
                 from overlay_calibration import stop_gaze_preview
                 from utils.overlay_launch import stop_live_overlays
@@ -2026,7 +1865,7 @@ def main():
             except Exception:
                 logger.warning("Stopping the overlay failed", exc_info=True)
             try:
-                # Keep settings edited within the debounce window.
+                # Keep settings edited within the debounce window
                 for setting in settings:
                     try:
                         setting.flush_pending_save()
@@ -2048,16 +1887,12 @@ def main():
                         config.save()
                     except Exception:
                         logger.exception("Could not save pending camera settings on exit")
-                # Signal every eye before joining any of them.  A dead HTTP camera
-                # can leave FFmpeg inside its native open timeout, and the old
-                # sequential five-second joins made Tk look hung (up to ten seconds
-                # for two eyes).  Normal camera restarts still use stop()'s longer
-                # orderly wait; final process shutdown gets one small shared budget.
+                # Signal every eye before joining any of them
                 for eye in eyes:
                     eye.request_stop()
                 shutdown_deadline = time.monotonic() + 0.5
                 cancellation_event.set()
-                # While the eye threads wind down, not after them.
+                # While the eye threads wind down, not after them
                 dfr_controller.stop()  # turns DFR off in a running game
                 osc_manager.shutdown()
                 for eye in eyes:
@@ -2089,7 +1924,7 @@ def main():
 
     update_dialog.install(app.root, config, APP_VERSION, app.shutdown, apply_theme_to_titlebar)
 
-    # Once the window is up, and not on top of the first-run setup wizard.
+    # Once the window is up, and not on top of the first-run setup wizard
     def _startup_update_check():
         if not config.settings.gui_setup_wizard_done:
             return
@@ -2099,11 +1934,11 @@ def main():
             app._on_first_show.append(update_dialog.check_at_startup)
 
     app.root.after(2000, _startup_update_check)
-    # Buttons of the SteamVR dashboard panel do what the main window's buttons do.
+    # Buttons of the SteamVR dashboard panel do what the main window's buttons do
     dfr_controller.run_on_ui = lambda action: app.root.after(0, action)
 
     def _notify_user(key):
-        # Called from calibration worker threads too: Tk only on its own thread.
+        # Called from calibration worker threads too: Tk only on its own thread
         def show():
             if not getattr(app, "_shutting_down", False):
                 import ui_dialog
@@ -2121,18 +1956,14 @@ def main():
         recenter=app._recenter_btn.press,
         refine=app._on_next_refine_toggle,
     )
-    # The panel's refine button follows the window's: there with a running NEXT
-    # tracker, and worded Clear once a refinement is stored.
+    # The panel's refine button follows the window's: there with a running NEXT tracker
     dfr_controller.refine_state = lambda: (
         _next_smartcal_selected() and any(eye.started() for eye in eyes),
         app._next_refined(),
     )
-    # Populate the UVC dropdowns at launch so the user sees the current
-    # cameras without having to click "Scan". after(0) defers it until the
-    # event loop is running; scan_sources itself does the enumeration on a
-    # background thread.
+    # Populate the UVC dropdowns at launch so the user sees the current cameras without having to click "Scan"
     app.root.after(0, app.scan_sources)
-    # Before the first page applies the source fields (that writes them to config).
+    # Before the first page applies the source fields (that writes them to config)
     from setup_wizard import run_first_run_check
 
     run_first_run_check(app.root, config, app.open_setup_wizard)

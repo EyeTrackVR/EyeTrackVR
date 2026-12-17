@@ -1,6 +1,4 @@
-"""Tracking output visualizer: gaze dot with pupil-dilation ring, blink bar and
-eyebrow bar, drawn on a Tk canvas. Shared by the main tracking page and the
-algorithm settings previews; sizes scale from one width."""
+# Tracking output visualizer: gaze dot with pupil-dilation ring, blink bar and eyebrow bar, drawn on a Tk canvas
 
 import tkinter as tk
 
@@ -12,13 +10,12 @@ from localization import tr
 from ui_theme import color
 
 
-# Full-size width at 100% DPI; the main tracking page uses exactly this.
+# Full-size width at 100% DPI; the main tracking page uses exactly this
 BASE_WIDTH = 200
 
 
 def _layout(width):
-    """(margin above and below, gap, eyelid bar, eyebrow bar, gaze panel). Across, the
-    panel and the bars fill the whole width, level with the camera picture's edges."""
+    # (margin above and below, gap, eyelid bar, eyebrow bar, gaze panel)
     unit = width / BASE_WIDTH
     pad, gap = max(3, round(8 * unit)), max(2, round(6 * unit))
     gaze = width - pad * 2 - gap * 2 - max(8, round(20 * unit)) * 2
@@ -36,8 +33,7 @@ class OutputVisualizer:
         self.pad, self.gap, self.blink_w, self.brow_w, self.gaze = _layout(width)
         self.width = width
         self.height = self.pad * 2 + self.gaze
-        # Marker sizes (dot, ring, ticks) relative to the full-size view at this DPI,
-        # so the main page is unchanged and smaller copies shrink in proportion.
+        # Marker sizes relative to the full-size view at this DPI
         self.u = width / (BASE_WIDTH * dpi_scale)
         self._item_ids = None
         self._states: dict[str, str] = {}
@@ -45,7 +41,7 @@ class OutputVisualizer:
         self.canvas = tk.Canvas(parent, width=self.width, height=self.height, bg=color("bg"), highlightthickness=0)
 
     def hide(self) -> None:
-        """Hide all visualization items inside the canvas without unpacking the canvas."""
+        # Hide all visualization items inside the canvas without unpacking the canvas
         self._ensure_items()
         self._set_state("viz_main", "hidden")
         self._set_state("viz_fail", "hidden")
@@ -73,8 +69,7 @@ class OutputVisualizer:
             return
         c = self.canvas
         W, H = self.width, self.height
-        # The app theme's colours (ui_theme): the page background, raised panels,
-        # the eyelid bar and pupil ring in the accent, the eyebrow bar a quieter shade.
+        # The app theme's colours: the page background, raised panels, the eyelid bar and pupil ring in the accent
         fail_bg = color("fail_bg")
         fail_fg = color("fail_fg")
         bg = color("bg")
@@ -140,7 +135,7 @@ class OutputVisualizer:
         self._place_static_items()
 
     def _place_static_items(self) -> None:
-        """Geometry that only depends on the (fixed) canvas size: set once, not per frame."""
+        # Geometry that only depends on the (fixed) canvas size: set once, not per frame
         c = self.canvas
         ids = self._item_ids
         W, H = self.width, self.height
@@ -169,7 +164,7 @@ class OutputVisualizer:
         c.coords(ids["tick_brow_b"], ex0 + ew // 2 - t, by0 + bh - inset, ex0 + ew // 2 + t, by0 + bh - inset)
 
     def draw(self, eye_info: EyeInfo) -> None:
-        """Compact gaze dot, then the vertical eyelid and eyebrow bars (right)."""
+        # Compact gaze dot, then the vertical eyelid and eyebrow bars (right)
         self._ensure_items()
         pad = self.pad
         G = self.gaze
@@ -194,10 +189,7 @@ class OutputVisualizer:
         u = self.u
 
         half = max(12.0 * u, (G / 2) - 10.0 * u)
-        # NEXT gaze is a fraction of the configured gaze limits (+-1 = gui_gaze_yaw_max_deg
-        # / _pitch_up_deg / _pitch_down_deg), so the panel edge is that limit. The
-        # classic trackers keep the old magnification: at 2.75 a NEXT gaze of 0.36
-        # (about 17 degrees of yaw) already sat on the edge.
+        # NEXT gaze is a fraction of the configured gaze limits, so the panel edge is that limit
         gaze_gain = 1.0 if eye_info.info_type == EyeInfoOrigin.NEXT else 2.75
         if not np.isnan(eye_info.x) and not np.isnan(eye_info.y):
             cx = int(round(gc_x - float(eye_info.x) * half * gaze_gain))
@@ -214,7 +206,7 @@ class OutputVisualizer:
         except (TypeError, ValueError):
             pd_raw = float("nan")
         if np.isfinite(pd_raw):
-            # EBPD / OSC use ~0..1; clamp for ring so the viz matches shipped dilation semantics.
+            # EBPD / OSC use ~0..1; clamp for ring so the viz matches shipped dilation semantics
             pd = float(np.clip(pd_raw, 0.0, 1.0))
         else:
             pd = 0.5

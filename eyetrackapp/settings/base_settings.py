@@ -23,10 +23,8 @@ from utils.logging_utils import open_logs
 logger = logging.getLogger(__name__)
 
 
-# Section header (LabelFrame) title per settings-module class. Titles are
-# otherwise auto-derived from the class name; this maps each to a translatable
-# catalog key so the headers localize. Modules not listed here fall back to the
-# class-name-derived title.
+# Section header (LabelFrame) title per settings-module class
+# Titles are otherwise auto-derived from the class name
 _SECTION_TITLE_KEYS = {
     "GeneralSettingsModule": "settings_base.section_general",
     "OneEuroSettingsModule": "settings_base.section_oneeuro",
@@ -43,7 +41,7 @@ _SECTION_TITLE_KEYS = {
 
 class BaseSettingsWidget:
     def advanced_title(self) -> str:
-        """Title of this widget's Advanced page."""
+        # Title of this widget's Advanced page
         return tr("settings_base.advanced_page_title")
 
     def __init__(self, widget_id: EyeId, main_config: EyeTrackConfig, settings_modules: Iterable):
@@ -62,14 +60,12 @@ class BaseSettingsWidget:
         self._last_settings_render_mono = 0.0
         self._pending_validated: dict | None = None
         self._config_save_after_id = None
-        # The Advanced page: a full page of the main window, like the setup
-        # wizard. The main window sets these before build(): where the page is
-        # built, and how to open it and go back (eyetrackapp.AppUI.show_page).
+        # The Advanced page: a full page of the main window, like the setup wizard
         self.advanced_parent = None
         self.open_advanced = None
         self.close_advanced = None
         self.advanced_frame = None
-        # Section frame built for each module on the main page, by module id.
+        # Section frame built for each module on the main page, by module id
         self._module_sections: dict[int, ttk.LabelFrame] = {}
         self._saving_own = False
         register = getattr(main_config, "register_listener_callback", None)
@@ -77,9 +73,7 @@ class BaseSettingsWidget:
             register(self._on_config_update)
 
     def _on_config_update(self, data: dict) -> None:
-        """A setting changed somewhere else (an OSC command, another panel): show it in
-        this page's widgets. Otherwise render_tick would see the widget disagree with
-        the config and write the old value straight back."""
+        # A setting changed somewhere else (an OSC command, another panel): show it in this page's widgets
         if self._saving_own or self.frame is None:
             return
 
@@ -107,8 +101,7 @@ class BaseSettingsWidget:
         self.cancellation_event.clear()
 
     def flush_pending_save(self) -> None:
-        """Cancel debounce timer, merge pending edits with current UI, and save immediately.
-        Call when leaving a settings tab so changes are not lost to throttling or after()."""
+        # Cancel debounce timer, merge pending edits with current UI, and save immediately
         if self._config_save_after_id is not None and self.frame is not None:
             try:
                 self.frame.winfo_toplevel().after_cancel(self._config_save_after_id)
@@ -164,9 +157,7 @@ class BaseSettingsWidget:
 
     def _schedule_debounced_settings_save(self, validated_data: dict):
         merged = {**(self._pending_validated or {}), **validated_data}
-        # render_tick reports an unsaved edit again on every tick (0.2 s), so
-        # restarting the 450 ms timer for the same edit meant it never fired and
-        # changes only applied on leaving the page.
+        # render_tick reports an unsaved edit again on every tick
         unchanged = self._config_save_after_id is not None and merged == self._pending_validated
         self._pending_validated = merged
         if self.frame is None or unchanged:
@@ -190,7 +181,7 @@ class BaseSettingsWidget:
         elapsed_seconds = (datetime.now() - self.last_error_printout).seconds
         if elapsed_seconds > self.error_printout_timeout:
             self.last_error_printout = now
-            # The log, not print(): the windowed build has no console.
+            # The log, not print(): the windowed build has no console
             for module_errors in errors:
                 for error in module_errors:
                     logger.warning("Setting not saved: %s", error["msg"])
@@ -215,8 +206,7 @@ class BaseSettingsWidget:
                 validated_data.update(module_validated_data.changes)
             if module_validated_data.errors:
                 errors.append(module_validated_data.errors)
-        # Each module validates on its own: one invalid field (an empty port box) must
-        # not hold back, or lose at exit, every other change on the page.
+        # Each module validates on its own: one invalid field must not hold back
         if errors:
             self._handle_errors(errors)
         if validated_data:
@@ -230,11 +220,11 @@ class BaseSettingsWidget:
     def build(self, parent) -> ttk.Frame:
         self.frame = ttk.Frame(parent)
         self._build_module_sections()
-        # Reset/Delete buttons live in the persistent bottom row (see eyetrackapp.AppUI).
+        # Reset/Delete buttons live in the persistent bottom row (see eyetrackapp.AppUI)
         return self.frame
 
     def advanced_module_types(self) -> tuple:
-        """Module classes returned here are on the Advanced page."""
+        # Module classes returned here are on the Advanced page
         return ()
 
     def _build_module_sections(self):
@@ -262,14 +252,10 @@ class BaseSettingsWidget:
         return section
 
     def _build_advanced_section(self, advanced_modules):
-        """The Advanced page. Built eagerly (not when first opened) so every tk var
-        exists for validation and saving. The button that opens it is in the
-        window's bottom row, beside Clear settings (eyetrackapp.AppUI)."""
-        # Without a page to go to (no main window), it is built but never shown.
+        # The Advanced page
+        # Without a page to go to (no main window), it is built but never shown
         page = self.advanced_frame = ttk.Frame(self.advanced_parent or self.frame)
-        # The settings themselves, behind the first-open notice (see
-        # _build_advanced_notice). Everything is built either way, so the tk vars
-        # exist for validation and saving whether or not it has been accepted.
+        # The settings themselves, behind the first-open notice (see _build_advanced_notice)
         self._advanced_content = content = ttk.Frame(page)
         self._advanced_notice = self._build_advanced_notice(page)
         header = ttk.Frame(content)
@@ -279,7 +265,7 @@ class BaseSettingsWidget:
         ).pack(side="left")
         ttk.Label(header, text=self.advanced_title(), font=("Segoe UI", 12, "bold")).pack(side="left", padx=12)
 
-        # One box per module: its own advanced options under its section title.
+        # One box per module: its own advanced options under its section title
         advanced_set = set(id(m) for m in advanced_modules)
         for module in self.initialized_modules:
             if id(module) in advanced_set or not hasattr(module, "build_advanced"):
@@ -291,7 +277,7 @@ class BaseSettingsWidget:
         diagnostics_row = ttk.Frame(content)
         diagnostics_row.pack(fill="x", padx=8, pady=(6, 4), anchor="w")
         ttk.Button(diagnostics_row, text=tr("settings_base.open_logs"), command=open_logs).pack(side="left")
-        # Options a module wants at the bottom of the page, beside Open Logs.
+        # Options a module wants at the bottom of the page, beside Open Logs
         for module in self.initialized_modules:
             footer = getattr(module, "build_advanced_footer", None)
             if footer is not None:
@@ -299,8 +285,7 @@ class BaseSettingsWidget:
         self._sync_advanced_notice()
 
     def _build_advanced_notice(self, page):
-        """The page shown instead of the settings until the user has accepted it
-        once (gui_advanced_acknowledged). Go back is the main button."""
+        # The page shown instead of the settings until the user has accepted it once (gui_advanced_acknowledged)
         notice = ttk.Frame(page)
         body = ttk.Frame(notice)
         body.pack(fill="x", padx=24, pady=(48, 0))
@@ -325,7 +310,7 @@ class BaseSettingsWidget:
         return notice
 
     def _sync_advanced_notice(self):
-        """Show the notice until it has been accepted, the settings after."""
+        # Show the notice until it has been accepted, the settings after
         content = getattr(self, "_advanced_content", None)
         notice = getattr(self, "_advanced_notice", None)
         if content is None or notice is None:
@@ -358,14 +343,9 @@ class BaseSettingsWidget:
             self.close_advanced()
 
     def delete_config(self):
-        """Clear settings: wipe the on-disk config (main + backup), then restart
-        the app so it comes back up on defaults, with no cameras, in the setup
-        wizard. A restart rather than reloading
-        in place because the running app holds references to the existing
-        settings objects in every module, so a hot-swap would leave stale state
-        scattered across the process."""
+        # Clear settings: wipe the on-disk config, then restart the app so it comes back up on defaults
         parent = self.frame.winfo_toplevel() if self.frame is not None else None
-        # The message's first line is the question, the rest what it does.
+        # The message's first line is the question, the rest what it does
         question, _, detail = tr("settings_base.delete_config_message").partition("\n")
         confirmed = ui_dialog.ask_confirm(
             parent,
@@ -377,9 +357,7 @@ class BaseSettingsWidget:
         if not confirmed:
             return
 
-        # Cancel any pending debounced save so we don't race a write against
-        # the delete we're about to do, and keep the shutdown below (which
-        # flushes pending edits) from writing the old settings back.
+        # Cancel any pending debounced save so we don't race a write against the delete we're about to do
         self._cancel_debounced_settings_save()
         self.is_saving = True
         disable_saving = getattr(self.main_config, "disable_saving", None)
@@ -393,10 +371,9 @@ class BaseSettingsWidget:
                     os.remove(path)
                     removed.append(path)
             except OSError as e:
-                # The log, not print(): the windowed build has no console.
+                # The log, not print(): the windowed build has no console
                 logger.error("Could not delete %s: %s", path, e)
         logger.info("Deleted config file(s): %s", ", ".join(removed) if removed else "none found")
 
-        # The new copy waits for this one to release the single-instance lock,
-        # then starts with no cameras and opens the setup wizard.
+        # The new copy waits for this one to release the single-instance lock
         relaunch.restart_app(self.frame, (relaunch.CLEARED_ARG,))

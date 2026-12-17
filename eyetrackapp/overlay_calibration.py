@@ -1,9 +1,6 @@
-"""Classic calibrations driven by the in-headset overlay: centre recenter,
-3D points and the ellipse spiral, plus the live gaze preview.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# Classic calibrations driven by the in-headset overlay
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import math
@@ -77,9 +74,7 @@ def stop_gaze_preview() -> None:
 
 @Async
 def gaze_preview_overlay(settings, *, notify: bool = False) -> None:
-    """Show the output gaze live in the headset until stopped or the overlay
-    is closed. The overlay signals 255 once it is up; samples go to it only
-    from then on. ``notify`` tells the user when the overlay can't run."""
+    # Show the output gaze live in the headset until stopped or the overlay is closed
     if not begin_overlay_run(None):
         return
     overlay = None
@@ -94,7 +89,7 @@ def gaze_preview_overlay(settings, *, notify: bool = False) -> None:
 
             stream.send_text(tr("tracking.preview_panel"))
             gaze_preview.set_active(stream)
-            # The overlay sends nothing more; it runs until stopped or closed.
+            # The overlay sends nothing more; it runs until stopped or closed
             while not _gaze_preview_stop.wait(0.25):
                 code = overlay.process.poll()
                 if code is not None:
@@ -113,40 +108,21 @@ def gaze_preview_overlay(settings, *, notify: bool = False) -> None:
 
 
 def _mark_next_classic_calibration_active(eye_processor) -> None:
-    """Record whether the latest ellipse fit belongs to NEXT or a pixel tracker."""
+    # Record whether the latest ellipse fit belongs to NEXT or a pixel tracker
     eye_processor.config.next_classic_calibration_active = bool(getattr(eye_processor, "_next_active", False))
 
 
-# ── Overlay ellipse calibration (port 2112) ───────────────────────────────────
-#
-# The overlay animates the dot in a shrinking spiral and sends two signals:
-#   int32(0) → start continuous per-frame sampling
-#   int32(9) → stop sampling, fit and save the ellipse
-#
-# cal_osc accumulates raw cx/cy into CalibrationEllipse every frame while
-# _ellipse_collect_active is set.  The std-deviation fit benefits from many
-# uniformly distributed samples, so continuous collection is better than
-# per-point IQR grabs.
+# -- Overlay ellipse calibration (port 2112) --
 
-# The overlay's opening orbit: anything shorter hasn't seen the full gaze range,
-# so a fit from it is worse than the calibration it would replace.
+# The overlay's opening orbit: anything shorter hasn't seen the full gaze range
 ELLIPSE_PARTIAL_MIN_S = 9.0
 
-# The fit below sizes the ellipse by how far the pupil travelled, which makes
-# the outputs take the spiral to span the overlay's default range. Where both
-# eyes see less than that (a narrow headset, or a streaming app's field of view
-# turned down, such as Virtual Desktop's FOV Tangent) the overlay pulls the
-# spiral in and logs the range it used. The same pupil travel then stands for
-# less gaze, so the ellipse is grown by the ratio: unscaled, a spiral that
-# reached 26 degrees sideways instead of 30 turned the eyes 15% too far.
-# A range read wrong must not blow the fit up.
+# The fit below sizes the ellipse by how far the pupil travelled
 _ELLIPSE_RANGE_SCALE_MAX = 3.0
 
 
 def ellipse_range_scale(gaze_range) -> tuple:
-    """(sideways, vertical): how many times further the overlay's default dot
-    range reaches than ``gaze_range``, the range it really used
-    (parse_overlay_gaze_range). 1, 1 when that is unknown."""
+    # : how many times further the overlay's default dot range reaches than gaze_range, the range it really used
     if gaze_range is None:
         return 1.0, 1.0
 
@@ -162,7 +138,7 @@ def ellipse_range_scale(gaze_range) -> tuple:
 
 
 def _overlay_ellipse_scale(overlay) -> tuple:
-    """ellipse_range_scale for the range this overlay run logged."""
+    # ellipse_range_scale for the range this overlay run logged
     try:
         gaze_range = parse_overlay_gaze_range(overlay.log_text())
     except Exception:
@@ -182,8 +158,7 @@ def _overlay_ellipse_scale(overlay) -> tuple:
 
 
 def _fit_and_save_ellipse(ep, scale) -> bool:
-    """Fit an eye's ellipse from its samples, grown by ``scale`` (sideways,
-    vertical), and save it. False when there was nothing to fit."""
+    # Fit an eye's ellipse from its samples, grown by scale (sideways, vertical), and save it
     evecs, axes = ep.cal.fit_ellipse()
     if isinstance(evecs, int) and isinstance(axes, int) and evecs == 0 and axes == 0:
         return False
@@ -201,11 +176,7 @@ def _fit_and_save_ellipse(ep, scale) -> bool:
 
 @Async
 def overlay_ellipse_calibrate(eye_processors: list, settings, baseconfig, *, notify: bool = False) -> None:
-    """
-    Launch the overlay in ellipse-calibration (spiral) mode and drive classic
-    CalibrationEllipse per eye via continuous frame sampling. ``notify`` tells
-    the user when the overlay can't run (the GUI button, not the in-VR trigger).
-    """
+    # Launch the overlay in ellipse-calibration mode
     if not begin_overlay_run(None):
         return
     overlay = None
@@ -224,9 +195,7 @@ def overlay_ellipse_calibrate(eye_processors: list, settings, baseconfig, *, not
                 except (socket.timeout, OverlayExited) as e:
                     logger.warning("Overlay ellipse calibration ended early: %s", e)
                     report_overlay_failure(e, overlay, notify)
-                    # Save a partial fit if enough of the path was sampled before
-                    # the overlay stopped. This handles the case where signal 0
-                    # was received and the spiral ran but signal 9 never arrived.
+                    # Save a partial fit if enough of the path was sampled before the overlay stopped
                     _enough_sampled = (
                         sampling_started is not None and time.monotonic() - sampling_started >= ELLIPSE_PARTIAL_MIN_S
                     )

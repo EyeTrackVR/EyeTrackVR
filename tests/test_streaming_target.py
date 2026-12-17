@@ -1,4 +1,4 @@
-"""The "auto" OSC address: finding the PC a Steam Frame streams from."""
+# The "auto" OSC address: finding the PC a Steam Frame streams from
 
 import types
 
@@ -6,7 +6,7 @@ import pytest
 
 from osc import streaming_target as st
 
-# Shaped like ~/.local/share/Steam/logs/vrlink.txt on a retail Frame (2026-10).
+# Shaped like ~/.local/share/Steam/logs/vrlink.txt on a retail Frame (2026-10)
 SESSION_USB = """\
 Sat Oct 24 2026 10:51:51.866085 [Info] - Starting session with ID: 01c574ff
 Sat Oct 24 2026 10:51:51.866496 [Info] - SVLDataLinkUber::AddAndInitLinkTransfer 10.0.0.50 / PEERED: false
@@ -34,7 +34,7 @@ REMOTE = """\
 
 
 def test_live_session_gives_the_peered_link():
-    # The input stream dropping is not the end of the session; the output is.
+    # The input stream dropping is not the end of the session; the output is
     assert st.vrlink_peer(SESSION_USB) == "10.86.200.234"
     assert st.vrlink_peer(SESSION_HOTSPOT) == "10.35.78.29"
 
@@ -139,7 +139,7 @@ def test_watcher_restarts_the_sender_only_when_the_pc_changes(manager, monkeypat
 
 
 def _vrchat_answer(instance):
-    """What a VRChat (or other OSCQuery app) answers to the PTR query."""
+    # What a VRChat (or other OSCQuery app) answers to the PTR query
     from osc import oscquery
     from pyvrcft import mdns
 
@@ -150,7 +150,7 @@ def _vrchat_answer(instance):
 
 @pytest.fixture
 def lan(monkeypatch):
-    """Datagrams (payload, source ip) the mDNS query gets back, through a stand-in socket."""
+    # Datagrams (payload, source ip) the mDNS query gets back, through a stand-in socket
     import socket as real_socket
 
     replies, sent = [], []

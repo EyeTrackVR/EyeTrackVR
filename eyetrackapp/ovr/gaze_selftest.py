@@ -1,20 +1,4 @@
-"""
-"Check VR eye gaze": a self-test of the foveated rendering gaze chain, link by link.
-
-    setting -> gaze shared memory (+ named mutex) -> SteamVR driver registered
-    -> (OpenXR layer) -> SteamVR running -> driver attached (vrserver.txt) -> what OpenVR apps see
-
-and the OpenXR side, for any runtime: the active runtime, Quad-Views-Foveated (Windows), and
-what the OpenXR layer reports for each running OpenXR game (ovr/xr_apps.py).
-
-Run `eyetrackapp.py --gaze-selftest` while EyeTrackVR is open and tracking. It prints one line per
-check, then what to do about the first failure, and writes the same text to gaze_selftest.txt in
-the logs folder (the frozen Windows build has no console). Everything here only reads state.
-
-run_checks() is Tk-free and takes every probe as a function (Probes), so tests can fake each one.
-The OpenVR probe runs in a short-lived child (`eyetrackapp.py --gaze-selftest-probe <out.json>`):
-openvr.init is per process, and the app may already hold a session.
-"""
+# "Check VR eye gaze": a self-test of the foveated rendering gaze chain, link by link
 
 import json
 import os
@@ -166,7 +150,7 @@ def _map_gaze_block() -> tuple[bool, _GazeMapping | None]:
 
 
 def read_gaze_block() -> GazeBlock:
-    """The gaze shared memory as a reader sees it, opened read-only: never creates it."""
+    # The gaze shared memory as a reader sees it, opened read-only: never creates it
     if sys.platform == "win32":
         where = gsm.WIN32_NAME
     elif sys.platform.startswith("linux"):
@@ -225,7 +209,7 @@ class GazeBlockReader:
 
 
 def foveation_mutex_exists() -> bool | None:
-    """Whether the publisher's named mutex exists (opened, never created); None off Windows."""
+    # Whether the publisher's named mutex exists (opened, never created); None off Windows
     if sys.platform != "win32":
         return None
     import ctypes
@@ -244,7 +228,7 @@ def foveation_mutex_exists() -> bool | None:
 
 
 def _openvr_dirs(key: str) -> list[Path]:
-    """Folders listed under ``key`` ("log", "config") in openvrpaths.vrpath."""
+    # Folders listed under key ("log", "config") in openvrpaths.vrpath
     from ovr import steamvr_driver_registration as reg
 
     paths_file = reg.openvrpaths_file()
@@ -253,7 +237,7 @@ def _openvr_dirs(key: str) -> list[Path]:
 
 
 def _steamvr_driver_setting(config_dirs: list[Path]) -> str | None:
-    """SteamVR's own on/off for this driver (Manage Add-ons, safe mode), from steamvr.vrsettings."""
+    # SteamVR's own on/off for this driver (Manage Add-ons, safe mode), from steamvr.vrsettings
     for folder in config_dirs:
         try:
             data = json.loads((folder / "steamvr.vrsettings").read_text(encoding="utf-8-sig"))
@@ -311,7 +295,7 @@ def xr_app_list() -> list:
 
 
 def quad_views_installed() -> bool | None:
-    """None where Quad-Views-Foveated doesn't exist (not Windows)."""
+    # None where Quad-Views-Foveated doesn't exist (not Windows)
     if sys.platform != "win32":
         return None
     from ovr import quad_views
@@ -334,7 +318,7 @@ def steamvr_running() -> bool:
 
 
 def _steam_dirs() -> list[Path]:
-    """Steam install folders when openvrpaths.vrpath doesn't name the log folder."""
+    # Steam install folders when openvrpaths.vrpath doesn't name the log folder
     if sys.platform == "win32":
         try:
             import winreg
@@ -364,7 +348,7 @@ def read_tail(path: Path, max_bytes: int = LOG_TAIL_BYTES) -> str:
 
 
 def find_vrserver_log() -> LogTail:
-    """The tail of SteamVR's vrserver.txt (Steam/logs), found via openvrpaths.vrpath."""
+    # The tail of SteamVR's vrserver.txt (Steam/logs), found via openvrpaths.vrpath
     folders = _openvr_dirs("log") + [p.parent / "logs" for p in _openvr_dirs("config")]
     folders += [p / "logs" for p in _steam_dirs()]
     searched: list[str] = []
@@ -389,7 +373,7 @@ def probe_command(out_path: Path) -> list[str]:
 
 
 def run_openvr_probe(timeout: float = PROBE_TIMEOUT_S) -> dict:
-    """Run the OpenVR probe in a child process and return its JSON result."""
+    # Run the OpenVR probe in a child process and return its JSON result
     with tempfile.TemporaryDirectory(prefix="etvr-gaze-probe-") as tmp:
         out = Path(tmp) / "probe.json"
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -431,7 +415,7 @@ def _jsonable(value):
 
 
 def _foveation_query(openvr, system):
-    """(call, where) for IVRSystem::GetEyeTrackedFoveationCenter, or (None, why not)."""
+    # (call, where) for IVRSystem::GetEyeTrackedFoveationCenter, or (None, why not)
     name = "getEyeTrackedFoveationCenter"
     method = getattr(system, name, None)
     if callable(method):
@@ -461,7 +445,7 @@ def _foveation_query(openvr, system):
 
 
 def openvr_probe_payload(duration_s: float = 1.0, samples: int = 10) -> dict:
-    """Open a background OpenVR session and read what an OpenVR app sees on the HMD."""
+    # Open a background OpenVR session and read what an OpenVR app sees on the HMD
     import ctypes
 
     import openvr
@@ -490,7 +474,7 @@ def openvr_probe_payload(duration_s: float = 1.0, samples: int = 10) -> dict:
             out["runtime_version"] = system.getRuntimeVersion()
         except Exception:
             out["runtime_version"] = None
-        # The function table directly: the wrapper raises instead of returning the error code.
+        # The function table directly: the wrapper raises instead of returning the error code
         error = openvr.ETrackedPropertyError()
         value = system.function_table.getBoolTrackedDeviceProperty(
             hmd, openvr.Prop_SupportsXrEyeGazeInteraction_Bool, ctypes.byref(error)
@@ -523,7 +507,7 @@ def openvr_probe_payload(duration_s: float = 1.0, samples: int = 10) -> dict:
 
 
 def probe_main(out_path: str | None = None) -> int:
-    """`--gaze-selftest-probe [out.json]`: one JSON line to stdout and, if given, the file."""
+    # `--gaze-selftest-probe [out.json]`: one JSON line to stdout and, if given, the file
     try:
         payload = openvr_probe_payload()
     except Exception as exc:
@@ -571,7 +555,7 @@ class LogFindings:
 
 
 def current_session(text: str) -> list[str]:
-    """Lines of the last SteamVR session in a vrserver.txt tail."""
+    # Lines of the last SteamVR session in a vrserver.txt tail
     lines = text.splitlines()
     for i in range(len(lines) - 1, -1, -1):
         if _SESSION_START.search(lines[i]):
@@ -748,9 +732,7 @@ def check_mutex(p: Probes) -> Check:
 
 
 def openxr_only_runtime(p: Probes) -> str:
-    """The active OpenXR runtime's name on a PC without SteamVR (VDXR, Meta, WMR, Monado,
-    WiVRn...), else "". There the OpenXR layer is the whole path and the SteamVR checks
-    don't apply."""
+    # The active OpenXR runtime's name on a PC without SteamVR (VDXR, Meta, WMR, Monado, WiVRn...), else ""
     from ovr import xr_runtime
 
     try:
@@ -833,7 +815,7 @@ def check_driver(p: Probes, openxr_only: str = "") -> Check:
 def check_layer(p: Probes, openxr_only: str = "") -> Check:
     title = "OpenXR layer"
     s = p.layer_state()
-    # A warning beside SteamVR; without SteamVR it is the only way gaze reaches a game.
+    # A warning beside SteamVR; without SteamVR it is the only way gaze reaches a game
     level = FAIL if openxr_only else WARN
     only = (
         f"It is how gaze reaches games on {openxr_only}."
@@ -1134,7 +1116,7 @@ def check_xr_apps(p: Probes, gaze_ready: bool, driver_ok: bool = False) -> Check
     from ovr import dfr, xr_apps, xr_runtime
 
     def state_of(app) -> str:
-        # SteamVR's eye tracking is EyeTrackVR's while its driver is registered there.
+        # SteamVR's eye tracking is EyeTrackVR's while its driver is registered there
         driver_gaze = (
             driver_ok
             and app.gaze_source == xr_apps.GAZE_RUNTIME
@@ -1173,7 +1155,7 @@ def check_xr_apps(p: Probes, gaze_ready: bool, driver_ok: bool = False) -> Check
 
 
 def run_checks(config, probes: Probes | None = None) -> list[Check]:
-    """All checks in dependency order; a check whose prerequisite failed is skipped."""
+    # All checks in dependency order; a check whose prerequisite failed is skipped
     p = probes or Probes()
     if not p.supported():
         return [
@@ -1223,7 +1205,7 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
 
     run("openvr_hmd", "OpenVR HMD", ("steamvr",), lambda: check_openvr_hmd(openvr_result()))
     run("openvr_foveation", "Foveation centre", ("steamvr",), lambda: check_openvr_foveation(openvr_result()))
-    # The OpenXR side, any runtime. Last, so SteamVR problems stay the first thing to fix.
+    # The OpenXR side, any runtime
     run("openxr_runtime", "OpenXR runtime", (), lambda: check_xr_runtime(p))
     run("quad_views", "Quad-Views-Foveated", (), lambda: check_quad_views(p))
     gaze_ready = done["publisher"].status == PASS
@@ -1236,7 +1218,7 @@ def run_checks(config, probes: Probes | None = None) -> list[Check]:
 
 
 def next_steps(checks: list[Check]) -> str:
-    """One paragraph: what to do about the first failure (or warning)."""
+    # One paragraph: what to do about the first failure (or warning)
     if len(checks) == 1 and checks[0].id == "platform":
         return checks[0].hint
     failed = next((c for c in checks if c.status == FAIL), None)
@@ -1278,7 +1260,7 @@ def format_report(checks: list[Check], when: datetime | None = None) -> str:
 
 
 def main() -> int:
-    """`eyetrackapp.py --gaze-selftest`: print the report, save it next to the logs, exit 0 if nothing failed."""
+    # `eyetrackapp.py --gaze-selftest`: print the report, save it next to the logs, exit 0 if nothing failed
     from config import EyeTrackConfig
 
     checks = run_checks(EyeTrackConfig.load())

@@ -1,6 +1,4 @@
-"""Settings pages (settings/base_settings.py, settings/modules/): what they save and when,
-settings changed elsewhere showing in the widgets, Reset to defaults, and the field
-validation that keeps values the tracking can't use out of the config."""
+# Settings pages: what they save and when, settings changed elsewhere showing in the widgets, Reset to defaults
 
 import math
 import time
@@ -62,8 +60,7 @@ class _Var:
 
 
 def _main_config(listeners=None, **values):
-    """EyeTrackConfig's update() and listeners over a plain settings object; ``saved``
-    lists each update with its save flag."""
+    # EyeTrackConfig's update and listeners over a plain settings object; saved lists each update with its save flag
     settings = SimpleNamespace(**values)
     saved = []
 
@@ -116,7 +113,7 @@ def test_an_edit_saves_while_the_page_keeps_ticking(tk_root):  # noqa: F811
     widget = BaseSettingsWidget(0, main_config, [_ThresholdModule])
     widget.frame = tk.Frame(tk_root)
     widget.initialized_modules[0].tk_vars["-THRESHOLD-"] = tk.StringVar(master=tk_root, value="0.7")
-    # The main loop: render_tick every frame, the page open the whole time.
+    # The main loop: render_tick every frame, the page open the whole time
     deadline = time.monotonic() + 1.5
     while time.monotonic() < deadline and not main_config.saved:
         widget.render_tick()
@@ -178,7 +175,7 @@ def test_general_settings_controls_do_not_overlap(tk_root):  # noqa: F811
     page = ttk.Frame(tk_root)
     module = GeneralSettingsModule(config=EyeTrackSettingsConfig(), widget_id=0)
     module.build(page)
-    # The beta row previously covered the startup update checkbox.
+    # The beta row previously covered the startup update checkbox
     for widget in page.grid_slaves():
         cell = widget.grid_info()
         assert page.grid_slaves(row=cell["row"], column=cell["column"]) == [widget]
@@ -200,7 +197,7 @@ def test_language_box_follows_a_language_set_elsewhere(tk_root, monkeypatch):  #
     module = gsm.GeneralSettingsModule(config=SimpleNamespace(gui_language="de"), widget_id=0)
     module._build_language_row(ttk.Frame(tk_root), 0)
     assert module._lang_display_var.get() == "Deutsch"
-    # What the wizard's language step (via the config listener) do.
+    # What the wizard's language step (via the config listener) do
     module.apply_external_changes({"gui_language": "en"})
     assert module._lang_display_var.get() == "English"
 
@@ -209,7 +206,7 @@ def test_language_box_follows_a_language_set_elsewhere(tk_root, monkeypatch):  #
 
 
 def _values(module, **typed):
-    """What the page's widgets hold: the config's values, with ``typed`` in some fields."""
+    # What the page's widgets hold: the config's values, with typed in some fields
     values = {getattr(module, f): getattr(module.config, f) for f in module.validation_model.model_fields}
     values.update({getattr(module, field): value for field, value in typed.items()})
     return values
@@ -228,8 +225,7 @@ NOT_A_NUMBER = ["nan", "NaN", "inf", "-inf", "Infinity", " inf ", float("nan"), 
 @pytest.mark.parametrize("typed", NOT_A_NUMBER)
 @pytest.mark.parametrize("module_class, field", FLOAT_FIELDS)
 def test_a_float_field_rejects_what_is_not_a_finite_number(module_class, field, typed):
-    # NaN never equals itself: accepted, the page would see a change on every tick and
-    # the value would reach the tracking maths and the saved config.
+    # NaN never equals itself: accepted, the page would see a change on every tick
     module = module_class(EyeTrackSettingsConfig(), 0)
     result = module.validate(_values(module, **{field: typed}))
     assert result.changes is None and [e["loc"] for e in result.errors] == [(field,)]

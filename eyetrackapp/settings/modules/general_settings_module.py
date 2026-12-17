@@ -9,9 +9,7 @@ from utils import relaunch
 from utils.tooltips import attach_tooltip
 
 
-# Map each gui field name → its short catalog leaf under the ``settings_general``
-# section. The label lives at ``settings_general.<leaf>`` and its tooltip at
-# ``settings_general.<leaf>_tip``. Centralised so the build loop stays compact.
+# Map each gui field name → its short catalog leaf under the settings_general section
 _LEAF = {
     "gui_flip_x_axis_left": "flip_x_left",
     "gui_flip_x_axis_right": "flip_x_right",
@@ -62,10 +60,7 @@ class GeneralSettingsModule(BaseSettingsModule):
     def __init__(self, config, widget_id, **kwargs):
         super().__init__(config=config, widget_id=widget_id, **kwargs)
         self.validation_model = GeneralSettingsValidationModel
-        # Full EyeTrackConfig (passed as ``settings``). Used to persist the
-        # language choice immediately on selection while the render tick remains debounced
-        # save can be lost because the restart messagebox blocks the Tk event
-        # loop and shutdown() doesn't flush pending settings saves.
+        # Full EyeTrackConfig (passed as settings)
         self._main_config = kwargs.get("settings")
         self.gui_flip_x_axis_left = f"-FLIPXAXISLEFT{widget_id}-"
         self.gui_flip_x_axis_right = f"-FLIPXAXISRIGHT{widget_id}-"
@@ -83,15 +78,14 @@ class GeneralSettingsModule(BaseSettingsModule):
         self.gui_language = f"-LANGUAGE{widget_id}-"
         self.gui_light_mode = f"-LIGHTMODE{widget_id}-"
         self.gui_background_mode = f"-BACKGROUNDMODE{widget_id}-"
-        # Populated in build(): maps the dropdown's visible native name to the
-        # locale code we persist, and back.
+        # Populated in build(): maps the dropdown's visible native name to the locale code we persist, and back
         self._lang_display_to_code: dict[str, str] = {}
         self._lang_code_to_display: dict[str, str] = {}
 
     def build(self, parent):
         parent.columnconfigure((0, 1), weight=1, uniform="general")
 
-        # Keep the two update preferences in separate cells so both remain accessible.
+        # Keep the two update preferences in separate cells so both remain accessible
         for row, col, attr in (
             (0, 0, "gui_openvr_autostart"),
             (0, 1, "gui_use_gpu"),
@@ -123,8 +117,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         attach_tooltip(check_btn, tr("settings_general.check_now_tip"))
 
     def _on_light_mode(self, light: bool):
-        """Saved right away (like the language): the theme is applied at startup,
-        so the app restarts once the note is closed."""
+        # Saved right away: the theme is applied at startup, so the app restarts once the note is closed
         if bool(light) == bool(getattr(self.config, "gui_light_mode", False)):
             return
         if self._main_config is not None:
@@ -141,7 +134,7 @@ class GeneralSettingsModule(BaseSettingsModule):
     def _check_for_updates(self):
         import update_dialog
 
-        # The beta tick may be newer than the debounced save.
+        # The beta tick may be newer than the debounced save
         if self._main_config is not None:
             beta = bool(self.tk_vars[self.gui_update_beta].get())
             if beta != bool(self.config.gui_update_beta):
@@ -149,9 +142,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         update_dialog.check_now()
 
     def _build_language_row(self, parent, row):
-        """Language selector. The tk var we register holds the locale *code*
-        (what we persist); the combobox shows the native name. Changing it restarts
-        the app; see localization.init_localization()."""
+        # Language selector
         options = available_languages()
         self._lang_display_to_code = {o["native_name"]: o["code"] for o in options}
         self._lang_code_to_display = {o["code"]: o["native_name"] for o in options}
@@ -165,10 +156,10 @@ class GeneralSettingsModule(BaseSettingsModule):
         lbl.pack(side="left", padx=(0, 6))
         attach_tooltip(lbl, tr("settings_general.language_tip"))
 
-        # Persisted value = code; kept in sync by the selection handler.
+        # Persisted value = code; kept in sync by the selection handler
         code_var = tk.StringVar(value=current_code)
         self.tk_vars[self.gui_language] = code_var
-        # Display value = native name (never read by the save pipeline).
+        # Display value = native name (never read by the save pipeline)
         self._lang_display_var = tk.StringVar(value=current_display)
         combo = ttk.Combobox(
             lang_row,
@@ -181,8 +172,7 @@ class GeneralSettingsModule(BaseSettingsModule):
         combo.bind("<<ComboboxSelected>>", self._on_language_selected)
         self._lang_combo = combo
 
-        # Reset to defaults and changes made elsewhere (the setup wizard) set the
-        # code var only; without this the box kept showing the old language.
+        # Reset to defaults and changes made elsewhere set the code var only
         def _show_code(*_):
             code = code_var.get()
             self._lang_display_var.set(self._lang_code_to_display.get(code, code))
@@ -196,10 +186,7 @@ class GeneralSettingsModule(BaseSettingsModule):
             code_var.set(new_code)
         if new_code == (self.config.gui_language or "en"):
             return
-        # Persist right away. Selecting a language is a deliberate one-shot
-        # action (and restarts the app), so we don't wait for the debounced
-        # render_tick save, which can be dropped if the app is closed before it
-        # fires. update() also notifies listeners and writes to disk.
+        # Persist right away
         if self._main_config is not None:
             self._main_config.update({"gui_language": new_code}, save=True)
         else:
@@ -256,7 +243,7 @@ class GeneralSettingsModule(BaseSettingsModule):
                 "gui_background_mode",
             ),
         ]
-        # Two columns: the pairs line up (left/right flip, left/right dominant) and fit the narrow window.
+        # Two columns: the pairs line up (left/right flip, left/right dominant) and fit the narrow window
         ncol = 2
         parent.columnconfigure((0, 1), weight=1, uniform="general")
         for idx, (key, default, attr) in enumerate(fields):

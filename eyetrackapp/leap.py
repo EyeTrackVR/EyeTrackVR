@@ -1,30 +1,6 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Algorithm App Implementations By: Prohurtz
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Algorithm App Implementations By: Prohurtz
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import os
@@ -51,36 +27,29 @@ os.environ["OMP_NUM_THREADS"] = (
 
 models = Path("assets/models")
 LEAP_LID_METRIC_VERSION = 1
-# Backward-compatible local name; shared with NEXT mono/stereo sessions.
+# Backward-compatible local name; shared with NEXT mono/stereo sessions
 dml_lock = DML_INFERENCE_LOCK
 
 if sys.platform.startswith("linux"):
-    # Make CUDA's libs findable for onnxruntime-gpu. Only relevant when a CUDA
-    # toolkit is actually installed: CPU-only machines (the packaged release
-    # ships CPU onnxruntime) must NOT pay a whole-process re-exec at import
-    # time, which is what the LD_LIBRARY_PATH edit requires to take effect.
+    # Make CUDA's libs findable for onnxruntime-gpu
     cuda_path = "/usr/local/cuda/lib64"
     current_ld = os.environ.get("LD_LIBRARY_PATH", "")
 
     if os.path.isdir(cuda_path) and cuda_path not in current_ld:
         os.environ["LD_LIBRARY_PATH"] = f"/usr/lib:{cuda_path}:{current_ld}"
 
-        # IMPORTANT: Linux caches LD_LIBRARY_PATH when the process starts.
-        # To make it "take effect" inside the same script, we often have to
-        # re-execute the script once if the path was missing.
+        # IMPORTANT: Linux caches LD_LIBRARY_PATH when the process starts
         if "RESTART_FOR_CUDA" not in os.environ:
             os.environ["RESTART_FOR_CUDA"] = "1"
             if getattr(sys, "frozen", False):
-                # Frozen app: sys.executable IS the program; argv[0] repeats it.
+                # Frozen app: sys.executable IS the program; argv[0] repeats it
                 os.execv(sys.executable, [sys.executable] + sys.argv[1:])
             else:
                 os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
 def run_model(input_queue, output_queue, session_for):
-    """Inference worker. Each queued item is (frame, use_gpu); ``session_for``
-    maps use_gpu to (session, input name, uses DirectML), so the GPU toggle
-    applies from the next frame without rebuilding the worker."""
+    # Inference worker
     last_error_log = -1e9
     while True:
         item = input_queue.get()
@@ -98,13 +67,11 @@ def run_model(input_queue, output_queue, session_for):
 
         gray_img = np.expand_dims(np.expand_dims(gray_img, axis=0), axis=0)
 
-        # A failed inference (e.g. the GPU device reset) must not end the worker: the
-        # caller would keep repeating its last result with no sign anything is wrong.
+        # A failed inference must not end the worker
         try:
             session, input_name, uses_directml = session_for(use_gpu)
             ort_inputs = {input_name: gray_img}
-            # Only DirectML needs the process-wide lock; CPU sessions of both
-            # eyes (and NEXT) can run at the same time.
+            # Only DirectML needs the process-wide lock; CPU sessions of both eyes (and NEXT) can run at the same time
             if uses_directml:
                 with dml_lock:
                     pre_landmark = session.run(None, ort_inputs)
@@ -130,13 +97,9 @@ def run_onnx_model(queues, use_gpu, frame):
 class LEAP_C:
     def __init__(self, eye_config: EyeTrackCameraConfig, config: EyeTrackConfig):
         self.last_lid = None
-        # (x, y, filtered lid) of the most recent worker result, repeated on
-        # frames where the worker has nothing new; None until the first one.
+        # of the most recent worker result, repeated on frames where the worker has nothing new
         self._last_result = None
-        # Mirrors eye_config.leap_calib_request_seq; when the config value
-        # increments (user pressed "Redo Eyelid Calib"), we reset the sampling
-        # window on the next frame. Initialised from the stored value so a
-        # restart doesn't trigger a spurious recalibration.
+        # Mirrors eye_config.leap_calib_request_seq
         self._seen_calib_request_seq = int(getattr(eye_config, "leap_calib_request_seq", 0))
         self.current_image_gray = None
         self.current_image_gray_clean = None
@@ -160,19 +123,11 @@ class LEAP_C:
         self.one_euro_filter_float = OneEuroFilter(np.random.rand(1, 2), min_cutoff=0.0004, beta=0.9)
         self.dmax = 0
         self.dmin = 0
-        # Lid-calibration sampling window. The timer below is what actually
-        # ends collection; the maxlen is a backstop so the window can never
-        # grow without bound (and drag per-frame percentile cost with it)
-        # even if the completion check is somehow prevented from firing.
-        # Sized for ~130 fps over the configured collection duration.
+        # Lid-calibration sampling window
         self.openlist = deque(maxlen=max(2000, int(float(config.settings.leap_calibration_duration) * 130)))
-        # perf_counter timestamp when the current lid-calibration collection
-        # window opened; 0.0 means "start a new window on the next frame".
-        # LEAP owns this timer: it used to be overwritten every frame with the
-        # gaze-calibration start time (None outside gaze calibration), which
-        # meant collection could never finish and openlist grew forever.
+        # perf_counter timestamp when the current lid-calibration collection window opened
         self._calib_start = 0.0
-        # Throttle for the percentile refresh over openlist (see leap_run).
+        # Throttle for the percentile refresh over openlist (see leap_run)
         self._last_percentile_refresh = 0.0
         self._open_percentile = 0.8
         self._closed_percentile = 0.8
@@ -189,11 +144,10 @@ class LEAP_C:
         self._session_opts = opts
         cpu = onnxruntime.InferenceSession(self.model_path, opts, providers=["CPUExecutionProvider"])
         self._cpu_session = (cpu, cpu.get_inputs()[0].name, False)
-        # Built by the worker the first time GPU is selected (most users never
-        # turn it on); False after a failed build so it is not retried per frame.
+        # Built by the worker the first time GPU is selected
         self._gpu_session = None
         for i in range(self.num_threads):
-            # Daemon: a worker blocked on its queue must not keep the app alive.
+            # Daemon: a worker blocked on its queue must not keep the app alive
             thread = threading.Thread(
                 target=run_model,
                 args=(self.queues[i], self.output_queue, self._session_for),
@@ -204,9 +158,7 @@ class LEAP_C:
             thread.start()
 
     def _session_for(self, use_gpu):
-        """(session, input name, uses DirectML) for this frame's GPU setting.
-        A missing or broken accelerator falls back to the CPU session (see
-        create_inference_session)."""
+        # (session, input name, uses DirectML) for this frame's GPU setting
         if not use_gpu:
             return self._cpu_session
         if self._gpu_session is None:
@@ -225,8 +177,7 @@ class LEAP_C:
         return self._gpu_session or self._cpu_session
 
     def shutdown(self):
-        """Stop the inference worker threads so swapping algorithms doesn't
-        leak a blocked thread (plus its ONNX session references) per swap."""
+        # Stop the inference worker threads so swapping algorithms doesn't leak a blocked thread per swap
         deadline = time.monotonic() + 2.0
         pending = list(self.queues)
         while pending and time.monotonic() < deadline:
@@ -281,7 +232,7 @@ class LEAP_C:
 
             current_seq = int(getattr(self.eye_config, "leap_calib_request_seq", 0))
             if current_seq != self._seen_calib_request_seq:
-                # User requested a fresh calibration from the settings UI.
+                # User requested a fresh calibration from the settings UI
                 self._seen_calib_request_seq = current_seq
                 self._calib_start = 0.0
                 self.eye_config.leap_calibrated = False
@@ -304,9 +255,7 @@ class LEAP_C:
                 self.openlist.append(d)
                 now = time.time()
                 decision_due = now - self._calib_start >= self.config.settings.leap_calibration_duration
-                # np.percentile over the whole window is O(n) per call, so
-                # refresh at most twice a second (and always right before the
-                # accept/reject decision) instead of every frame.
+                # np.percentile over the whole window is O per call, so refresh at most twice a second
                 if decision_due or now - self._last_percentile_refresh >= 0.5:
                     self._last_percentile_refresh = now
                     if len(self.openlist) >= 10:
@@ -379,11 +328,7 @@ class LEAP_C:
             )
             return (imgvis,) + self._last_result
 
-        # The async worker hasn't finished a frame yet (routine at high camera
-        # rates). Repeat the last valid result: returning 0s here read as a
-        # full blink (lid 0) and a corner gaze (x=y=0) on ~1 in 10 frames.
-        # Before the very first result there is nothing to repeat, so return
-        # None placeholders, which EyeProcessor treats as "no update".
+        # The async worker hasn't finished a frame yet (routine at high camera rates)
         if self._last_result is not None:
             return (self.current_image_gray,) + self._last_result
         return self.current_image_gray, None, None, None

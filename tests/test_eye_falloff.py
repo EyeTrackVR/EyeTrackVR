@@ -1,7 +1,4 @@
-"""Eye falloff / dominance (utils.eye_falloff.velocity_falloff): when the two
-eyes' calibrated outputs disagree, both report the steadier eye (or the eye the
-user chose), a closed eye mirrors the open one, and a latch with hysteresis
-keeps the choice from flickering."""
+# Eye falloff / dominance: when the two eyes' calibrated outputs disagree, both report the steadier eye
 
 from types import SimpleNamespace
 
@@ -15,7 +12,7 @@ THRESH = 0.3
 
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
-    """The latch and noise map are shared by both eye threads: start empty."""
+    # The latch and noise map are shared by both eye threads: start empty
     monkeypatch.setattr(eye_falloff, "_latched_eye", None)
     monkeypatch.setattr(eye_falloff, "_noise", {})
     monkeypatch.setattr(eye_falloff, "_counts", {})
@@ -55,7 +52,7 @@ def test_without_a_mode_each_eye_keeps_its_own_output():
 
 
 def test_a_single_eye_is_never_mirrored_to_a_stale_partner():
-    # Only the left camera runs: nothing fresh to compare against.
+    # Only the left camera runs: nothing fresh to compare against
     assert _out(_settings(outer=True), _var(), EyeId.LEFT, 0.8) == (0.8, 0.0)
 
 
@@ -78,7 +75,7 @@ def test_a_closed_eye_mirrors_the_open_one():
     _out(settings, var, EyeId.RIGHT, 0.4, 0.1)
     var.l_eye_openness = 0.1  # left lid shut: its own reading is meaningless
     assert _out(settings, var, EyeId.LEFT, -0.7, 0.9) == (0.4, 0.1)
-    # ...and reads as unsteady, so it is not elected once both are open again.
+    # ...and reads as unsteady, so it is not elected once both are open again
     assert var.l_eye_velocity > var.r_eye_velocity
 
 
@@ -86,14 +83,14 @@ def test_outer_side_falloff_latches_the_steadier_eye_with_hysteresis():
     settings, var = _settings(outer=True), _var(l_vel=0.1, r_vel=0.9)
     _out(settings, var, EyeId.LEFT, 0.0)
 
-    # Diverged: the steadier left eye is elected and mirrored to both.
+    # Diverged: the steadier left eye is elected and mirrored to both
     assert _out(settings, var, EyeId.RIGHT, 0.5) == (0.0, 0.0)
     assert _out(settings, var, EyeId.LEFT, 0.05) == (0.05, 0.0)
-    # The right eye calming down mid-event does not flip the choice.
+    # The right eye calming down mid-event does not flip the choice
     var.l_eye_velocity, var.r_eye_velocity = 0.9, 0.1
     assert _out(settings, var, EyeId.RIGHT, 0.45) == (0.05, 0.0)
-    # Back under the threshold but not by enough: still mirrored.
+    # Back under the threshold but not by enough: still mirrored
     assert _out(settings, var, EyeId.RIGHT, 0.05 + 0.8 * THRESH) == (0.05, 0.0)
-    # Well under it: independent again.
+    # Well under it: independent again
     assert _out(settings, var, EyeId.RIGHT, 0.15) == (0.15, 0.0)
     assert eye_falloff._latched_eye is None

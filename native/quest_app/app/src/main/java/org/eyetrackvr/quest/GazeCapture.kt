@@ -2,14 +2,7 @@ package org.eyetrackvr.quest
 
 import kotlin.math.hypot
 
-/**
- * eyetrackapp/gaze_capture.py: following the raw gaze while the dots show,
- * waiting until it rests on a dot, and taking the frames to capture. Rest is
- * judged against the setup's own noise, learned during the run. No Android in
- * here; app/src/test compares it with the Python.
- *
- * A frame is (time s, raw x, raw y, lid, brow).
- */
+// eyetrackapp/gaze_capture.py: following the raw gaze while the dots show, waiting until it rests on a dot, and taking the frames to capture
 object GazeCapture {
     const val OPEN_LID = 0.3
     private const val OPEN_FRACTION = 0.5
@@ -24,13 +17,13 @@ object GazeCapture {
     private const val MIN_FRAMES = 3
     const val POLL_MS = 10L
 
-    /** open_lid: the lid reading from which a frame counts as open-eyed. */
+    // open_lid: the lid reading from which a frame counts as open-eyed
     fun openLid(lids: List<Double>): Double {
         if (lids.isEmpty()) return OPEN_LID
         return maxOf(MIN_OPEN_LID, minOf(OPEN_LID, OPEN_FRACTION * SmartCal.median(lids)))
     }
 
-    /** _scatter: the distance from their median that 90 % of the open-eye frames' gaze stay within. */
+    // _scatter: the distance from their median that 90 % of the open-eye frames' gaze stay within
     fun scatter(frames: List<DoubleArray>, minLid: Double = OPEN_LID): Double {
         val points = frames.filter { it[3] >= minLid }
         if (points.size < MIN_FRAMES) return Double.POSITIVE_INFINITY
@@ -44,7 +37,7 @@ object GazeCapture {
     }
 }
 
-/** GazeTrace: the raw gaze of both eyes during one run. The tracking thread adds, the run reads. */
+// GazeTrace: the raw gaze of both eyes during one run
 class GazeTrace(
     private val clock: () -> Double = { System.nanoTime() / 1e9 },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
@@ -65,7 +58,7 @@ class GazeTrace(
 
     private fun all(side: Int): List<DoubleArray> = synchronized(traces[side]) { ArrayList(traces[side]) }
 
-    /** This eye's frames between [start] and [end]. */
+    // This eye's frames between [start] and [end]
     fun frames(side: Int, start: Double, end: Double = Double.POSITIVE_INFINITY): List<DoubleArray> =
         all(side).filter { it[0] in start..end }
 
@@ -79,17 +72,14 @@ class GazeTrace(
         return level
     }
 
-    /** The worst tracked eye's scatter between [start] and [end]. */
+    // The worst tracked eye's scatter between [start] and [end]
     fun scatter(start: Double, end: Double = Double.POSITIVE_INFINITY): Double {
-        // An eye without enough frames says nothing, so a stalled camera does not hold up the other.
+        // An eye without enough frames says nothing, so a stalled camera does not hold up the other
         val scatters = (0..1).map { GazeCapture.scatter(frames(it, start, end), openLid(it)) }.filter { it.isFinite() }
         return scatters.maxOrNull() ?: Double.POSITIVE_INFINITY
     }
 
-    /**
-     * wait_until_resting: true once the gaze has rested for [restS]; false
-     * when it did not within [timeoutS] or [keepGoing] turned false.
-     */
+    // wait_until_resting: true once the gaze has rested for [restS]
     fun waitUntilResting(timeoutS: Double, restS: Double = GazeCapture.SETTLE_S, keepGoing: () -> Boolean = { true }): Boolean {
         val started = clock()
         stretch = null
@@ -110,13 +100,13 @@ class GazeTrace(
         }
     }
 
-    /** steadiest_stretch: (start, end) of the steadiest stretch of the last wait, null when even that moved. */
+    // steadiest_stretch: of the steadiest stretch of the last wait, null when even that moved
     fun steadiestStretch(): DoubleArray? {
         val best = stretch ?: return null
         return if (best[0] > GazeCapture.UNRESTED_CEILING) null else doubleArrayOf(best[1], best[2])
     }
 
-    /** Stop tracing and hand back each eye's frames. */
+    // Stop tracing and hand back each eye's frames
     fun close(): List<List<DoubleArray>> {
         closed = true
         return (0..1).map { all(it) }

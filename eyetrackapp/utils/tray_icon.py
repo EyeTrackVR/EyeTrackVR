@@ -1,15 +1,4 @@
-"""
-A notification area ("system tray") icon for Windows, with plain ctypes: no extra package.
-
-Runs on its own thread with a hidden window that receives the icon's mouse messages.
-Clicking the icon calls ``on_open``; right-clicking shows a menu (Open, a status line,
-Quit). The callbacks run on the tray thread: the app hands them to its UI thread.
-
-A second copy of the app finds the first one's tray window by its class name
-(``signal_existing``) and asks it to show its window instead of starting.
-
-Elsewhere ``supported()`` is False and the app minimizes to the taskbar instead.
-"""
+# A notification area ("system tray") icon for Windows, with plain ctypes: no extra package
 
 from __future__ import annotations
 
@@ -160,7 +149,7 @@ ERROR_CLASS_ALREADY_EXISTS = 1410
 
 CMD_OPEN, CMD_STATUS, CMD_QUIT = 1, 2, 3
 
-# One window class for the process; its procedure finds the icon by window handle.
+# One window class for the process; its procedure finds the icon by window handle
 _instances: dict = {}
 _class_lock = threading.Lock()
 _class_registered = False
@@ -198,7 +187,7 @@ def _register_class(instance) -> None:
 
 
 def signal_existing() -> bool:
-    """Ask a running copy's tray icon to show its window. True if one was there."""
+    # Ask a running copy's tray icon to show its window
     if not supported():
         return False
     try:
@@ -233,7 +222,7 @@ class TrayIcon:
     # ---------------------------------------------------------------- public
 
     def start(self, timeout: float = 3.0) -> bool:
-        """Show the icon. False if it could not be created."""
+        # Show the icon
         if not supported():
             return False
         if self._thread is not None:
@@ -244,7 +233,7 @@ class TrayIcon:
         return self._hwnd is not None and self._added
 
     def stop(self) -> None:
-        """Remove the icon now (from any thread), then end the tray thread."""
+        # Remove the icon now (from any thread), then end the tray thread
         hwnd = self._hwnd
         if hwnd is None:
             return
@@ -255,7 +244,7 @@ class TrayIcon:
             thread.join(timeout=1.0)
 
     def set_status(self, status: str, tooltip: str | None = None) -> None:
-        """The menu's status line, and the hover text."""
+        # The menu's status line, and the hover text
         self._status = status or ""
         if tooltip is not None:
             tooltip = tooltip[:TIP_MAX]
@@ -283,7 +272,7 @@ class TrayIcon:
                 raise OSError(ctypes.get_last_error(), "CreateWindowExW failed")
             self._hwnd = hwnd
             _instances[hwnd] = self
-            # Explorer restarted: every icon must be added again.
+            # Explorer restarted: every icon must be added again
             self._taskbar_created = _user32.RegisterWindowMessageW("TaskbarCreated")
             self._load_icon()
             self._added = self._notify(NIM_ADD)
@@ -360,7 +349,7 @@ class TrayIcon:
             _user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, self._quit_label)
             point = wintypes.POINT()
             _user32.GetCursorPos(ctypes.byref(point))
-            # Without this the menu doesn't close when clicking elsewhere (KB135788).
+            # Without this the menu doesn't close when clicking elsewhere (KB135788)
             _user32.SetForegroundWindow(hwnd)
             command = _user32.TrackPopupMenu(
                 menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, point.x, point.y, 0, hwnd, None

@@ -1,8 +1,4 @@
-"""Minimal OSC 1.0 codec (messages + bundles), stdlib only.
-
-Supports the types VRChat/VRCFT actually use on the wire:
-float ('f'), int ('i'), string ('s'), bool ('T'/'F'), blob ('b').
-"""
+# Minimal OSC 1.0 codec (messages + bundles), stdlib only
 
 from __future__ import annotations
 
@@ -21,7 +17,7 @@ def _osc_string(s: str) -> bytes:
 
 
 def encode_message(address: str, args, encoded_address: bytes | None = None) -> bytes:
-    """Encode one OSC message. `args` is a list/tuple of values."""
+    # Encode one OSC message. `args` is a list/tuple of values
     tags = [","]
     payload = []
     for arg in args:
@@ -37,7 +33,7 @@ def encode_message(address: str, args, encoded_address: bytes | None = None) -> 
             tags.append("s")
             payload.append(_osc_string(arg))
         elif isinstance(arg, (bytes, bytearray)):
-            # VRChat's /tracking/face/v1 payload: int32 size, data, pad to 4.
+            # VRChat's /tracking/face/v1 payload: int32 size, data, pad to 4
             tags.append("b")
             payload.append(struct.pack(">i", len(arg)) + _pad4(bytes(arg)))
         else:
@@ -47,7 +43,7 @@ def encode_message(address: str, args, encoded_address: bytes | None = None) -> 
 
 
 def encode_bundle(encoded_messages) -> bytes:
-    """Wrap already-encoded messages in a #bundle with the 'immediately' tag."""
+    # Wrap already-encoded messages in a #bundle with the 'immediately' tag
     parts = [BUNDLE_HEADER, IMMEDIATELY]
     for msg in encoded_messages:
         parts.append(struct.pack(">i", len(msg)))
@@ -56,10 +52,7 @@ def encode_bundle(encoded_messages) -> bytes:
 
 
 def pack_bundles(encoded_messages, max_size: int = 4096):
-    """Pack messages into as few bundles as possible, each <= max_size bytes.
-
-    Mirrors VRCFT's fti_osc.create_osc_bundle loop (4096-byte send buffer).
-    """
+    # Pack messages into as few bundles as possible, each <= max_size bytes
     bundles = []
     current: list[bytes] = []
     size = len(BUNDLE_HEADER) + len(IMMEDIATELY)
@@ -85,12 +78,7 @@ def _read_string(data: bytes, offset: int):
 
 
 def parse(data: bytes):
-    """Parse an OSC packet into a list of (address, [args]) tuples.
-
-    Handles messages and (nested) bundles; unknown arg types abort that
-    message's remaining args but keep what was parsed. Never raises on
-    malformed input and always terminates.
-    """
+    # Parse an OSC packet into a list of (address, [args]) tuples
     out = []
     try:
         _parse_into(data, out)
@@ -105,9 +93,7 @@ def _parse_into(data: bytes, out: list) -> None:
         while offset + 4 <= len(data):
             (size,) = struct.unpack_from(">i", data, offset)
             offset += 4
-            # A non-positive size would never advance (negative even rewinds),
-            # spinning the receive thread forever; an oversized one is truncated.
-            # Either way the rest of the bundle is garbage, so stop here.
+            # A non-positive size would never advance, spinning the receive thread forever
             if size <= 0 or offset + size > len(data):
                 return
             _parse_into(data[offset : offset + size], out)

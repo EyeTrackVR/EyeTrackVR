@@ -1,6 +1,4 @@
-"""First-run setup wizard (eyetrackapp/setup_wizard.py): pure helpers, the
-auto-open rule, the real-app adapter, the wizard driven by a fake adapter, and
-WizardPage putting it in place of the main window's pages."""
+# First-run setup wizard: pure helpers, the auto-open rule, the real-app adapter, the wizard driven by a fake adapter
 
 import queue
 import re
@@ -17,6 +15,7 @@ from config import EyeTrackConfig
 from frame_eye import FRAME_LEFT_SOURCE, FRAME_RIGHT_SOURCE
 from tests import tk_support
 from tests.tk_support import tk_module_root  # noqa: F401
+from utils.next_view import next_view
 
 APP_DIR = Path(__file__).resolve().parents[1] / "eyetrackapp"
 LANG_EN = APP_DIR / "lang" / "en.toml"
@@ -28,7 +27,7 @@ def _en_catalog():
 
 
 def _wizard_strings():
-    """{"wizard.<key>": text} from lang/en.toml's [wizard] table."""
+    # {"wizard.<key>": text} from lang/en.toml's [wizard] table
     return {f"wizard.{key}": value for key, value in _en_catalog()["wizard"].items()}
 
 
@@ -40,7 +39,7 @@ def _lookup(catalog, key):
 
 
 def _strict_tr():
-    """tr() that fails loudly (KeyError) on a missing key or placeholder."""
+    # tr() that fails loudly (KeyError) on a missing key or placeholder
     en = _en_catalog()
 
     def tr(key, **fmt):
@@ -54,9 +53,7 @@ def _keys_used(path):
     return set(re.findall(r'\btr\(\s*"([a-z_]+\.[a-z0-9_]+)"', Path(path).read_text(encoding="utf-8")))
 
 
-# ---------------------------------------------------------------------------
-# Pure helpers
-# ---------------------------------------------------------------------------
+# -- Pure helpers --
 
 
 def _config(left=None, right=None, done=False):
@@ -107,7 +104,7 @@ def test_first_run_check_opens_for_new_user(monkeypatch):
     monkeypatch.setattr(EyeTrackConfig, "save", lambda self: pytest.fail("nothing to save for a new user yet"))
     root = _FakeRoot()
     opened = []
-    # Right away: the window first shows on the wizard page, not the Tracking page.
+    # Right away: the window first shows on the wizard page, not the Tracking page
     assert sw.run_first_run_check(root, config, lambda: opened.append(True)) == "open"
     assert opened == [True]
     assert root.scheduled == []
@@ -133,7 +130,7 @@ def test_first_run_check_marks_existing_user_done_silently(monkeypatch):
     assert config.settings.gui_setup_wizard_done is True
     assert saves == [True]
     assert root.scheduled == []
-    # Next launch: nothing at all.
+    # Next launch: nothing at all
     assert sw.run_first_run_check(root, config, lambda: pytest.fail("must not open")) == "none"
     assert root.scheduled == []
 
@@ -202,7 +199,7 @@ def test_proposed_assignment_bigscreen_prefers_the_headset_camera():
     assert sw.proposed_assignment("bigscreen", sources) == sw.Assignment(
         "uvc:Bigscreen Bigeye@b", "uvc:Bigscreen Bigeye@b", True
     )
-    # A lone unknown camera is offered, but as a guess.
+    # A lone unknown camera is offered, but as a guess
     only = [_src("USB Camera", "uvc:USB Camera@a")]
     assert sw.proposed_assignment("bigscreen", only) == sw.Assignment("uvc:USB Camera@a", "uvc:USB Camera@a", False)
     assert sw.proposed_assignment("bigscreen", sources[:1] + [_src("Other", "uvc:Other@c")]).left is None
@@ -217,15 +214,15 @@ def test_proposed_assignment_psvr_takes_the_toolkit_then_any_dual_camera():
 def test_proposed_assignment_etvr():
     left, right = "http://ETVR-Left.local/", "http://ETVR-Right.local/"
     webcam = _src("Integrated Webcam", "uvc:Integrated Webcam@a")
-    # Named trackers: certain, whatever the order and extra webcams.
+    # Named trackers: certain, whatever the order and extra webcams
     assert sw.proposed_assignment("etvr", [_src(right), webcam, _src(left)]) == sw.Assignment(left, right, True)
-    # Two unnamed trackers: a guess in scan order; the webcam is left out.
+    # Two unnamed trackers: a guess in scan order; the webcam is left out
     two = [_src("USB (COM3)", "COM3"), _src("USB (COM4)", "COM4"), webcam]
     assert sw.proposed_assignment("etvr", two) == sw.Assignment("COM3", "COM4", False)
-    # One named tracker goes to its side.
+    # One named tracker goes to its side
     assert sw.proposed_assignment("etvr", [_src(right)]) == sw.Assignment(None, right, True)
     assert sw.proposed_assignment("etvr", [webcam]) == sw.Assignment("uvc:Integrated Webcam@a", None, False)
-    # Three unnamed cameras: no idea.
+    # Three unnamed cameras: no idea
     three = [_src(f"Cam {i}", f"uvc:Cam {i}@{i}") for i in range(3)]
     assert sw.proposed_assignment("etvr", three) == sw.Assignment(None, None, False)
     assert sw.proposed_assignment("etvr", []) == sw.Assignment(None, None, False)
@@ -261,9 +258,7 @@ def test_source_label():
     assert sw.source_label(0) == "0"
 
 
-# ---------------------------------------------------------------------------
-# Strings
-# ---------------------------------------------------------------------------
+# -- Strings --
 
 
 def test_every_key_has_an_english_string():
@@ -272,7 +267,7 @@ def test_every_key_has_an_english_string():
     }
     wizard_keys = {key for key in used if key.startswith("wizard.")}
     assert len(wizard_keys) > 40
-    # Keys borrowed from the rest of the app must already exist.
+    # Keys borrowed from the rest of the app must already exist
     en = _en_catalog()
     for key in used - wizard_keys:
         assert isinstance(_lookup(en, key), str), key
@@ -288,9 +283,7 @@ def test_strings_use_named_placeholders_only():
         assert "{}" not in text and not re.search(r"\{\d", text), key
 
 
-# ---------------------------------------------------------------------------
-# AppAdapter over a stand-in AppUI
-# ---------------------------------------------------------------------------
+# -- AppAdapter over a stand-in AppUI --
 
 
 class _Var:
@@ -363,8 +356,7 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     assert app.calls == [("on_mode_change", "bigscreen")]
     assert config.settings.gui_model_variant == "BSB"
     assert adapter.get_mode() == "bigscreen"
-    # PSVR2 / other commercial: Bigscreen mode (one picture, both eyes) with the
-    # PSVR model, kept as a manual choice so the setup mode won't undo it.
+    # PSVR2 / other commercial: Bigscreen mode with the PSVR model, kept as a manual choice
     adapter.set_mode("psvr")
     assert app.mode_var.get() == "bigscreen" and len(app.calls) == 1
     assert config.settings.gui_model_variant == "PSVR"
@@ -376,7 +368,7 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     assert config.settings.gui_model_variant_user_set is False
     assert "psvr" in adapter.modes()
 
-    # Languages: saved and switched in memory; the window was built in English.
+    # Languages: saved and switched in memory; the window was built in English
     app.ui_language = "en"
     monkeypatch.setattr("localization.init_localization", lambda code: app.calls.append(("init_localization", code)))
     assert adapter.get_language() == "en" and not adapter.language_needs_restart()
@@ -390,7 +382,7 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     adapter.scan(callback)
     assert app.calls[-1] == ("scan_sources", callback)
 
-    # A scanned source shows its friendly label in the main window; typed text stays as is.
+    # A scanned source shows its friendly label in the main window; typed text stays as is
     adapter.apply_sources("uvc:USB Camera@a", "192.168.1.20")
     assert app.calls[-1] == ("apply_camera_inputs", "USB Camera", "192.168.1.20")
     adapter.apply_sources(0, None)
@@ -406,7 +398,7 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     assert adapter.eye_state("left") == "connecting"  # set but not started yet
     assert adapter.any_eye_running() is True
 
-    # Rotation: the eye's Rotation slider follows, or it would write its old value back.
+    # Rotation: the eye's Rotation slider follows, or it would write its old value back
     saves.clear()
     left_eye.rotation_var = _Var(0)
     right_eye.rotation_var = _Var(0)
@@ -417,10 +409,19 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     assert left_eye.cartesian_needs_update is True
     assert saves
 
-    # Switching to Bigscreen / PSVR2 skips the rotation step, so stale ETVR rotations reset to 0.
+    # Mirror: applied without the Advanced page's crop switch
+    saves.clear()
+    assert adapter.get_mirror("left") is False and adapter.get_view("left") is None
+    adapter.set_mirror("left", True)
+    assert config.left_eye.next_flip_h is True and config.right_eye.next_flip_h is False
+    assert adapter.get_mirror("left") is True and adapter.get_view("left").flip_h is True
+    assert saves
+
+    # Switching to Bigscreen / PSVR2 skips the rotation step, so stale ETVR rotations reset to 0
     adapter.set_mode("bigscreen")
     assert config.left_eye.rotation_angle == 0 and config.right_eye.rotation_angle == 0
     assert left_eye.rotation_var.get() == 0 and right_eye.rotation_var.get() == 0
+    assert config.left_eye.next_flip_h is False
     adapter.set_rotation("left", 270)
     adapter.set_mode("psvr")
     assert config.left_eye.rotation_angle == 0 and left_eye.rotation_var.get() == 0
@@ -429,7 +430,7 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     assert config.settings.gui_setup_wizard_done is True
     assert ("apply_camera_inputs", "psvr2://", "psvr2://") not in app.calls
 
-    # PSVR2 picked and the rest of the setup skipped: its own cameras, not the old address.
+    # PSVR2 picked and the rest of the setup skipped: its own cameras, not the old address
     monkeypatch.setattr(psvr2_toolkit, "supported", lambda: True)
     config.settings.gui_setup_mode = "bigscreen"  # on_mode_change does this in the app
     config.left_eye.capture_source = "http://127.0.0.1/"
@@ -470,9 +471,7 @@ def test_adapter_picture_request_gives_up():
     assert eye.camera._extra_output_queues == []
 
 
-# ---------------------------------------------------------------------------
-# The wizard, driven by a fake adapter
-# ---------------------------------------------------------------------------
+# -- The wizard, driven by a fake adapter --
 
 
 LANGUAGES = [
@@ -492,13 +491,13 @@ class FakeAdapter:
         self.sources = list(sources)
         self.settings = settings or _settings()
         self.dpi_scale = 1.0
-        # The main window's show_page, when a test has one (see _MainWindow).
+        # The main window's show_page, when a test has one (see _MainWindow)
         self.show_page = show_page
         self.calls = []
         self.scans = []
         self.picture_requests = []
         self.states = {side: "none" for side in sw.SIDES}
-        self.configs = {side: types.SimpleNamespace(rotation_angle=0) for side in sw.SIDES}
+        self.configs = {side: types.SimpleNamespace(rotation_angle=0, next_flip_h=False) for side in sw.SIDES}
 
     def languages(self):
         return LANGUAGES
@@ -553,6 +552,16 @@ class FakeAdapter:
     def set_rotation(self, side, degrees):
         self.calls.append(("set_rotation", side, degrees))
         self.configs[side].rotation_angle = degrees
+
+    def get_mirror(self, side):
+        return self.configs[side].next_flip_h
+
+    def set_mirror(self, side, on):
+        self.calls.append(("set_mirror", side, on))
+        self.configs[side].next_flip_h = on
+
+    def get_view(self, side):
+        return next_view(self.settings, self.configs[side])
 
     def show_tracking_page(self):
         self.calls.append(("show_tracking_page",))
@@ -633,7 +642,7 @@ def tk_root(themed_root, monkeypatch):
 
 @pytest.fixture
 def inline_thread(monkeypatch):
-    """The wizard's worker thread runs at start(); its result still comes back through after(0)."""
+    # The wizard's worker thread runs at start(); its result still comes back through after(0)
 
     class Inline:
         def __init__(self, target, **_):
@@ -646,7 +655,7 @@ def inline_thread(monkeypatch):
 
 
 def _wizard_on_cameras(root, **adapter_kw):
-    """A wizard moved past the language and headset steps; its scan has started."""
+    # A wizard moved past the language and headset steps; its scan has started
     fake = FakeAdapter(**adapter_kw)
     w = sw.SetupWizard(root, fake)
     w.next()  # language
@@ -690,7 +699,7 @@ def test_full_etvr_walkthrough(tk_root):
     w.next()
     assert fake.calls[-1] == ("set_mode", "etvr")
     assert w.step == sw.STEP_CAMERAS
-    # The scan starts by itself, with Rescan disabled while it runs.
+    # The scan starts by itself, with Rescan disabled while it runs
     assert len(fake.scans) == 1
     assert _text(w.cam_status) == sw.tr("wizard.cameras_searching")
     assert _disabled(w.rescan_btn)
@@ -715,7 +724,7 @@ def test_full_etvr_walkthrough(tk_root):
     assert _text(w.title_label) == sw.tr("wizard.rotate_title")
     assert _shown(w.rotate_cols["left"]) and _shown(w.rotate_cols["right"])
     assert not _shown(w.rotate_none)
-    # A camera without a picture yet never blocks the way on.
+    # A camera without a picture yet never blocks the way on
     assert not _disabled(w.next_btn)
 
     w.next()  # no check or calibration step
@@ -741,7 +750,7 @@ def test_two_unnamed_cameras_are_a_guess_and_choices_are_kept(tk_root):
     assert _shown(w.cam_guess)
     w.swap()
     assert not _shown(w.cam_guess)
-    # The user's choice survives a rescan.
+    # The user's choice survives a rescan
     w.rescan()
     fake.scans[1]({"USB (COM3)": "COM3", "USB (COM4)": "COM4", LEFT_URL: LEFT_URL}, True)
     assert (w.left_var.get(), w.right_var.get()) == ("USB (COM4)", "USB (COM3)")
@@ -753,7 +762,7 @@ def test_two_unnamed_cameras_are_a_guess_and_choices_are_kept(tk_root):
 def test_existing_sources_prefill_and_manual_entry(tk_root):
     fake, w = _wizard_on_cameras(tk_root, sources=("COM5", None))
     assert w.left_var.get() == "COM5"
-    # The scan skips ports in use, so COM5 is not found, but stays selectable.
+    # The scan skips ports in use, so COM5 is not found, but stays selectable
     fake.scans[0]({RIGHT_URL: RIGHT_URL}, True)
     assert w.left_var.get() == "COM5"
     assert "COM5" in w.left_combo.cget("values")
@@ -777,7 +786,7 @@ def test_nothing_found_is_not_a_dead_end(tk_root):
     assert not _disabled(w.skip_btn)
     w.rescan_btn.invoke()
     assert len(fake.scans) == 2
-    # A late result from the first scan is ignored.
+    # A late result from the first scan is ignored
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
     assert w.left_var.get() == ""
     assert _text(w.cam_status) == sw.tr("wizard.cameras_searching")
@@ -866,7 +875,7 @@ def test_a_chosen_camera_is_kept_for_psvr2(tk_root, on_windows):
     assert psvr2_toolkit.LABEL in w.left_combo.cget("values")
     w.close()
 
-    # Picked while the scan still runs.
+    # Picked while the scan still runs
     fake, w = _psvr_cameras(tk_root)
     fake.scans[0](PSVR2_SCAN, False)
     w.left_var.set("USB Camera")
@@ -877,7 +886,7 @@ def test_a_chosen_camera_is_kept_for_psvr2(tk_root, on_windows):
 
 @pytest.mark.parametrize("headset", ["bigscreen", "etvr"])
 def test_other_headsets_never_see_the_psvr2_entry(tk_root, on_windows, headset):
-    # Also after a PSVR2 was set up before.
+    # Also after a PSVR2 was set up before
     fake, w = _psvr_cameras(tk_root, headset, sources=(psvr2_toolkit.SOURCE,) * 2)
     assert (w.left_var.get(), w.right_var.get()) == ("", "")
     fake.scans[0]({psvr2_toolkit.LABEL: psvr2_toolkit.SOURCE}, True)
@@ -906,7 +915,7 @@ def test_one_eye_only_can_move_on(tk_root):
     assert not _disabled(w.next_btn)
     w.next()
     assert fake.calls[-1] == ("apply_sources", LEFT_URL, "")
-    # Only the eye in use is shown to turn.
+    # Only the eye in use is shown to turn
     assert _shown(w.rotate_cols["left"]) and not _shown(w.rotate_cols["right"])
     w.next()  # rotation
     assert w.step == sw.STEP_FOVEATION
@@ -975,7 +984,7 @@ def test_switching_headset_on_the_way_back(tk_root):
         (270, 0, 180),
         (360, 90, 270),
         (-90, 0, 180),
-        # In between (the Tracking page slider): to the nearest quarter turn that way.
+        # In between (the Tracking page slider): to the nearest quarter turn that way
         (45, 90, 0),
         (300, 0, 270),
         (0.5, 90, 0),
@@ -992,12 +1001,12 @@ def test_next_rotation(angle, counter_clockwise, clockwise):
 def test_preview_turns_the_picture_like_the_tracker():
     np = pytest.importorskip("numpy")
     cv2 = pytest.importorskip("cv2")
-    # A wide picture with a white mark in its top-left corner.
+    # A wide picture with a white mark in its top-left corner
     image = np.zeros((40, 80, 3), dtype=np.uint8)
     image[:4, :4] = 255
     for degrees in (0, 90, 180, 270):
         shown = sw.preview_image(image, "etvr", "left", degrees, 80)
-        # The tracker's own turn (eye_processor: cv2.getRotationMatrix2D, counter-clockwise).
+        # The tracker's own turn (eye_processor: cv2.getRotationMatrix2D, counter-clockwise)
         turned = np.rot90(image, k=degrees // 90)
         assert shown.shape[:2] == turned.shape[:2]
         mark = np.argwhere(turned[:, :, 0] == 255).mean(axis=0)
@@ -1007,7 +1016,7 @@ def test_preview_turns_the_picture_like_the_tracker():
     square[:4, :4] = 255
     assert np.argwhere(cv2.warpAffine(square, matrix, (80, 80)) > 127).mean(axis=0)[0] > 40  # top-left -> bottom-left
     assert np.argwhere(np.rot90(square)).mean(axis=0)[0] > 40
-    # Bigscreen: each eye's half, fitted to the box.
+    # Bigscreen: each eye's half, fitted to the box
     assert sw.preview_image(image, "bigscreen", "right", 90, 20).shape == (20, 20, 3)
     gray = np.zeros((10, 20), dtype=np.uint8)
     assert sw.preview_image(gray, "etvr", "left", 0, 20).shape == (10, 20, 3)
@@ -1021,13 +1030,13 @@ def test_rotation_step_sets_each_eye_and_shows_live_pictures(tk_root):
     w = sw.SetupWizard(tk_root, fake)
     w.show_step(sw.STEP_ROTATE)
     assert _text(w.rotate_previews["left"]) == sw.tr("wizard.rotate_waiting")
-    # Two buttons an eye, in one row: a quarter turn each way, as arrows.
+    # Two buttons an eye, in one row: a quarter turn each way, as arrows
     for side in sw.SIDES:
         assert list(w.rotate_buttons[side]) == ["ccw", "cw"]
         assert all(str(b.cget("image")) and b.grid_info()["row"] == 0 for b in w.rotate_buttons[side].values())
     assert str(w.rotate_buttons["left"]["ccw"].cget("image")) != str(w.rotate_buttons["left"]["cw"].cget("image"))
 
-    # The rotation counts counter-clockwise: clockwise lowers it, and it wraps.
+    # The rotation counts counter-clockwise: clockwise lowers it, and it wraps
     w.rotate_buttons["left"]["cw"].invoke()
     assert fake.calls[-1] == ("set_rotation", "left", 270)
     w.rotate_buttons["left"]["cw"].invoke()
@@ -1035,12 +1044,12 @@ def test_rotation_step_sets_each_eye_and_shows_live_pictures(tk_root):
     for _ in range(2):
         w.rotate_buttons["left"]["ccw"].invoke()
     assert fake.calls[-1] == ("set_rotation", "left", 0)
-    # From an angle in between, to the nearest quarter turn that way.
+    # From an angle in between, to the nearest quarter turn that way
     w.rotate_buttons["right"]["ccw"].invoke()
     assert fake.calls[-1] == ("set_rotation", "right", 90)
     assert fake.configs["left"].rotation_angle == 0  # each eye on its own
 
-    # One picture request per eye at a time; each answer asks for the next.
+    # One picture request per eye at a time; each answer asks for the next
     assert [side for side, _cb in fake.picture_requests] == ["left", "right"]
     w._refresh_rotate()
     assert len(fake.picture_requests) == 2
@@ -1052,13 +1061,43 @@ def test_rotation_step_sets_each_eye_and_shows_live_pictures(tk_root):
     fake.picture_requests[1][1](None)  # no picture in time
     assert _text(w.rotate_previews["right"]) == sw.tr("wizard.rotate_waiting")
 
-    # No camera chosen: nothing to turn.
+    # No camera chosen: nothing to turn
     fake.states.update(left="none", right="none")
     w.show_step(sw.STEP_ROTATE)
     assert _shown(w.rotate_none)
     assert not _shown(w.rotate_cols["left"]) and not _shown(w.rotate_cols["right"])
     w.close()
     fake.picture_requests[-1][1](np.zeros((4, 4, 3), dtype=np.uint8))  # late: ignored
+
+
+def test_rotation_step_mirrors_one_eye(tk_root, monkeypatch):
+    np = pytest.importorskip("numpy")
+    fake = FakeAdapter(sources=("COM3", "COM4"))
+    fake.states.update(left="connecting", right="connecting")
+    fake.configs["right"].next_flip_h = True  # from an earlier run
+    w = sw.SetupWizard(tk_root, fake)
+    w.show_step(sw.STEP_ROTATE)
+    assert [w.mirror_vars[side].get() for side in sw.SIDES] == [False, True]
+
+    w.mirror_buttons["left"].invoke()
+    assert fake.calls[-1] == ("set_mirror", "left", True)
+    # A mirrored picture still turns the way its arrow points
+    w.rotate_buttons["left"]["cw"].invoke()
+    assert fake.calls[-1] == ("set_rotation", "left", 90)
+
+    shown = []
+    preview_image = sw.preview_image
+    monkeypatch.setattr(sw, "preview_image", lambda *a: shown.append(preview_image(*a)) or shown[-1])
+    image = np.zeros((80, 80, 3), dtype=np.uint8)
+    image[:20, :40] = 255
+    fake.picture_requests[0][1](image)
+    expected = np.rot90(image[:, ::-1], -1)  # what was seen mirrored, turned clockwise
+    corners = np.ix_((2, -3), (2, -3))
+    np.testing.assert_array_equal(shown[0][corners], expected[corners])
+
+    w.mirror_buttons["left"].invoke()
+    assert fake.calls[-1] == ("set_mirror", "left", False)
+    w.close()
 
 
 def test_rotation_pictures_shrink_so_the_turn_buttons_stay_in_view(tk_root):
@@ -1091,7 +1130,7 @@ def test_rotation_pictures_shrink_so_the_turn_buttons_stay_in_view(tk_root):
     assert w.rotate_holders["left"].winfo_height() == sw._PREVIEW_BOX - 30
     w._fit_previews()
     assert w._preview_box == sw._PREVIEW_BOX - 30  # settled
-    # The live picture follows the smaller square.
+    # The live picture follows the smaller square
     fake.picture_requests[0][1](np.zeros((40, 80, 3), dtype=np.uint8))
     assert w.rotate_previews["left"].image.width() == sw._PREVIEW_BOX - 30
 
@@ -1100,7 +1139,7 @@ def test_rotation_pictures_shrink_so_the_turn_buttons_stay_in_view(tk_root):
     resize(900)
     assert w._preview_box == sw._PREVIEW_BOX and buttons_in_view()
 
-    # No camera to show: nothing to fit.
+    # No camera to show: nothing to fit
     fake.states.update(left="none", right="none")
     w.show_step(sw.STEP_ROTATE)
     resize(exact - 30)
@@ -1117,7 +1156,7 @@ def test_skip_marks_done_on_every_step(tk_root):
         w.skip_btn.invoke()
         assert fake.calls[-2:] == [("mark_done",), ("show_tracking_page",)]
         assert not w.is_open()
-    # Results that arrive after closing are ignored.
+    # Results that arrive after closing are ignored
     fake, w = _wizard_on_cameras(tk_root)
     w.skip()
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
@@ -1143,7 +1182,7 @@ def test_closing_the_main_window_with_the_wizard_open(tk_root):
     w.next()
     w.show_step(sw.STEP_ROTATE)
     root.destroy()
-    # Late background results after the main window is gone must not raise.
+    # Late background results after the main window is gone must not raise
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
     fake.picture_requests[0][1](np.zeros((48, 64, 3), np.uint8))
     w._on_scan_update(w._scan_gen, {}, True)
@@ -1152,13 +1191,11 @@ def test_closing_the_main_window_with_the_wizard_open(tk_root):
     w.close()
 
 
-# ---------------------------------------------------------------------------
-# WizardPage: the wizard in place of the main window's pages
-# ---------------------------------------------------------------------------
+# -- WizardPage: the wizard in place of the main window's pages --
 
 
 class _MainWindow:
-    """AppUI's page switching (show_page in eyetrackapp.py), reduced to what WizardPage relies on."""
+    # AppUI's page switching (show_page in eyetrackapp.py), reduced to what WizardPage relies on
 
     def __init__(self, root, **adapter_kw):
         import tkinter as tk
@@ -1171,7 +1208,7 @@ class _MainWindow:
         self.content = ttk.Frame(self.top)
         self.content.pack(fill="both", expand=True, padx=8, pady=(0, 16))
         self.pages = {"tracking": ttk.Frame(self.content), "settings": ttk.Frame(self.content)}
-        # The "Setup wizard" button under Scan/Connect.
+        # The "Setup wizard" button under Scan/Connect
         self.button = ttk.Button(self.pages["tracking"], text=sw.tr("wizard.open_btn"))
         self.button.pack()
         self.adapters = []
@@ -1198,7 +1235,7 @@ class _MainWindow:
         return self.content.pack_slaves()
 
     def nav_shown(self):
-        # Back in its place above the pages.
+        # Back in its place above the pages
         return _shown(self.nav) and self.top.pack_slaves() == [self.nav, self.content]
 
 
@@ -1226,7 +1263,7 @@ def test_wizard_page_takes_over_the_window(tk_root):
     w = win.wizard_page.wizard
     _assert_wizard_showing(win, w)
     assert w.step == sw.STEP_LANGUAGE
-    # Showing it again changes nothing.
+    # Showing it again changes nothing
     win.show_page("wizard")
     assert win.wizard_page.wizard is w
     _assert_wizard_showing(win, w)
@@ -1237,7 +1274,7 @@ def test_first_run_opens_on_the_wizard_page(tk_root, monkeypatch):
     win = _MainWindow(tk_root)
     assert sw.run_first_run_check(win.top, _config(), lambda: win.show_page("wizard")) == "open"
     _assert_wizard_showing(win, win.wizard_page.wizard)
-    # An existing user stays on the Tracking page.
+    # An existing user stays on the Tracking page
     win2 = _MainWindow(tk_root)
     assert sw.run_first_run_check(win2.top, _config(left="COM3"), lambda: win2.show_page("wizard")) == "mark_done"
     _assert_page_showing(win2, "tracking", paused=False)
@@ -1271,7 +1308,7 @@ def test_another_page_pauses_and_continue_setup_resumes_at_the_same_step(tk_root
     assert w._poll_id is not None
     assert len(win.adapters) == 1
 
-    # Back to the cameras: still the user's choice, and no new scan.
+    # Back to the cameras: still the user's choice, and no new scan
     w.back()
     assert (w.left_var.get(), w.right_var.get()) == ("USB (COM4)", "USB (COM3)")
     assert len(fake.scans) == 1
@@ -1292,7 +1329,7 @@ def test_skip_and_finish_give_the_window_back(tk_root):
         assert not w.is_open()
         _assert_page_showing(win, "tracking", paused=False)
         assert win.wizard_page.wizard is None
-        # The button starts over at step 1.
+        # The button starts over at step 1
         win.show_page("wizard")
         assert win.wizard_page.wizard is not w
         assert win.wizard_page.wizard.step == sw.STEP_LANGUAGE
@@ -1335,7 +1372,7 @@ def test_closing_the_main_window_on_the_wizard_page(tk_root):
     win.top.destroy()
     assert not w.is_open()
     assert w._after_ids == set()  # no timer left to fire into destroyed widgets
-    # Late background results and page switches after the window is gone must not raise.
+    # Late background results and page switches after the window is gone must not raise
     fake.scans[0]({LEFT_URL: LEFT_URL}, True)
     fake.picture_requests[0][1](np.zeros((48, 64, 3), np.uint8))
     w._on_scan_update(w._scan_gen, {}, True)
@@ -1365,7 +1402,7 @@ def test_foveation_step_installs_both_tools(tk_root, inline_thread):
     assert _text(w.dfr_status["Quad-Views-Foveated"]) == sw.tr("wizard.foveation_installed")
     assert not _shown(w.dfr_install_btn) and not _shown(w.dfr_message)
 
-    # Turning support off hides the install part and saves the setting.
+    # Turning support off hides the install part and saves the setting
     w.foveation_cb.invoke()
     assert fake.calls[-1] == ("set_foveation", False) and not _shown(w.dfr_box)
     w.close()
@@ -1438,7 +1475,7 @@ def test_foveation_step_without_steamvr_offers_quad_views_only(tk_root, inline_t
     assert not _shown(w.dfr_install_btn)
     w.next()
     assert w.step == sw.STEP_DONE and not any(call[0] == "set_dfr_auto_enable" for call in fake.calls)
-    # SteamVR shows up later (the step is opened again): both rows are back.
+    # SteamVR shows up later (the step is opened again): both rows are back
     fake.pimax = True
     w.show_step(sw.STEP_FOVEATION)
     assert _shown(w.dfr_names["PimaxMagic4All"]) and _shown(w.auto_box) and _shown(w.dfr_install_btn)
@@ -1483,8 +1520,7 @@ def test_foveation_step_saves_the_automatic_choice_on_next(tk_root):
 
 
 def test_language_change_during_a_foveation_install_keeps_it_running(tk_root, monkeypatch):
-    # Install started, back to step 1, new language: the rebuilt page must still
-    # know the install runs, or its button comes back and a second click starts another.
+    # Install started, back to step 1, new language: the rebuilt page must still know the install runs
     started = []
 
     class Deferred:

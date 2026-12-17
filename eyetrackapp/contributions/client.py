@@ -1,4 +1,4 @@
-"""Contributor-only client. No Cloudflare credentials or decryption identities."""
+# Contributor-only client
 
 from __future__ import annotations
 
@@ -24,8 +24,7 @@ from .bundles import clean_hmd, dataset_bundle, inspect_bundle, issue_bundle, su
 from .private_files import restrict_access
 
 SERVICE = "https://etvr-dataset-sync-staging.beauldb.workers.dev"
-# End-to-end encryption: the upload service never chooses the key. Each release pins
-# the maintainers' public age recipients per service; rotating them needs a new release.
+# End-to-end encryption: the upload service never chooses the key
 PINNED_RECIPIENTS = {SERVICE: ("age1nvpq3esls93mpg6q9l7hwtwz050dl9stz99x5sfecdanpa3ftdtqmw7cyj",)}
 PROTOCOL = 3
 ID = re.compile(r"[a-f0-9]{32}")
@@ -34,11 +33,12 @@ TERMINAL = {"pending", "approved", "rejected", "withdrawn"}
 
 
 class Paused(Exception):
-    """The exact ciphertext and receipt remain available for resume."""
+    # The exact ciphertext and receipt remain available for resume
+    pass
 
 
 class _Messages(Mapping):
-    """Error code -> message, translated when read: the language is chosen after this module loads."""
+    # Error code -> message, translated when read: the language is chosen after this module loads
 
     def __init__(self, keys):
         self._keys = dict(keys)
@@ -53,7 +53,7 @@ class _Messages(Mapping):
         return len(self._keys)
 
 
-# Keyed by the Worker's machine-readable error code; the upload is always kept for Resume.
+# Keyed by the Worker's machine-readable error code; the upload is always kept for Resume
 QUOTA_MESSAGES = _Messages(
     {
         "daily_quota": "contributions_service.quota_daily",
@@ -63,7 +63,7 @@ QUOTA_MESSAGES = _Messages(
         "rate_limited": "contributions_service.quota_rate_limited",
     }
 )
-# Bug reports have their own quotas on the service; same codes, report wording.
+# Bug reports have their own quotas on the service; same codes, report wording
 ISSUE_QUOTA_MESSAGES = _Messages(
     {
         "daily_quota": "contributions_service.issue_quota_daily",
@@ -73,7 +73,7 @@ ISSUE_QUOTA_MESSAGES = _Messages(
         "rate_limited": "contributions_service.issue_quota_rate_limited",
     }
 )
-# HTTP status -> language key of the message shown for it.
+# HTTP status -> language key of the message shown for it
 HTTP_MESSAGES = {
     400: "contributions_service.http_400",
     401: "contributions_service.http_401",
@@ -141,7 +141,7 @@ def receipt_home():
 
 
 def issue_home():
-    """Bug-report receipts live apart from dataset contributions."""
+    # Bug-report receipts live apart from dataset contributions
     return _data_home() / "EyeTrackVR/issue-reports"
 
 
@@ -180,7 +180,7 @@ class ContributionClient:
 
     @contextlib.contextmanager
     def exclusive(self):
-        """Also prevent two app instances from resuming/withdrawing concurrently."""
+        # Also prevent two app instances from resuming/withdrawing concurrently
         with (self.directory / "operation.lock").open("a+b") as stream:
             stream.seek(0)
             stream.write(b"0")
@@ -218,7 +218,7 @@ class ContributionClient:
                     code = response.json().get("code")
                 except (ValueError, AttributeError):
                     code = None
-                # Only known codes select a message; service text is never shown verbatim.
+                # Only known codes select a message; service text is never shown verbatim
                 raise ServiceError(response.status_code, code if code in QUOTA_MESSAGES else None)
             return response.json()
 
@@ -241,7 +241,7 @@ class ContributionClient:
             or not all(isinstance(recipient, str) for recipient in advertised)
             or sorted(advertised) != sorted(self.recipients)
         ):
-            # Never encrypt to a key this release cannot vouch for, even if the service offers one.
+            # Never encrypt to a key this release cannot vouch for, even if the service offers one
             raise ValueError(tr("contributions_service.key_unverified"))
         if config.get("quota_full") not in QUOTA_MESSAGES:
             config["quota_full"] = None
@@ -263,7 +263,7 @@ class ContributionClient:
         return data
 
     def validate(self, data):
-        # Schema 2 receipts predate encrypted HMD text; they can still resume or withdraw.
+        # Schema 2 receipts predate encrypted HMD text; they can still resume or withdraw
         if (
             data.get("schema") not in {2, 3}
             or not ID.fullmatch(data.get("id", ""))
@@ -301,7 +301,7 @@ class ContributionClient:
         hmd = clean_hmd(hmd)
         if Path(source).stat().st_size > 256 * 1024**2:
             raise ValueError(tr("contributions_service.archive_too_large"))
-        # The HMD text and consent binding travel only inside the ciphertext.
+        # The HMD text and consent binding travel only inside the ciphertext
         return self._seal(
             "dataset",
             agreed_terms,
@@ -312,7 +312,7 @@ class ContributionClient:
         )
 
     def prepare_issue(self, description, logs, agreed_terms, cancel, progress):
-        """Encrypt a written bug report plus explicitly chosen text logs (redacted by issue_bundle)."""
+        # Encrypt a written bug report plus explicitly chosen text logs (redacted by issue_bundle)
         return self._seal(
             "issue",
             agreed_terms,
@@ -340,10 +340,10 @@ class ContributionClient:
             bundle = Path(tmp) / (kind + ".zip")
             build(bundle, submission_record(sid, kind, agreed_terms["version"], terms_sha256, hmd))
             self.check_pause(cancel)
-            # Maintainers reject anything inspect_bundle rejects; fail here, before upload.
+            # Maintainers reject anything inspect_bundle rejects; fail here, before upload
             inspect_bundle(bundle, kind)
             self.check_pause(cancel)
-            # age-compatible Rust implementation; no external executable or private key.
+            # age-compatible Rust implementation; no external executable or private key
             from pyrage import encrypt_file, x25519
 
             if bundle.stat().st_size > limit:
@@ -385,7 +385,7 @@ class ContributionClient:
 
     def resume(self, sid, verify, consent, cancel, progress):
         record = self.read(sid)
-        # Progress lines name what is being sent: a recording or a bug report.
+        # Progress lines name what is being sent: a recording or a bug report
         dataset = record["kind"] == "dataset"
         uploading, sending, uploaded = (
             (

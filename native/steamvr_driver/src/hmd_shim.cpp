@@ -20,9 +20,7 @@ static_assert(sizeof(void*) == 8, "the vtable patch assumes a 64-bit ABI (x64 / 
 namespace etvr::shim {
 
     namespace {
-        // TrackedDeviceAdded is the first virtual of IVRServerDriverHost, which has no virtual
-        // destructor, so it is slot 0 in both the MSVC and Itanium (Linux) vtable layouts. On
-        // 64-bit both ABIs pass `this` as the first argument, so a free function can stand in.
+        // TrackedDeviceAdded is the first virtual of IVRServerDriverHost, which has no virtual destructor
         constexpr size_t kTrackedDeviceAddedSlot = 0;
         using TrackedDeviceAddedFn = bool (*)(vr::IVRServerDriverHost* self,
                                              const char* serial,
@@ -48,8 +46,7 @@ namespace etvr::shim {
 #else
             const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
             void* start = reinterpret_cast<void*>(uintptr_t(slot) & ~(page - 1));
-            // vtables live in read-only relocated data (RELRO). The page is left writable: its
-            // original protection isn't known here, and read-only could break a neighbour.
+            // vtables live in read-only relocated data (RELRO)
             if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0)
                 return false;
             *slot = value;
@@ -57,7 +54,7 @@ namespace etvr::shim {
 #endif
         }
 
-        // Forwards everything to the HMD's real driver and reports activation.
+        // Forwards everything to the HMD's real driver and reports activation
         class HmdProxy final : public vr::ITrackedDeviceServerDriver {
           public:
             explicit HmdProxy(vr::ITrackedDeviceServerDriver* real) : m_real(real) {
@@ -110,7 +107,7 @@ namespace etvr::shim {
                                       vr::ITrackedDeviceServerDriver* driver) {
             if (deviceClass == vr::TrackedDeviceClass_HMD && driver && !g_wrapped.exchange(true)) {
                 Log("Wrapping HMD '%s' to attach eye tracking", serial ? serial : "?");
-                // Lives as long as vrserver: SteamVR keeps the device pointer until exit.
+                // Lives as long as vrserver: SteamVR keeps the device pointer until exit
                 driver = new HmdProxy(driver);
             }
             return g_original(self, serial, deviceClass, driver);

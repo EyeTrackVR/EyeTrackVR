@@ -1,1 +1,1 @@
-"""Private, resumable contributions from the desktop app."""
+# Private, resumable contributions from the desktop app

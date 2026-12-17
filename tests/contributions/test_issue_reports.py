@@ -1,4 +1,4 @@
-"""Bug reports: encrypted issue bundles, separate receipts and quotas, and the report window."""
+# Bug reports: encrypted issue bundles, separate receipts and quotas, and the report window
 
 import io
 import json
@@ -117,8 +117,7 @@ SPAM = "No handler matched but default handler present, added it."
 
 
 def test_write_tail_folds_a_repeating_line_so_the_rest_of_the_log_fits(tmp_path):
-    """The log both bug reports arrived with: one python-osc line per OSC message, megabytes
-    of it, and the lines that explained the bug rotated out or cut off."""
+    # The log both bug reports arrived with: one python-osc line per OSC message, megabytes of it
     lines = [_log_line(0, "INFO", "EyeTrackVR 0.3.0 logging to app.log", name="utils.logging_utils")]
     lines.append(_log_line(1, "WARNING", "VRChat OSCQuery not found over mDNS", name="pyvrcft"))
     lines += [_log_line(2 + i // 50, "DEBUG", SPAM, "Thread-3 (serve_forever)", "root") for i in range(20000)]
@@ -143,8 +142,7 @@ def test_write_tail_folds_a_repeating_line_so_the_rest_of_the_log_fits(tmp_path)
 
 
 def test_write_tail_reads_the_whole_session_not_only_the_live_file(tmp_path):
-    """RotatingFileHandler keeps <name>.1 (newest) .. <name>.3 (oldest): the session's start,
-    with the versions and settings, is in the oldest one."""
+    # RotatingFileHandler keeps <name>.1 .. <name>.3: the session's start
     source = tmp_path / "eyetrackapp-1.log"
     (tmp_path / "eyetrackapp-1.log.2").write_text(_log_line(0, "INFO", "session start") + "\n", encoding="utf-8")
     (tmp_path / "eyetrackapp-1.log.1").write_text(_log_line(1, "INFO", "middle") + "\n", encoding="utf-8")
@@ -181,12 +179,12 @@ def test_a_log_over_the_limit_keeps_its_start_its_problems_and_its_newest_entrie
     assert "shortened" in kept[0] and "folded" not in kept[0]
     assert len(out.read_bytes()) <= limit + 400  # the limit, plus the three lines that say what was cut
     assert kept[1] == lines[0] and kept[-1] == lines[-1]
-    # The error keeps its traceback and its place in time; routine lines around it are gone.
+    # The error keeps its traceback and its place in time; routine lines around it are gone
     at = kept.index(problem[0])
     assert kept[at : at + 5] == problem + [lines[305]]
     assert "left out here" in kept[at - 1] and kept[at + 5] == "[... the newest entries follow]"
     assert lines[200] not in kept and lines[306] not in kept
-    # What is kept is still in the order it was logged.
+    # What is kept is still in the order it was logged
     stamps = [line[:23] for line in kept if line[:4] == "2026"]
     assert stamps == sorted(stamps)
 
@@ -258,7 +256,7 @@ def test_report_window_retries_the_same_report_and_remakes_edited_ones(root, tmp
     ui.description.insert("1.0", "Camera stops after an hour")
     ui.agree.set(True)
     ui.update_buttons()
-    # The separate transfer consent is required too.
+    # The separate transfer consent is required too
     assert str(ui.send_button.cget("state")) == "disabled"
     ui.agree_transfer.set(True)
     ui.update_buttons()
@@ -270,7 +268,7 @@ def test_report_window_retries_the_same_report_and_remakes_edited_ones(root, tmp
     assert description.startswith("Camera stops after an hour") and "--- App details ---\nApp: test" in description
     assert logs == ["session log line\n"] and terms == TERMS["issue"]
     assert "bug report limit" in ui.status.get()
-    # Consent is asked again for each attempt.
+    # Consent is asked again for each attempt
     assert not ui.agree.get() and not ui.agree_transfer.get()
 
     ui.agree.set(True)
@@ -286,7 +284,7 @@ def test_report_window_retries_the_same_report_and_remakes_edited_ones(root, tmp
     ui.send()
     drain(root, lambda: not ui.busy)
     assert len(fake.prepared) == 2 and fake.withdrawn == [sid]
-    # A "Report sent" panel with the ID replaces the form.
+    # A "Report sent" panel with the ID replaces the form
     assert ui.sent_panel.winfo_manager() and not ui.form.winfo_manager()
     assert ui.sent_title.cget("text") == tr("bug_report.sent_title") and ui.status.get() == ""
     assert ui.sent_id.get() == fake.prepared[1][0][:8]

@@ -1,31 +1,6 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-DADDY By: PallasNeko Optimization
-Algorithm App Implementations By: PallasNeko, Prohurtz
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Algorithm App Implementations By: PallasNeko, Prohurtz
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import numpy as np
 import cv2
@@ -35,16 +10,15 @@ from utils.misc_utils import resource_path
 import os
 
 os.environ["OMP_NUM_THREADS"] = "1"
-# DADDY
-# Please change the name of this script and the name of the method if you have something better.
-input_size = 192  # Do not change this number.
-heatmap_size = 48  # Do not change this number.
+# DADDY Please change the name of this script and the name of the method if you have something better
+input_size = 192  # Do not change this number
+heatmap_size = 48  # Do not change this number
 kernel_size = 7
-model_file = "assets/models/daddy230210.onnx"  # The model file name will be changed when performance stabilises.
+model_file = "assets/models/daddy230210.onnx"  # The model file name will be changed when performance stabilises
 
 
-# SHA256 for model version verification
-# daddy230210.onnx = 59e59aa2a21024884200dd3acbd5e6a2e8d7209c46555fbdc727d4fe3adb68d3
+# SHA256 for model version verification daddy230210.onnx =
+# 59e59aa2a21024884200dd3acbd5e6a2e8d7209c46555fbdc727d4fe3adb68d3
 imshow_enable = False
 save_video = False
 
@@ -123,11 +97,7 @@ def get_final_preds(hm, realsize):
     preds = coords.copy()
     preds = (preds / heatmap_size) * realsize  # input_size
 
-    # Transform back
-    # for i in range(coords.shape[0]):
-    #     preds[i] = transform_preds(
-    #         coords[i], center[i], scale[i], [heatmap_width, heatmap_height]
-    #     )
+    # Transform back for i in range: preds[i] = transform_preds
 
     return preds, maxvals
 
@@ -170,7 +140,7 @@ class DADDY_cls(object):
     def single_run(self):
         # Temporary implementation to run
 
-        # TODO: Flip left-eye frames horizontally if model orientation requires it.
+        # TODO: Flip left-eye frames horizontally if model orientation requires it
 
         gray_frame = self.current_image_gray
 
@@ -188,14 +158,6 @@ class DADDY_cls(object):
             (self.current_image_gray.shape[1], self.current_image_gray.shape[0]),
         )
         pred = pred.reshape((-1, 2))
-        # or
-        # pred, max_val = get_final_preds(pred_heatmap, input_size)
-        # pred = pred.reshape((-1, 2))
-        # height, width = self.current_image_gray.shape[:2]
-        # scale_x =  input_size/ width
-        # scale_y = input_size / height
-        # pred[:, 0] *= scale_x
-        # pred[:, 1] *= scale_y
 
         pred = self.one_euro_filter(pred)
         kps = pred.astype(np.int32)
@@ -213,7 +175,7 @@ class DADDY_cls(object):
                 color = 128
             else:
                 color = (255, 0, 0)
-            # TODO: Move draw colors to named constants if this visualization stays.
+            # TODO: Move draw colors to named constants if this visualization stays
             cv2.circle(self.current_image_gray, (kps[i, 0], kps[i, 1]), 1, color, 2)
             # cv2.putText(self.current_image_gray, str(i), (kps[i, 0] - 10,  kps[i, 1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 0, 255), 1)
 
@@ -228,10 +190,7 @@ class DADDY_cls(object):
         # if w_video:
         #     video.release()
 
-        # kps[i, :] = (x, y)
-        # i == [0:6] = Inner and outer corners of eyes and eyelids
-        # i == [6] = pupil
-        # i == [7:] = iris
+        # kps[i, :] = (x, y) i == [0:6] = Inner and outer corners of eyes
 
         return pupil_center_x, pupil_center_y
 

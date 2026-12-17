@@ -17,7 +17,7 @@ REM  Options:
 REM    --install   also install it on the Quest plugged into this PC (adb)
 REM
 REM  The APK is signed with this machine's Android debug key, so an update
-REM  only installs over a build made on the same machine.
+REM  only installs over a build made on the same machine
 REM ==========================================================================
 
 cd /d "%~dp0..\.."
@@ -30,7 +30,7 @@ if "%VERSION%"=="" (
     echo ERROR: version.txt is empty
     goto :fail
 )
-REM Same file-name form as build_release.bat ("0.3.0 RC2" -> "0.3.0-RC2").
+REM Same file-name form as build_release.bat ("0.3.0 RC2" -> "0.3.0-RC2")
 set "SAFEVERSION=%VERSION: =-%"
 
 echo [1/4] Checking Java ...

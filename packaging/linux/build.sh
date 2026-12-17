@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Build the EyeTrackVR Linux release artifact inside WSL (or any Ubuntu 22.04+).
-#
-#   bash build.sh <version> <file-safe-version> <repo-root-in-wsl> <out-dir-in-wsl>
-#   e.g. bash build.sh "0.3.0 BETA 7" "0.3.0-BETA-7" \
-#            /mnt/c/Users/beaul/Documents/GitHub/EyeTrackVR /mnt/c/.../release
-#
-# Produces: <out-dir>/EyeTrackVR-<file-safe-version>-linux-x86_64.tar.gz
-#
-# Strategy: rsync the sources to the native ext4 filesystem first (PyInstaller
-# on /mnt/c is 10-20x slower and can hit permission quirks), then venv + build.
+# Build the EyeTrackVR Linux release artifact inside WSL (or any Ubuntu 22.04+)
 set -euo pipefail
 
 VERSION="${1:?version required}"
@@ -30,14 +21,13 @@ rsync -a --delete \
     --exclude "*.pyc" --exclude "v[0-9]*_*_ETVR_*" \
     "$REPO_ROOT/$APP_SUBDIR/" "$SRC_DIR/$APP_SUBDIR/"
 rsync -a --delete "$REPO_ROOT/packaging/" "$SRC_DIR/packaging/"
-# The spec downloads the pinned overlay unless overlay/ holds a local build.
+# The spec downloads the pinned overlay unless overlay/ holds a local build
 rm -rf "$SRC_DIR/overlay"
 if [ -d "$REPO_ROOT/overlay" ]; then cp -a "$REPO_ROOT/overlay" "$SRC_DIR/"; fi
-# Strip CRLF from anything bash/python parses out of the repo checkout (the
-# requirements file's "\" line continuations break on a trailing CR).
+# Strip CRLF from anything bash/python parses out of the repo checkout
 find "$SRC_DIR/packaging" \( -name "*.sh" -o -name "requirements.txt" \) -exec sed -i 's/\r$//' {} +
 
-# The pinned interpreter build; keep in sync with ETVR_PYTHON in wsl_provision.sh.
+# The pinned interpreter build; keep in sync with ETVR_PYTHON in wsl_provision.sh
 ETVR_PYTHON="cpython-3.14.9-linux-x86_64-gnu"
 echo "[linux-build] creating venv ($ETVR_PYTHON via uv)..."
 uv venv --managed-python --python "$ETVR_PYTHON" --clear "$VENV_DIR"
@@ -45,21 +35,15 @@ uv venv --managed-python --python "$ETVR_PYTHON" --clear "$VENV_DIR"
 source "$VENV_DIR/bin/activate"
 
 echo "[linux-build] installing dependencies..."
-# pye3d compiles from source (no cp314 Linux wheel); a previously failed build
-# leaves a stale _skbuild/CMakeCache in uv's sdist cache that poisons retries.
-# Cleaning just pye3d is cheap (small package) and makes installs deterministic.
+# pye3d compiles from source; a previously failed build leaves a stale _skbuild/CMakeCache in uv's sdist cache that poisons retries
 uv cache clean pye3d >/dev/null 2>&1 || true
-# Exactly the poetry.lock versions CI tests, hash-checked (packaging/export_requirements.py).
-# pye3d's build-time dependencies are resolved by its build backend and are not hash-pinned.
+# Exactly the poetry.lock versions CI tests, hash-checked. pye3d's build-time dependencies are resolved by its build backend and are not hash-pinned
 uv pip install --require-hashes -r "$SRC_DIR/packaging/linux/requirements.txt"
 
 echo "[linux-build] running PyInstaller..."
 cd "$SRC_DIR"
 rm -rf build/linux
-# uv's standalone CPython links _tkinter against its own libtcl9/libtk9 living
-# in the interpreter's lib dir, which isn't on the default search path. Expose
-# it so PyInstaller resolves and BUNDLES those libs (ImportError: libtcl9.0.so
-# on end-user machines otherwise).
+# uv's standalone CPython links _tkinter against its own libtcl9/libtk9 living in the interpreter's lib dir, which isn't on the default search path
 PY_LIBDIR="$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR") or "")')"
 LD_LIBRARY_PATH="${PY_LIBDIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     pyinstaller packaging/linux/eyetrackapp.spec --noconfirm --distpath build/linux/dist --workpath build/linux/work
@@ -69,23 +53,14 @@ test -x "$BUNDLE/eyetrackvr" || { echo "ERROR: bundle missing eyetrackvr binary"
 
 test -x "$BUNDLE/_internal/tools/linux/EyeTrackVR-Overlay"
 
-# The spec strips the build host's C++ runtime and libgbm; bundled copies older
-# than the user's break their GPU drivers inside the verification window.
+# The spec strips the build host's C++ runtime and libgbm
 if find "$BUNDLE" \( -name 'libstdc++.so*' -o -name 'libgcc_s.so*' -o -name 'libgbm.so*' \) | grep -q .; then
     echo "ERROR: bundle ships libstdc++/libgcc_s/libgbm; they must stay system-provided"
     exit 1
 fi
 
 echo "[linux-build] smoke test: bundled binary starts and imports..."
-# Run WITHOUT the build env's LD_LIBRARY_PATH, exactly like an end-user machine.
-# Pass conditions:
-#   rc=124: timeout killed it, i.e. the app was RUNNING (WSLg gives a display;
-#             camera threads spin with "no camera" errors, which is fine)
-#   rc=0: clean exit
-#   "no display" in output: headless box; still proves libs link and unpack
-# Anything else (missing .so, ImportError, instant crash) fails the build.
-# Run it in an empty temporary directory with its own config and state
-# directories, so it doesn't use or change the builder's EyeTrackVR settings.
+# Run WITHOUT the build env's LD_LIBRARY_PATH, exactly like an end-user machine
 SMOKE_DIR="$(mktemp -d)"
 set +e
 SMOKE_OUT="$(
@@ -98,7 +73,7 @@ SMOKE_OUT="$(
 SMOKE_RC=$?
 set -e
 rm -rf -- "${SMOKE_DIR:?}"
-# The app writes logs/ next to its executable. Don't ship the smoke test's log.
+# The app writes logs/ next to its executable. Don't ship the smoke test's log
 rm -rf -- "${BUNDLE:?}/logs"
 if [ $SMOKE_RC -eq 0 ] || [ $SMOKE_RC -eq 124 ] \
     || echo "$SMOKE_OUT" | grep -qiE "no display name|couldn't connect to display|no \$DISPLAY"; then
@@ -110,7 +85,7 @@ else
 fi
 
 echo "[linux-build] building the SteamVR gaze driver..."
-# Beside the executable, where the app looks for it when registering it with SteamVR.
+# Beside the executable, where the app looks for it when registering it with SteamVR
 DRIVER_BUILD="$BUILD_ROOT/steamvr_driver"
 rm -rf "$DRIVER_BUILD"
 cmake -S "$REPO_ROOT/native/steamvr_driver" -B "$DRIVER_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
@@ -122,7 +97,7 @@ test -f "$BUNDLE/steamvr_driver/eyetrackvr/bin/linux64/driver_eyetrackvr.so" \
     || { echo "ERROR: driver_eyetrackvr.so missing after the driver build"; exit 1; }
 
 echo "[linux-build] building the OpenXR eye gaze layer..."
-# For Monado / WiVRn and other OpenXR runtimes; the app installs it as an implicit layer.
+# For Monado / WiVRn and other OpenXR runtimes; the app installs it as an implicit layer
 LAYER_BUILD="$BUILD_ROOT/openxr_layer"
 rm -rf "$LAYER_BUILD"
 cmake -S "$REPO_ROOT/native/openxr_layer" -B "$LAYER_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null

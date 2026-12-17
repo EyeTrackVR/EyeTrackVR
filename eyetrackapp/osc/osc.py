@@ -1,28 +1,5 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import ipaddress
 import logging
@@ -49,23 +26,20 @@ import threading
 
 logger = logging.getLogger(__name__)
 
-# How often a repeating OSC failure (bad value, sendto error, ...) may be logged.
-# The sender runs at tracking rate, so an unthrottled log would flood the file.
+# How often a repeating OSC failure (bad value, sendto error, ...) may be logged
 _LOG_INTERVAL_S = 5.0
 
-# Sentinel: the message carries a NaN/inf and must not reach the wire.
+# Sentinel: the message carries a NaN/inf and must not reach the wire
 _DROP = object()
 
 AVATAR_CHANGE_ADDRESS = "/avatar/change"
 FULL_FACE_ADDRESS = "/avatar/avatarfullfacetracking"
-# After an avatar change VRChat sends the new avatar's saved parameters. In this time a
-# recenter or recalibrate toggle that was saved on is not someone pressing it.
+# After an avatar change VRChat sends the new avatar's saved parameters
 AVATAR_LOAD_S = 3.0
 
 
 class _ThrottledLog:
-    """Log a repeating failure at most once per interval per key, and report
-    how many identical events were suppressed in between."""
+    # Log a repeating failure at most once per interval per key
 
     def __init__(self, interval: float = _LOG_INTERVAL_S):
         self.interval = interval
@@ -85,13 +59,7 @@ class _ThrottledLog:
 
 
 def _to_osc_arg(value: Any):
-    """One OSC argument as a plain Python type python-osc can encode.
-
-    numpy scalars (np.float32, np.int64, np.bool_) are rejected by python-osc's
-    type inference with a ValueError, so unwrap them. Non-finite floats yield
-    _DROP: a NaN/inf param can wedge avatar animators, and holding the last good
-    value on the avatar is less disruptive than snapping to a neutral pose.
-    """
+    # One OSC argument as a plain Python type python-osc can encode
     if isinstance(value, np.generic) or (isinstance(value, np.ndarray) and value.ndim == 0):
         value = value.item()
     if isinstance(value, float) and not math.isfinite(value):
@@ -100,7 +68,7 @@ def _to_osc_arg(value: Any):
 
 
 def sanitize_osc_value(value: Any):
-    """Sanitize a send_message() value (scalar or sequence); _DROP if unsendable."""
+    # Sanitize a send_message() value (scalar or sequence); _DROP if unsendable
     if isinstance(value, np.ndarray) and value.ndim > 0:
         value = value.tolist()
     if isinstance(value, (list, tuple)):
@@ -112,7 +80,7 @@ def sanitize_osc_value(value: Any):
 
 
 def validate_osc_endpoint(label: str, address: Any, port: Any) -> tuple[str, int] | None:
-    """Return (host, port) if usable, else log why and return None."""
+    # Return (host, port) if usable, else log why and return None
     host = str(address).strip() if address is not None else ""
     if not host:
         logger.error("%s OSC output disabled: address is empty", label)
@@ -128,8 +96,7 @@ def validate_osc_endpoint(label: str, address: Any, port: Any) -> tuple[str, int
 
 
 def _sig_port(value):
-    """Port for change-detection signatures; never raises on bad input
-    (an invalid port must still restart the sender so it can log it)."""
+    # Port for change-detection signatures; never raises on bad input
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -137,12 +104,7 @@ def _sig_port(value):
 
 
 class SafeOSCClient:
-    """Send boundary around a SimpleUDPClient: sanitizes arguments and turns
-    per-message failures into throttled log lines instead of exceptions, so
-    one bad value or a transient sendto error never stops the OSC sender.
-
-    ``client`` may be None (invalid endpoint); sends are then no-ops.
-    """
+    # Send boundary around a SimpleUDPClient
 
     def __init__(self, client, label: str, log: _ThrottledLog):
         self.client = client
@@ -194,18 +156,17 @@ class OSCManager:
         self.osc_receiver = None
         self.osc_sender_thread: Optional[threading.Thread] = None
         self.osc_receiver_thread: Optional[threading.Thread] = None
-        # "auto" OSC address: the streaming PC, re-resolved in the background.
+        # "auto" OSC address: the streaming PC, re-resolved in the background
         self._auto_address: Optional[str] = None
         self._auto_stop = threading.Event()
         self._auto_thread: Optional[threading.Thread] = None
         self._restart_lock = threading.Lock()
         self._last_sender_sig: tuple | None = None
         self._last_receiver_sig: tuple | None = None
-        # pyVRCFT never gets /avatar/change while this receiver owns the input
-        # (its own receive port is released), so hand avatar switches over.
+        # pyVRCFT never gets /avatar/change while this receiver owns the input, so hand avatar switches over
         self.listeners[AVATAR_CHANGE_ADDRESS] = [self._forward_avatar_change]
         self.listeners[FULL_FACE_ADDRESS] = [self._forward_full_face]
-        # setting key -> (address registered under, callbacks); see register_setting_listeners.
+        # setting key -> (address registered under, callbacks); see register_setting_listeners
         self._setting_listeners: dict[str, tuple[str, list]] = {}
 
     def _pyvrcft_client(self):
@@ -232,11 +193,11 @@ class OSCManager:
     AUTO_CHECK_INTERVAL = 5.0
 
     def osc_target_address(self) -> str:
-        """Where VRChat OSC goes: the address field, or the streaming PC for "auto"."""
+        # Where VRChat OSC goes: the address field, or the streaming PC for "auto"
         if not streaming_target.is_auto(self.settings.gui_osc_address):
             return str(self.settings.gui_osc_address).strip()
         if self._auto_address is None:
-            # Startup: the Steam logs only. mDNS waits for the background check.
+            # Startup: the Steam logs only. mDNS waits for the background check
             self._set_auto_address(*streaming_target.resolve(use_mdns=False))
         return self._auto_address
 
@@ -248,8 +209,7 @@ class OSCManager:
         return True
 
     def _watch_auto_target(self):
-        """Follow the streaming PC: a new Steam Link session, a switch between
-        USB and Wi-Fi, or the stream ending moves the "auto" target."""
+        # Follow the streaming PC: a new Steam Link session, a switch between USB and Wi-Fi
         while not self._auto_stop.wait(self.AUTO_CHECK_INTERVAL):
             if not streaming_target.is_auto(self.settings.gui_osc_address):
                 continue
@@ -276,8 +236,7 @@ class OSCManager:
             bool(s.gui_pyvrcft_native_face),
             str(s.gui_osc_address).strip(),
             _sig_port(s.gui_osc_receiver_port),
-            # pyVRCFT binds the receiver port only while ROSC is off, so toggling
-            # ROSC must restart the sender to release / reclaim that port.
+            # pyVRCFT binds the receiver port only while ROSC is off
             bool(s.gui_ROSC),
             bool(s.gui_foveation_gaze),
         )
@@ -323,21 +282,21 @@ class OSCManager:
         self.listeners[osc_address].extend(callbacks)
 
     def register_setting_listeners(self, setting_key: str, callbacks: Iterable[Callable]):
-        """Listen on the OSC address held in a setting, and follow edits to it."""
+        # Listen on the OSC address held in a setting, and follow edits to it
         callbacks = list(callbacks)
         address = str(getattr(self.settings, setting_key))
         self._setting_listeners[setting_key] = (address, callbacks)
         self.register_listeners(address, callbacks)
 
     def _rekey_setting_listeners(self, keys) -> bool:
-        """Move setting-addressed listeners whose address changed; True if any moved."""
+        # Move setting-addressed listeners whose address changed; True if any moved
         moved = False
         for key in keys & self._setting_listeners.keys():
             old, callbacks = self._setting_listeners[key]
             new = str(getattr(self.settings, key))
             if new == old:
                 continue
-            # Replace lists rather than mutate them: the receiver thread may be iterating one.
+            # Replace lists rather than mutate them: the receiver thread may be iterating one
             remaining = [cb for cb in self.listeners.get(old, []) if cb not in callbacks]
             if remaining:
                 self.listeners[old] = remaining
@@ -373,12 +332,10 @@ class OSCManager:
     )
 
     def _sync_integrations(self) -> threading.Thread:
-        """While foveation gaze is on, register EyeTrackVR's SteamVR driver and install its OpenXR
-        layer; remove both otherwise. Off the caller's thread: it touches SteamVR's config file
-        and the OpenXR layer registry / folder."""
+        # While foveation gaze is on, register EyeTrackVR's SteamVR driver and install its OpenXR layer
         from ovr import foveation_support, openxr_layer_registration, steamvr_driver_registration
 
-        # Off where it can't work (a Steam Frame): that also clears a registration left behind.
+        # Off where it can't work (a Steam Frame): that also clears a registration left behind
         enabled = foveation_support.enabled(self.settings)
 
         def sync():
@@ -399,15 +356,12 @@ class OSCManager:
         restart_receiver = bool(
             self.RECEIVER_TRIGGER_KEYS.intersection(keys) and self._receiver_signature() != self._last_receiver_sig
         )
-        # The receiver looks listeners up per message, so a moved address works at
-        # once; only the OSCQuery tree, advertised at bind time, needs a restart.
+        # The receiver looks listeners up per message, so a moved address works at once
         if self._rekey_setting_listeners(keys):
             receiver = self.osc_receiver
             if receiver is not None and receiver.advertiser is not None:
                 restart_receiver = True
-        # Release ports before anything rebinds them: the old receiver must let
-        # go of the receiver port before a pyVRCFT sender (ROSC off) claims it,
-        # and the old sender before a new receiver (ROSC on) binds it.
+        # Release ports before anything rebinds them
         with self._restart_lock:
             if restart_receiver:
                 self.stop_receiver(timeout=2.0)
@@ -418,7 +372,7 @@ class OSCManager:
                 self.setup_receiver()
 
     def shutdown(self):
-        # App exit: bounded waits, the process ends regardless.
+        # App exit: bounded waits, the process ends regardless
         self._auto_stop.set()
         with self._restart_lock:
             self.stop_sender(timeout=2.0)
@@ -447,7 +401,7 @@ class OSCSender:
         self.msg_queue = msg_queue
         self.main_config = main_config
         self.config = main_config.settings
-        # VRChat's address, already resolved when the setting is "auto".
+        # VRChat's address, already resolved when the setting is "auto"
         self.osc_address = osc_address if osc_address is not None else self.config.gui_osc_address
         self.vrc_sender = VRChatOSCSender()
         self.module_sender = VRCFTModuleSender()
@@ -461,11 +415,7 @@ class OSCSender:
 
     @staticmethod
     def _make_client(label: str, address, port):
-        """Create a SimpleUDPClient, or log clearly and return None.
-
-        SimpleUDPClient resolves the host up front, so an unresolvable name
-        (socket.gaierror) or bad port (OverflowError) surfaces here.
-        """
+        # Create a SimpleUDPClient, or log clearly and return None
         endpoint = validate_osc_endpoint(label, address, port)
         if endpoint is None:
             return None
@@ -488,8 +438,7 @@ class OSCSender:
             self.config.gui_VRCFTModuleIPAddress,
             self.config.gui_VRCFTModulePort,
         )
-        # Senders only ever see the sanitizing wrappers; the raw clients stay
-        # on self for inspection.
+        # Senders only ever see the sanitizing wrappers; the raw clients stay on self for inspection
         safe_vrc = SafeOSCClient(self.vrc_client, "VRChat", self._log)
         safe_vrcft = SafeOSCClient(self.vrcft_client, "VRCFT module", self._log)
 
@@ -497,12 +446,10 @@ class OSCSender:
         if self.config.gui_use_module:
             vrc_osc_output_client = safe_vrcft
 
-        # Beta: route through the embedded PY-VRCFT port instead of the
-        # SimpleUDPClient param paths. It owns its own transport, so the vrc/
-        # vrcft clients above are simply left idle when this is active.
+        # Beta: route through the embedded PY-VRCFT port instead of the SimpleUDPClient param paths
         use_pyvrcft = bool(self.config.gui_pyvrcft)
         if use_pyvrcft and self.vrc_client is None:
-            # Same host/port as the VRChat client, which already logged why.
+            # Same host/port as the VRChat client, which already logged why
             logger.error("pyVRCFT sender not started: VRChat OSC endpoint is invalid")
             use_pyvrcft = False
         elif use_pyvrcft:
@@ -512,8 +459,7 @@ class OSCSender:
                 logger.exception("Failed to start pyVRCFT sender; no eye OSC output this run")
                 use_pyvrcft = False
 
-        # Foveated rendering tools (PimaxMagic4All) read gaze on this PC,
-        # independent of the VRChat output mode above.
+        # Foveated rendering tools (PimaxMagic4All) read gaze on this PC, independent of the VRChat output mode above
         from ovr import foveation_support
 
         use_foveation = foveation_support.enabled(self.config)
@@ -576,7 +522,7 @@ class OSCSender:
                         case _:
                             logger.warning("Encountered OSC message without a handler: %s", osc_message.type)
                 except TypeError:
-                    # Historically swallowed silently (e.g. data not yet populated).
+                    # Historically swallowed silently (e.g. data not yet populated)
                     self._log.log(
                         logging.DEBUG,
                         "typeerror",
@@ -592,7 +538,7 @@ class OSCSender:
                         exc_info=True,
                     )
                 finally:
-                    # Lets callers (tests) wait on msg_queue.join() for delivery.
+                    # Lets callers (tests) wait on msg_queue.join() for delivery
                     self.msg_queue.task_done()
         finally:
             if use_pyvrcft:
@@ -601,7 +547,7 @@ class OSCSender:
                 self.foveation_sender.stop()
 
     def _send_foveation(self, osc_message: OSCMessage) -> None:
-        # Its own guard: a foveation failure must not cost the VRChat send.
+        # Its own guard: a foveation failure must not cost the VRChat send
         try:
             self.foveation_sender.output_osc_info(
                 osc_message=osc_message,
@@ -618,13 +564,7 @@ class OSCSender:
 
 
 class _ListenerDispatcher(dispatcher.Dispatcher):
-    """Hands every incoming message to one callback, which looks the address up itself.
-
-    python-osc's own route to that, ``set_default_handler``, compiles a regex and
-    calls ``logging.debug("No handler matched but default handler present, added
-    it.")`` on the root logger for every message. VRChat sends hundreds of
-    parameter changes a second, so that one line filled the app log and pushed
-    everything else out of it."""
+    # Hands every incoming message to one callback, which looks the address up itself
 
     def __init__(self, callback: Callable):
         super().__init__()
@@ -635,6 +575,8 @@ class _ListenerDispatcher(dispatcher.Dispatcher):
 
 
 class OSCReceiver:
+    _avatar_changed_at = -math.inf  # time.monotonic() of the last avatar change
+
     def __init__(
         self,
         cancellation_event: threading.Event,
@@ -646,28 +588,24 @@ class OSCReceiver:
         self.dispatcher = _ListenerDispatcher(self.handle_osc_message)
         self.listeners = listeners
         self.server_thread = None
-        self._avatar_changed_at = -math.inf
         self.advertiser: Optional[OSCQueryAdvertiser] = None
-        # OSCUDPServer needs a dedicated serve_forever thread so shutdown can be
-        # requested from the manager thread.
+        # OSCUDPServer needs a dedicated serve_forever thread so shutdown can be requested from the manager thread
         self.server = None
-        # VRChat on this PC finds the receiver itself (OSCQuery); one on another
-        # machine can't reach the loopback-only OSCQuery port, so it gets the
-        # fixed port on every interface.
+        # VRChat on this PC finds the receiver itself
         if getattr(self.config, "gui_osc_oscquery", True) and self._vrchat_is_local():
             self.server = self._bind_oscquery()
         if self.server is None:
             self.server = self._bind_fixed()
 
     def endpoints(self) -> dict[str, tuple[str, int, str]]:
-        """OSCQuery nodes for the addresses this receiver handles (write-only)."""
+        # OSCQuery nodes for the addresses this receiver handles (write-only)
         nodes = {AVATAR_CHANGE_ADDRESS: ("s", 2, "Avatar change")}
         for address in self.listeners:
             nodes.setdefault(address, ("T", 2, "EyeTrackVR control"))
         return nodes
 
     def _bind_oscquery(self):
-        """Any free loopback port, advertised to VRChat; None to fall back to the fixed port."""
+        # Any free loopback port, advertised to VRChat; None to fall back to the fixed port
         server = None
         try:
             server = osc_server.OSCUDPServer((LOOPBACK, 0), self.dispatcher)
@@ -689,10 +627,7 @@ class OSCReceiver:
         return self._bind_address() != "0.0.0.0"
 
     def _bind_address(self) -> str:
-        # The OSC address is where VRChat runs (the send target). Loopback means
-        # this machine; anything else ("auto" included) is another machine,
-        # which can only reach a receiver listening on every interface. Binding
-        # to that remote IP itself fails and silently ends in-VR recenter.
+        # The OSC address is where VRChat runs (the send target)
         address = str(self.config.gui_osc_address).strip()
         if address.lower() == "localhost":
             return address
@@ -721,14 +656,13 @@ class OSCReceiver:
     def shutdown(self):
         logger.info("Exiting OSC receiver")
         try:
-            # Say goodbye over mDNS before the port closes so VRChat stops sending.
+            # Say goodbye over mDNS before the port closes so VRChat stops sending
             if self.advertiser is not None:
                 self.advertiser.stop()
                 self.advertiser = None
             if self.server is not None:
                 self.server.shutdown()
-                # shutdown() only stops serve_forever; close the socket so the
-                # port is free for a restarted pyVRCFT sender right away.
+                # shutdown only stops serve_forever
                 self.server.server_close()
             if self.server_thread is not None:
                 self.server_thread.join(2.0)
@@ -752,7 +686,8 @@ class OSCReceiver:
 
         try:
             logger.info("OSC listening on %s", self.server.server_address)
-            self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+            # A short poll: shutdown() waits one out, on the Tk thread when a setting changes
+            self.server_thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
             self.server_thread.start()
 
             while not self.cancellation_event.is_set():

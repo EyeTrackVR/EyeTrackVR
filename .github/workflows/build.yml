@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     tags:
-      # Releases are tagged EyeTrackApp-<file-safe version> (packaging/build_release.bat).
+      # Releases are tagged EyeTrackApp-<file-safe version> (packaging/build_release.bat)
       - "EyeTrackApp-*"
       - "v*"
     branches:
@@ -21,14 +21,12 @@ permissions:
 
 jobs:
   # The SteamVR driver and OpenXR layer, with the test harnesses their READMEs describe
-  # (fake_vrserver, fake_runtime + gaze_probe). No gaze is published here, so this proves
-  # the binaries build, load, and get through the no-gaze path without an error.
   native:
     name: Native driver and layer (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # 22.04: the Linux release is built on Ubuntu 22.04 (packaging/linux/build.sh).
+        # 22.04: the Linux release is built on Ubuntu 22.04 (packaging/linux/build.sh)
         os: [ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -83,11 +81,11 @@ jobs:
           echo "::group::gaze_probe --direct"
           "$probe" 20 --direct "$layer" "$runtime"
           echo "::endgroup::"
-          # Quad-Views-Foveated's probe: the extension must show through the chain, not just the loader.
+          # Quad-Views-Foveated's probe: the extension must show through the chain, not just the loader
           echo "::group::gaze_probe --direct (QVF-style)"
           ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime"
           echo "::endgroup::"
-          # VDXR on a headset without eye tracking: lists the extension, reports it unsupported.
+          # VDXR on a headset without eye tracking: lists the extension, reports it unsupported
           echo "::group::gaze_probe --direct (runtime lists eye gaze, unsupported)"
           FAKE_RUNTIME_EYE_GAZE=unsupported ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
           grep -q "runtime eye gaze unavailable; serving EyeTrackVR gaze" probe.log
@@ -96,7 +94,7 @@ jobs:
           FAKE_RUNTIME_EYE_GAZE=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
           grep -q "runtime eye gaze works; passing it through" probe.log
           echo "::endgroup::"
-          # Status reports for EyeTrackVR (native/openxr_layer/src/status.h).
+          # Status reports for EyeTrackVR (native/openxr_layer/src/status.h)
           echo "::group::gaze_probe --direct (status report)"
           mkdir -p xr_status
           status_dir="$PWD/xr_status"
@@ -104,7 +102,7 @@ jobs:
           ETVR_XR_STATUS_DIR="$status_dir" ETVR_PROBE_QVF=1 "$probe" 5 --direct "$layer" "$runtime" 2>&1 | tee probe.log
           grep -q '^status={.*"graphics":"headless".*"gaze_source":"etvr".*"qvf":true' probe.log
           test -z "$(ls xr_status)"  # removed when the instance is destroyed
-          # The app's reader (eyetrackapp/ovr/xr_apps.py) must understand what the layer wrote.
+          # The app's reader (eyetrackapp/ovr/xr_apps.py) must understand what the layer wrote
           sed -n 's/^status=//p' probe.log > status.json
           py=python3; if [[ "$RUNNER_OS" == "Windows" ]]; then py=python; fi  # Windows' python3 can be the Store stub
           "$py" -c "import sys; sys.path.insert(0, 'eyetrackapp'); from ovr import xr_apps; a = xr_apps.parse(open('status.json').read()); assert a and a.qvf and a.gaze_source == 'etvr' and a.graphics == 'headless', a"
@@ -122,7 +120,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: ${{ env.GITHUB_TOKEN }}
-          # Models live in Git LFS.
+          # Models live in Git LFS
           lfs: true
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -150,7 +148,7 @@ jobs:
           path: .venv
           key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
 
-      # pye3d has no Python 3.14 wheels, so it is built from source and needs Eigen 3.
+      # pye3d has no Python 3.14 wheels, so it is built from source and needs Eigen 3
       - name: Install Eigen on Windows
         if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
@@ -169,7 +167,7 @@ jobs:
       - name: Contribution security and integration tests
         run: poetry run python -m pytest --confcutdir=tests/contributions tests/contributions -q
 
-      # The same steps as packaging/build_release.bat [1/6]..[3/6].
+      # The same steps as packaging/build_release.bat [1/6]..[3/6]
       - name: Check version stamps
         id: version
         run: |
@@ -186,9 +184,9 @@ jobs:
 
       - name: Build Windows app
         env:
-          # Bundles the release marker (eyetrackapp/build_info.py), like build_release.bat.
+          # Bundles the release marker (eyetrackapp/build_info.py), like build_release.bat
           ETVR_RELEASE_BUILD: "1"
-        # A folder build: the spec collects into build/windows/dist (exe + _internal).
+        # A folder build: the spec collects into build/windows/dist (exe + _internal)
         run: |
           poetry run pyinstaller --noconfirm --distpath build/windows --workpath build/windows/work packaging/windows/eyetrackapp.spec
           test -f build/windows/dist/eyetrackapp.exe
@@ -208,8 +206,7 @@ jobs:
           cp -r build/openxr_layer/eyetrackvr_openxr_layer build/windows/dist/openxr_layer
           test -f build/windows/dist/openxr_layer/XR_APILAYER_EYETRACKVR_eye_gaze.dll
 
-      # Pinned and checksummed rather than whatever the runner image ships. To update,
-      # change the URL and the SHA-256 together (installer from jrsoftware/issrc releases).
+      # Pinned and checksummed rather than whatever the runner image ships
       - name: Install Inno Setup 6.7.4
         shell: pwsh
         working-directory: ${{ runner.temp }}
@@ -224,7 +221,7 @@ jobs:
           if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe missing from $dir" }
           "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # cmd, not bash: Git Bash would rewrite /Qp into a path.
+      # cmd, not bash: Git Bash would rewrite /Qp into a path
       - name: Build installer
         shell: cmd
         run: |
@@ -243,9 +240,7 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  # packaging/linux/build.sh, as build_release.bat runs it in WSL Ubuntu 22.04: pinned uv
-  # and CPython, the hash-checked requirements, the SteamVR driver and OpenXR layer, the
-  # smoke test, and the same tarball name.
+  # packaging/linux/build.sh, as build_release.bat runs it in WSL Ubuntu 22.04
   build-linux:
     name: Linux x86_64 tarball
     runs-on: ubuntu-22.04
@@ -258,7 +253,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # Models live in Git LFS.
+          # Models live in Git LFS
           lfs: true
       - name: Provision the build environment
         run: sudo bash packaging/linux/wsl_provision.sh
@@ -286,7 +281,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # Models live in Git LFS.
+          # Models live in Git LFS
           lfs: true
       - name: Install build dependencies
         run: |
@@ -302,3 +297,5 @@ jobs:
           name: production-files-steamframe
           path: dist
           if-no-files-found: error
+          # The zip is already compressed
+          compression-level: 0

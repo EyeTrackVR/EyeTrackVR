@@ -1,4 +1,4 @@
-"""The Smart Calib report says what a calibration run did, in words."""
+# The Smart Calib report says what a calibration run did, in words
 
 import math
 from unittest.mock import Mock
@@ -49,7 +49,7 @@ def test_the_headset_only_says_that_the_calibration_was_set():
 def test_a_failed_calibration_says_so_in_a_line():
     result = SmartCalEyeResult(eye=EyeId.LEFT, dots_total=11, reason="too_few_dots", dots_used=4)
     assert headset_report([result]) == "Calibration failed"
-    # One eye fitted is a calibration set.
+    # One eye fitted is a calibration set
     assert headset_report([result, _applied(eye=EyeId.RIGHT)]) == "Calibration set"
     assert log_report([], finished=False) == "Calibration stopped before it finished. Nothing was changed."
 

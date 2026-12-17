@@ -1,10 +1,4 @@
-"""Plain MJPEG-over-HTTP reader, used when FFmpeg cannot read a camera address.
-
-FFmpeg's multipart demuxer needs well-formed part headers. Browsers show streams
-without them, so a working address could still fail here. This reader only looks
-for JPEG pictures in the reply. It also says why an address does not work, which
-cv2.VideoCapture never does.
-"""
+# Plain MJPEG-over-HTTP reader, used when FFmpeg cannot read a camera address
 
 import http.client
 import socket
@@ -17,18 +11,18 @@ import cv2
 import numpy as np
 
 _CONNECT_TIMEOUT_S = 3.0
-# Whole wait for the first picture, and the longest silence between two of them.
+# Whole wait for the first picture, and the longest silence between two of them
 _FRAME_TIMEOUT_S = 5.0
 _MAX_BUFFER_BYTES = 4 * 1024 * 1024
 _SOI = b"\xff\xd8\xff"
 _EOI = b"\xff\xd9"
 
-# Camera addresses are on this PC or the local network: never through a system proxy.
+# Camera addresses are on this PC or the local network: never through a system proxy
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class MjpegHttpCapture:
-    """The part of cv2.VideoCapture's interface that Camera uses."""
+    # The part of cv2.VideoCapture's interface that Camera uses
 
     def __init__(self, response):
         self._response = response
@@ -50,7 +44,7 @@ class MjpegHttpCapture:
         return False
 
     def wait_first_picture(self) -> bool:
-        """Read until one picture decodes; read() then returns it."""
+        # Read until one picture decodes; read() then returns it
         self._image = self._next_image()
         return self._image is not None
 
@@ -81,7 +75,7 @@ class MjpegHttpCapture:
         return None
 
     def _take_newest_jpeg(self) -> bytes | None:
-        """The last complete picture received; older ones are dropped, not queued."""
+        # The last complete picture received; older ones are dropped, not queued
         end = self._buffer.rfind(_EOI)
         start = self._buffer.rfind(_SOI, 0, end) if end > 0 else -1
         if start < 0:
@@ -104,8 +98,7 @@ def _connect_problem(exc, url: str) -> str:
 
 
 def open_mjpeg(url: str) -> "tuple[MjpegHttpCapture | None, str]":
-    """Open ``url`` and wait for its first picture. Returns (capture, "") when it
-    delivers pictures, else (None, why not)."""
+    # Open url and wait for its first picture
     url = url.strip()
     try:
         response = _opener.open(url, timeout=_CONNECT_TIMEOUT_S)

@@ -1,10 +1,4 @@
-"""The in-VR overlay runtimes packaging/fetch_overlay.py downloads into overlay/<platform>/:
-a source checkout launches them, each ships its loaders, font and notices, and the
-runnable one knows every language the app ships.
-
-The binaries are not in git. Locally a folder that was never fetched skips with the
-command to run; CI (tests.yml "Download the calibration overlay") fetches all three
-before the tests, so there a missing folder fails instead of hiding these tests."""
+# The in-VR overlay runtimes packaging/fetch_overlay.py downloads into overlay/<platform>/
 
 import os
 from pathlib import Path
@@ -24,7 +18,7 @@ ELF_MACHINE = {"linux": 62, "linux-arm64": 183}  # x86-64, AArch64
 
 
 def fetched(folder):
-    """overlay/<folder>, or a skip (a fail on CI) when it has not been downloaded."""
+    # overlay/<folder>, or a skip (a fail on CI) when it has not been downloaded
     runtime = DIST / folder
     if not (runtime / EXECUTABLE[folder]).is_file():
         message = f"overlay/{folder} is not downloaded; run: python packaging/fetch_overlay.py {folder}"
@@ -51,7 +45,7 @@ def test_linux_overlay_ships_loaders_assets_and_notices(folder):
     runtime = fetched(folder)
     for name in ("libopenvr_api.so", "libopenxr_loader.so.1", "libjsoncpp.so.25", "libvulkan.so.1"):
         assert (runtime / name).read_bytes()[:4] == b"\x7fELF"
-    # The target sprites are drawn procedurally; the font is the only asset.
+    # The target sprites are drawn procedurally; the font is the only asset
     assert (runtime / "assets" / "OpenSans-Regular.ttf").stat().st_size > 0
     for name in ("overlay-MIT.txt", "OpenVR-LICENSE.txt", "libopenxr-loader1-copyright.txt"):
         assert (runtime / "licenses" / name).stat().st_size > 0

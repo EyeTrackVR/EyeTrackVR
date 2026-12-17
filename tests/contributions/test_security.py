@@ -1,4 +1,4 @@
-"""Adversarial receipt-storage and verification IPC checks; fake secrets only."""
+# Adversarial receipt-storage and verification IPC checks; fake secrets only
 
 import json
 import os
@@ -43,8 +43,7 @@ def test_receipt_export_does_not_inherit_shared_folder_read_access(tmp_path):
     raw = acl.read_bytes()
     sddl = raw.decode("utf-16-le" if b"\0" in raw else "utf-8-sig")
     trustees = re.findall(r"\(A;[^)]*;;;([^)]*)\)", sddl)
-    # The other entry is the owner. icacls writes the built-in Administrator,
-    # which the GitHub Windows runner uses, as "LA" instead of its SID.
+    # The other entry is the owner. icacls writes the built-in Administrator, which the GitHub Windows runner uses
     assert len(trustees) == 2 and "SY" in trustees, sddl
     assert ";;;WD)" not in sddl and ";ID;" not in sddl
     assert json.loads(receipt.read_text())["withdrawal_token"] == "fixture-only-not-a-real-secret"

@@ -1,32 +1,8 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Algorithm App Implementations By: Prohurtz, qdot (GUI, Initial Implementations), PallasNeko (Optimizations), Summer (Algorithim Engineer)
-
-Additional Contributors: [Assassin], Summer404NotFound, lorow, ZanzyTHEbar
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Algorithm App Implementations By: Prohurtz, qdot (GUI, Initial Implementations), PallasNeko (Optimizations), Summer
+# (Algorithim Engineer)
+# Additional Contributors: [Assassin], Summer404NotFound, lorow, ZanzyTHEbar
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import sys
@@ -71,14 +47,13 @@ sys.path.append(".")
 
 logger = logging.getLogger(__name__)
 
-# Stand-in gray image for NEXT-only frames (see EyeProcessor.run). Read-only so
-# no eye thread can draw into the instance both share.
+# Stand-in gray image for NEXT-only frames (see EyeProcessor.run)
 _NEXT_GRAY_PLACEHOLDER = np.zeros((1, 1), dtype=np.uint8)
 _NEXT_GRAY_PLACEHOLDER.setflags(write=False)
 
 
 def _scale_gaze(value, scale):
-    """``value`` times the user's output multiplier, kept in -1..1."""
+    # value times the user's output multiplier, kept in -1..1
     try:
         scaled = float(value) * float(scale)
     except (TypeError, ValueError):
@@ -109,7 +84,7 @@ class EyeProcessor(NextProcessingMixin):
         self.image_queue_outgoing = image_queue_outgoing
         self.cancellation_event = cancellation_event
         self.capture_event = capture_event
-        # When True, camera feeds roi_queue only; GUI paces capture_event, do not signal from this thread.
+        # When True, camera feeds roi_queue only; GUI paces capture_event, do not signal from this thread
         self.suppress_auto_capture_signal = False
         self.eye_id = eye_id
         self.baseconfig = baseconfig
@@ -125,20 +100,16 @@ class EyeProcessor(NextProcessingMixin):
         self.current_frame_number = None
         self.current_fps = None
         self.current_capture_ts: float | None = None
-        # Tracking-output metrics. Both are time-windowed (last N seconds) so
-        # the readout is stable and matches what the eye can perceive, not a
-        # noisy single-frame number. output_fps = iterations / window; latency
-        # = mean of per-frame (tracking_done_ts - capture_push_ts).
+        # Tracking-output metrics
         self._metrics_window_s: float = 3.0
         self._tracking_tick_times: deque = deque()
-        # Each entry: (sample_time, latency_ms_for_that_frame).
+        # Each entry: (sample_time, latency_ms_for_that_frame)
         self._tracking_latency_samples: deque = deque()
         self.output_fps: float = 0.0
         self.output_latency_ms: float = 0.0
         self.threshold_image = None
         self.thresh = None
-        # Calibration Values
-        # Keep large in order to recenter correctly
+        # Calibration Values Keep large in order to recenter correctly
         self.calibration_start_time = None
         self.calibration_3d_frame_counter = None
         self.should_print_calibration_warning = True
@@ -147,37 +118,15 @@ class EyeProcessor(NextProcessingMixin):
         self.xmin = 69420
         self.ymax = -69420
         self.ymin = 69420
-        # Time-based, not a frame count: frame counts skew with capture rate.
+        # Time-based, not a frame count: frame counts skew with capture rate
         self._recenter_delay_s = 0.2
         self._recenter_armed_at = None  # perf_counter when recenter was requested
         self._recenter_id = 0  # calibration_state.var.recenter_id it was requested as
-        # NEXT-model recenter: a fixed, in-memory gaze offset applied to the
-        # calibrated NEXT output so the recenter button can zero it without a
-        # calibration and without persisting anything to disk. A new Smart Calib
-        # drops it (next_processing._next_recenter).
+        # NEXT-model recenter: a fixed, in-memory gaze offset applied to the calibrated NEXT output
         self._next_recenter_offset_x = 0.0
         self._next_recenter_offset_y = 0.0
         self._next_recenter_armed_at = None  # perf_counter when NEXT recenter was requested
-        # NEXT Smart Calibration state.
-        #   _next_smartcal_trace: every frame of a Smart Calib or range check
-        #     run as (monotonic time, raw_gaze_x, raw_gaze_y, raw_lid,
-        #     raw_brow), or None when none runs (see gaze_capture).
-        #   _next_smartcal_samples: {dot -> [(raw_gaze_x, raw_gaze_y, raw_lid,
-        #     raw_brow), ...]}, the frames that captured each dot. Gaze is
-        #     medianed per dot; lid/brow are pooled across all dots (the face
-        #     is neutral for the whole sequence).
-        #   _next_smartcal_unrested: the dots of the last run captured from
-        #     a gaze that did not rest on them (next_smartcal.unrested_dots).
-        #   _next_smartcal_lid_neutral / _brow_neutral: the captured resting
-        #     readings those two channels are re-anchored against, or None.
-        #   _next_smartcal_w / _b: the fitted gaze transform (loaded from
-        #     config) applied to the raw model gaze each frame, or None.
-        #   _next_smartcal_warp: the space that fit lives in ("angle" = true
-        #     gaze angle, what Smart Calib fits now; None / "atanh" = legacy
-        #     affines onto output gaze from older builds). See next_smartcal.
-        # The lid/brow anchors and the gaze fit are the calibration in effect:
-        # loaded from config here, and turned off by the first NEXT frame when
-        # they were made on another model (next_processing._next_bind_smartcal).
+        # NEXT Smart Calibration state
         self._next_smartcal_samples = {}
         self._next_smartcal_unrested = []
         self._next_smartcal_trace = None
@@ -188,14 +137,11 @@ class EyeProcessor(NextProcessingMixin):
             list(self.config.next_smartcal_b) if getattr(self.config, "next_smartcal_b", None) is not None else None
         )
         self._next_smartcal_warp = getattr(self.config, "next_smartcal_warp", None)
-        # Which kind of model gaze the fit was made on (None = overlay positions).
+        # Which kind of model gaze the fit was made on (None = overlay positions)
         self._next_smartcal_gaze_space = getattr(self.config, "next_smartcal_gaze_space", None)
         self._next_smartcal_lid_neutral = getattr(self.config, "next_smartcal_lid_neutral", None)
         self._next_smartcal_brow_neutral = getattr(self.config, "next_smartcal_brow_neutral", None)
-        # Validate transforms persisted by older builds (which saved fits with
-        # no sanity checks): a degenerate transform pins the clipped gaze output
-        # to the corners, which reads as "tracking completely broken". Ignore
-        # and clear such transforms instead of applying them.
+        # Validate transforms persisted by older builds
         if self._next_smartcal_w is not None and not next_smartcal_transform_is_sane(
             self._next_smartcal_w, self._next_smartcal_b, self._next_smartcal_warp
         ):
@@ -219,8 +165,7 @@ class EyeProcessor(NextProcessingMixin):
         self.daddy_runner = None
         self.leap_runner = None
         self.next_runner = None
-        # None until the first NEXT frame picks mono or stereo; only used to
-        # log the transitions.
+        # None until the first NEXT frame picks mono or stereo; only used to log the transitions
         self._next_stereo_engaged: bool | None = None
         self.current_raw_frame: np.ndarray | None = None
         self.next_eyebrow: float = float("nan")
@@ -231,16 +176,13 @@ class EyeProcessor(NextProcessingMixin):
         self._last_tracking_pull_mono: float = 0.0
         self.out_y = 0.0
         self.out_x = 0.0
-        # Calibrated but unfiltered gaze for foveated rendering (EyeInfo.dfr_x);
-        # None until a tracker has produced one.
+        # Calibrated but unfiltered gaze for foveated rendering (EyeInfo.dfr_x); None until a tracker has produced one
         self.dfr_x: float | None = None
         self.dfr_y: float | None = None
         self.rawx = 0.0
         self.rawy = 0.0
         self.eyeopen = 0.9
-        # Preview output is for the GUI only; throttle to 60 Hz so trackers
-        # running >60 fps don't waste cycles on cv2.resize / concatenate /
-        # queue churn that the user can never see.
+        # Preview output is for the GUI only
         self._preview_min_interval_s = 1.0 / 60.0
         self._preview_last_emit_ts = 0.0
         self.radius = 10
@@ -258,7 +200,7 @@ class EyeProcessor(NextProcessingMixin):
         self.ahsf_runner = None
         self.cal = CalibrationEllipse()
         self.squeeze = 0.0
-        # Built on first use: AHSF pulls in numba (~0.5 s, ~36 MB) at import.
+        # Built on first use: AHSF pulls in numba (~0.5 s, ~36 MB) at import
         self.ahsf_detector = None
 
         try:
@@ -273,7 +215,7 @@ class EyeProcessor(NextProcessingMixin):
         self._crop_geom_cache_key = None
         self._crop_matrix = None
         self._crop_fits_in_bounds = None
-        # Built in run(); pre-set so ALGOSELECT can run safely before then.
+        # Built in run(); pre-set so ALGOSELECT can run safely before then
         self._algorithm_slots: list = [None] * 8
 
     def _needs_gray_clean_copy(self) -> bool:
@@ -281,8 +223,7 @@ class EyeProcessor(NextProcessingMixin):
         return bool(s.gui_LEAP or s.gui_AHRAC or s.gui_RANSAC3D)
 
     def _classical_tracker_selected(self) -> bool:
-        """Any tracker that reads the gray working images. The GUI selects one
-        tracker, but a hand-edited config can enable several."""
+        # Any tracker that reads the gray working images
         s = self.settings
         return bool(s.gui_AHRAC or s.gui_DADDY or s.gui_LEAP or s.gui_RANSAC3D)
 
@@ -300,9 +241,7 @@ class EyeProcessor(NextProcessingMixin):
 
         if self.current_capture_ts is not None:
             latency_ms = (now - self.current_capture_ts) * 1000.0
-            # Guard against absurd values from clock anomalies / first frame
-            # after a long stall; keep them out of the moving average so the
-            # readout isn't anchored to an outlier for the rest of the window.
+            # Guard against absurd values from clock anomalies / first frame after a long stall
             if 0.0 <= latency_ms < 10_000.0:
                 self._tracking_latency_samples.append((now, latency_ms))
             while self._tracking_latency_samples and self._tracking_latency_samples[0][0] < cutoff:
@@ -316,9 +255,7 @@ class EyeProcessor(NextProcessingMixin):
         if self.image_queue_outgoing.qsize() > 0:
             return
 
-        # Throttle preview emit to ~60 Hz independent of tracking rate. Two
-        # cv2.resize calls + concatenate + queue put on a 120 fps tracker
-        # was costing measurable time for a UI that can't render that fast.
+        # Throttle preview emit to ~60 Hz independent of tracking rate
         now = time.perf_counter()
         if now - self._preview_last_emit_ts < self._preview_min_interval_s:
             self.previous_image = self.current_image
@@ -328,17 +265,12 @@ class EyeProcessor(NextProcessingMixin):
 
         preview_image = self.current_image_gray
         if self._next_active and self.current_raw_frame is not None:
-            # NEXT bypasses the classical ROI but honours the camera rotation
-            # (eye_frame). Show its visualizer that same input instead of the
-            # cropped working image of the classical algorithms. The saved ROI is
-            # left alone: selecting a non-NEXT tracker again restores its view.
+            # NEXT bypasses the classical ROI but honours the camera rotation (eye_frame)
             preview_frame = self._next_preview_frame()
             preview_image = cv2.resize(
                 cv2.cvtColor(preview_frame, cv2.COLOR_BGR2GRAY), (150, 150), interpolation=cv2.INTER_AREA
             )
-            # NEXT has no threshold image. Its old threshold panel was merely a
-            # copy of the cropped working image, so keep both panels consistent
-            # with the model input while NEXT is active.
+            # NEXT has no threshold image
             threshold_image = preview_image
         else:
             preview_image = cv2.resize(preview_image, (150, 150), interpolation=cv2.INTER_AREA)
@@ -357,9 +289,8 @@ class EyeProcessor(NextProcessingMixin):
         self.previous_rotation = self.config.rotation_angle
 
     def _maybe_apply_bigscreen_default_crop(self) -> None:
-        """On the very first frame in bigscreen mode, default the ROI to this eye's half of the frame."""
-        # NEXT splits the raw Bigscreen frame itself and must not overwrite the
-        # crop saved for whichever classical tracker the user returns to.
+        # On the very first frame in bigscreen mode, default the ROI to this eye's half of the frame
+        # NEXT splits the raw Bigscreen frame itself
         if self._next_active or self.settings.gui_setup_mode != "bigscreen":
             return
         if self.config.bigscreen_auto_crop_frame is not None:
@@ -397,9 +328,7 @@ class EyeProcessor(NextProcessingMixin):
         img_h, img_w = self.current_image.shape[:2]
 
         try:
-            # Apply rotation to cropped area. For any rotation area outside of the bounds of the image,
-            # fill with avg color + 10.
-            # fill with white (self.current_image_white) and average in-bounds color (self.current_image).
+            # Apply rotation to cropped area
             normalized_rotation = float(self.config.rotation_angle) % 360.0
             no_rotation = normalized_rotation < 1e-6 or 360.0 - normalized_rotation < 1e-6
             integer_roi = all(float(v).is_integer() for v in (roi_x, roi_y, roi_w, roi_h))
@@ -453,7 +382,7 @@ class EyeProcessor(NextProcessingMixin):
                 self.current_image = self.current_image_white
                 return True
 
-            # image does not fit in bounds, so warp, calculate average color of covered pixels, and apply that to the outside region.
+            # image does not fit in bounds, so warp, calculate average color of covered pixels
 
             # warp image with alpha (use fresh BGR frame; do not mutate the alpha-warp input across calls)
             bgra = cv2.cvtColor(self.current_image, cv2.COLOR_BGR2BGRA)
@@ -488,11 +417,8 @@ class EyeProcessor(NextProcessingMixin):
             logger.debug("RGBA border blend failed: %s", e)
 
     def _ensure_pupil_axes_for_dilation(self) -> None:
-        """EBPD expects ellipse axes in pixels; RANSAC3D sets pupil_width/height, other trackers only set radius."""
-        # Only trust stored axes when this frame's tracker measured them
-        # (RANSAC3D / AHRAC). Otherwise they are left over from an
-        # earlier frame or tracker and would freeze the dilation input, so
-        # re-derive them from the current radius every frame.
+        # EBPD expects ellipse axes in pixels; RANSAC3D sets pupil_width/height, other trackers only set radius
+        # Only trust stored axes when this frame's tracker measured them (RANSAC3D / AHRAC)
         if (
             self.current_algorithm in (EyeInfoOrigin.RANSAC, EyeInfoOrigin.HSRAC)
             and self.pupil_width > 1e-3
@@ -527,26 +453,21 @@ class EyeProcessor(NextProcessingMixin):
             pass
 
     def _dilation_filter_samples(self) -> int:
-        """Pupil dilation filter window in frames: the calibration duration
-        (seconds) at the current capture FPS, so the window tracks the actual
-        frame rate. 60 fps until the first capture has set ``current_fps``."""
+        # Pupil dilation filter window in frames: the calibration duration at the current capture FPS
         fps = self.current_fps if self.current_fps and self.current_fps > 0 else 60.0
         seconds = max(1.0, float(self.settings.calibration_duration))
         return max(30, int(round(seconds * float(fps))))
 
     @property
     def _next_active(self) -> bool:
-        """True when NEXT is the tracker (mono or stereo: NEXTM picks per frame).
-        It produces its own gaze/eyelid/squeeze/eyebrow end-to-end, so the
-        NEXT-lid estimator for the classical trackers is bypassed. gui_NEXT_BSB is the retired stereo tracker flag, kept here so
-        an unmigrated config still reads as NEXT."""
+        # True when NEXT is the tracker (mono or stereo: NEXTM picks per frame)
         return bool(self.settings.gui_NEXT or self.settings.gui_NEXT_BSB)
 
     def UPDATE(self):
         self.current_algo = self.current_algorithm
         next_frame = self._next_active or self.current_image_gray is _NEXT_GRAY_PLACEHOLDER
 
-        # Eyelid for DADDY / AHRAC / RANSAC 3D, which only track the pupil.
+        # Eyelid for DADDY / AHRAC / RANSAC 3D, which only track the pupil
         if not next_frame and self._next_lid_wanted():
             self._next_lid_update()
 
@@ -558,19 +479,14 @@ class EyeProcessor(NextProcessingMixin):
 
         blink_vec = min(abs(self.eyeopen - self.past_blink), 1)  # clamp to 1
 
-        # Hold Y through a blink for the pupil trackers, whose Y jumps when the
-        # lid covers the pupil. NEXT is trained to keep gaze through blinks
-        # (blinkdot frames supervise it), and its lid output is the fastest
-        # filtered channel, so a brow raise or squint (lid moves >= 0.18 in a
-        # frame) froze vertical gaze to a 100-frame average instead.
+        # Hold Y through a blink for the pupil trackers, whose Y jumps when the lid covers the pupil
         if blink_vec >= 0.18 and not self._next_active:
             # self.out_x = sum(self.prev_x_list) / len(self.prev_x_list)
             self.out_y = sum(self.prev_y_list) / len(self.prev_y_list)
 
         model_pupil = self.next_pupil if self._next_active else None
         if model_pupil is not None:
-            # NEXT's pupil head (ETVR exports) measures dilation directly from
-            # the eye image, already smoothed and held through blinks.
+            # NEXT's pupil head measures dilation directly from the eye image
             self.pupil_dilation = model_pupil
         elif self.settings.gui_pupil_dilation:
             self._ensure_pupil_axes_for_dilation()
@@ -591,7 +507,7 @@ class EyeProcessor(NextProcessingMixin):
         self.prev_y = self.out_y
 
         _brow = self._current_eyebrow()
-        # User gaze multipliers (Advanced). dfr_x / dfr_y stay unscaled.
+        # User gaze multipliers (Advanced). dfr_x / dfr_y stay unscaled
         out_x = _scale_gaze(self.out_x, self.settings.gui_gaze_scale_x)
         out_y = _scale_gaze(self.out_y, self.settings.gui_gaze_scale_y)
         self.output_images_and_update(
@@ -628,7 +544,7 @@ class EyeProcessor(NextProcessingMixin):
             ),
         )
         self._enqueue_osc_message(osc_message)
-        # TODO: Remove this reset after callers handle 0.0 openness explicitly.
+        # TODO: Remove this reset after callers handle 0.0 openness explicitly
         self.eyeopen = 0.8
 
     def LEAPM(self):
@@ -647,14 +563,12 @@ class EyeProcessor(NextProcessingMixin):
         )
         self.current_algorithm = EyeInfoOrigin.LEAP
         if eyeopen is None:
-            # No LEAP result yet (only before the very first inference): keep
-            # the previous gaze and the neutral default lid instead of
-            # reporting a fake blink and a corner gaze through cal_osc(0, 0).
+            # No LEAP result yet: keep the previous gaze and the neutral default lid
             self.thresh = self.current_image_gray
             return
         self.rawx, self.rawy = leap_x, leap_y
-        # Publish raw lid (pre-remap) so the settings UI visualizer can show
-        # where the user's eye currently sits relative to the close/widen markers.
+        # Publish raw lid so the settings UI visualizer can show where the user's eye currently sits relative to the
+        # close/widen markers
         _set_runtime_value(f"raw_lid_{int(self.eye_id)}", float(eyeopen))
         close_t, wide_t = leap_lid_thresholds_for_eye(self.settings, self.eye_id)
         self.eyeopen = remap_leap_lid_openness(eyeopen, close_t, wide_t)
@@ -703,12 +617,7 @@ class EyeProcessor(NextProcessingMixin):
         self.current_algorithm = EyeInfoOrigin.RANSAC
 
     def ALGOSELECT(self):
-        # Replaces an 8-way if/elif chain. Semantics preserved:
-        # - Run the algorithm at slot self.failed (skipping None slots).
-        # - The algorithm signals failure by incrementing self.failed, which
-        #   causes the next non-None slot to run as a same-frame fallback.
-        # - Success leaves self.failed unchanged (or sets it to 0).
-        # - After walking past the last slot, wrap to 0.
+        # Replaces an 8-way if/elif chain
         slots = self._algorithm_slots
         n = len(slots)
         for _ in range(n):
@@ -721,10 +630,10 @@ class EyeProcessor(NextProcessingMixin):
             prev_failed = self.failed
             algo()
             if self.failed == prev_failed:
-                # Algorithm did not advance: treat as success and stop.
+                # Algorithm did not advance: treat as success and stop
                 return
-            # Algorithm advanced self.failed (failure): loop and try next slot.
-        # Walked past the end without success: reset for next frame.
+            # Algorithm advanced self.failed (failure): loop and try next slot
+        # Walked past the end without success: reset for next frame
         self.failed = 0
 
     def _ahsf(self):
@@ -735,9 +644,7 @@ class EyeProcessor(NextProcessingMixin):
         return self.ahsf_detector
 
     def _rebuild_algorithm_slots(self) -> None:
-        """Rebuild _algorithm_slots from current settings. Called whenever the
-        tracker settings change so algo changes take effect immediately without a thread restart. Runner
-        objects lazy-init on first use and are freed when their algo is disabled."""
+        # Rebuild _algorithm_slots from current settings
         algorithm_slots: list = [None] * 8
         enabled_algorithms = []
 
@@ -754,19 +661,14 @@ class EyeProcessor(NextProcessingMixin):
             if self.daddy_runner is not None:
                 self.daddy_runner = None
 
-        # NEXT uses native single/dual-eye Hybrid for ETVR, BSB and PSVR, and
-        # separate mono/stereo builds for legacy variants. gui_NEXT_BSB is the
-        # retired "NEXT BSB (stereo)" tracker; configs that still carry it are
-        # migrated on load, and it's honored here so a stale flag can never
-        # leave the user with no tracker at all.
+        # NEXT uses native single/dual-eye Hybrid for ETVR, BSB and PSVR
         next_tracks = bool(self.settings.gui_NEXT or self.settings.gui_NEXT_BSB)
         if next_tracks or self._next_lid_wanted():
             variant = variant_from_settings(self.settings)
             use_gpu = bool(self.settings.gui_use_gpu)
             coord = get_stereo_coordinator(variant, use_gpu)
             if coord is not None and coord.supports_single_eye:
-                # Both eye threads share this session, including in mono mode.
-                # Avoid also allocating two unused per-eye model sessions.
+                # Both eye threads share this session, including in mono mode
                 self.next_runner = None
             else:
                 if self.next_runner is not None and (
@@ -821,8 +723,7 @@ class EyeProcessor(NextProcessingMixin):
         return any(slot is not None and slot != self.NEXTM for slot in self._algorithm_slots)
 
     def _current_eyebrow(self) -> float:
-        """Eyebrow value for EyeInfo. Only NEXT tracks eyebrows: NaN (no value)
-        under the classical trackers."""
+        # Eyebrow value for EyeInfo
         return self.next_eyebrow if self._next_active else float("nan")
 
     def run(self):
@@ -845,7 +746,7 @@ class EyeProcessor(NextProcessingMixin):
                 return
 
             if not self._next_active and (self.config.roi_window_w <= 0 or self.config.roi_window_h <= 0):
-                # At this point, we're waiting for the user to set up the ROI window in the GUI.
+                # At this point, we're waiting for the user to set up the ROI window in the GUI
                 if self.cancellation_event.wait(0.1):
                     return
                 continue
@@ -872,7 +773,7 @@ class EyeProcessor(NextProcessingMixin):
                     self.current_capture_ts,
                 ) = self.capture_queue_incoming.get(block=True, timeout=0.1)
 
-                # [Limiter lag fix] We simply drain the queue to ensure we're processing the latest frame.
+                # [Limiter lag fix] We simply drain the queue to ensure we're processing the latest frame
                 try:
                     while True:
                         (
@@ -899,7 +800,7 @@ class EyeProcessor(NextProcessingMixin):
                 elapsed = now - self._last_tracking_pull_mono
                 if elapsed < min_interval:
                     time.sleep(min_interval - elapsed)
-                    # We slept, which means a fresher frame might have arrived. Drain the queue again.
+                    # We slept, which means a fresher frame might have arrived
                     try:
                         while True:
                             (
@@ -912,8 +813,7 @@ class EyeProcessor(NextProcessingMixin):
                         pass
             self._last_tracking_pull_mono = time.perf_counter()
 
-            # One bad frame (or a model error such as a GPU device reset) must not end
-            # the thread: the UI would keep showing "tracking" on a frozen gaze.
+            # One bad frame must not end the thread: the UI would keep showing "tracking" on a frozen gaze
             try:
                 raw_frame = self.current_image
                 self.current_raw_frame = raw_frame
@@ -921,18 +821,13 @@ class EyeProcessor(NextProcessingMixin):
                 self._maybe_apply_bigscreen_default_crop()
 
                 if self._next_active:
-                    # NEXT takes the whole camera frame: the classical ROI stays in
-                    # config but is not applied. NEXTM turns the frame upright by the
-                    # camera rotation itself (eye_frame).
+                    # NEXT takes the whole camera frame: the classical ROI stays in config but is not applied
                     self.current_image_white = self.current_image
                 elif not self.capture_crop_rotate_image():
                     continue
 
                 if self._next_active and not self._classical_tracker_selected():
-                    # NEXT works on the colour frame and the preview converts its
-                    # own, so the full-frame gray conversion and copies were never
-                    # read. NEXTM still hands current_image_gray on as thresh
-                    # (unused for NEXT), hence a 1x1 stand-in rather than None.
+                    # NEXT works on the colour frame and the preview converts its own
                     self.current_image_gray = _NEXT_GRAY_PLACEHOLDER
                     self.current_image_gray_clean = _NEXT_GRAY_PLACEHOLDER
                 else:

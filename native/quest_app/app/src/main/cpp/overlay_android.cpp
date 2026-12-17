@@ -1,10 +1,4 @@
-// Android (Quest) entry point of the calibration overlay: what the desktop
-// main.cpp does, for a NativeActivity. The app's TrackerService drives it over
-// the same loopback UDP protocol the PC app uses (modes.cpp) and reads the
-// resolved gaze range from the same log line.
-//
-// Intent extra "args" (String[]): the desktop command line, e.g.
-//   interactive --coverage=0.9 --max-deg=40 --max-deg-up=20 --max-deg-down=40 --lang=en
+// Android entry point of the calibration overlay
 
 #include <android/log.h>
 #include <android_native_app_glue.h>
@@ -41,7 +35,7 @@ namespace {
 
 android_app* g_app = nullptr;
 
-// stdout -> logcat and <files>/eyetrackvr_overlay.log, flushed per line.
+// stdout -> logcat and <files>/eyetrackvr_overlay.log, flushed per line
 class LogBuf : public std::streambuf {
 public:
     explicit LogBuf(const std::string& path) : file_(path, std::ios::out | std::ios::trunc) {}
@@ -101,7 +95,7 @@ bool init_loader(android_app* app) {
     return XR_SUCCEEDED(r);
 }
 
-// Android lifecycle and input. Returns false once the activity is going away.
+// Android lifecycle and input
 bool pump(android_app* app) {
     int events = 0;
     android_poll_source* source = nullptr;
@@ -131,7 +125,7 @@ int run(android_app* app, const std::vector<std::string>& args, const std::strin
         fov.max_deg_up = flag(arg, "max-deg-up", fov.max_deg_up, 0.0f, 89.9f);
         fov.max_deg_down = flag(arg, "max-deg-down", fov.max_deg_down, 0.0f, 89.9f);
     }
-    std::cout << "EyeTrackVR Calibration Overlay " << cfg::VERSION << " — " << mode_name << " (Android)\n";
+    std::cout << "EyeTrackVR Calibration Overlay " << cfg::VERSION << ", " << mode_name << " (Android)\n";
     std::cout << "[INFO] Language: " << i18n::set_language(lang) << "\n";
 
     UdpNet net;
@@ -178,8 +172,7 @@ int run(android_app* app, const std::vector<std::string>& args, const std::strin
 
 }  // namespace
 
-// xr_app.cpp's xrCreateInstance (see CMakeLists.txt): the same call with the
-// Android activity chained in, as XR_KHR_android_create_instance requires.
+// xr_app.cpp's xrCreateInstance: the same call with the Android activity chained in
 extern "C" XRAPI_ATTR XrResult XRAPI_CALL etvr_create_instance(const XrInstanceCreateInfo* create_info,
                                                               XrInstance* instance) {
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
@@ -208,7 +201,7 @@ void android_main(android_app* app) {
     const int code = run(app, intent_args(app, env), files);
     if (code != 0) std::cout << "[ERROR] The calibration scene could not start\n";
 
-    // Back to the panel that started the calibration.
+    // Back to the panel that started the calibration
     ANativeActivity_finish(app->activity);
     while (pump(app)) usleep(10000);
     std::cout.flush();

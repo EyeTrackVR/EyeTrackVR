@@ -10,13 +10,7 @@ const val LEFT = 0
 const val RIGHT = 1
 val SIDE_NAMES = arrayOf("left", "right")
 
-/**
- * One camera picture. [luma] starts with width*height brightness bytes; for a
- * UVC camera it is the whole NV21 buffer, for a camera that sends JPEG the
- * decoded picture. A JPEG is only decoded when something looks at the picture
- * (the tracker, the cameras page): streaming to the PC sends it as it came.
- * A JPEG that cannot be decoded has no size and no brightness.
- */
+// One camera picture. [luma] starts with width*height brightness bytes
 class Frame(
     pixels: ByteArray?,
     pixelsWidth: Int,
@@ -35,7 +29,7 @@ class Frame(
     val height: Int get() = picture.height
     private var gray = false
 
-    /** A camera's own JPEG, decoded on first use. */
+    // A camera's own JPEG, decoded on first use
     constructor(jpeg: ByteArray, timeNs: Long) : this(null, 0, 0, timeNs, false, jpeg)
 
     private fun decode(): Picture? {
@@ -54,12 +48,7 @@ class Frame(
         return Picture(luma, w, h)
     }
 
-    /**
-     * The picture as JPEG: the tracker's own bytes when it sent JPEG, else
-     * encoded now. The cameras are infrared, so the colour planes are levelled
-     * first: they then cost a byte or so per 16x16 block instead of carrying
-     * the camera's colour noise.
-     */
+    // The picture as JPEG: the tracker's own bytes when it sent JPEG, else encoded now
     @Synchronized
     override fun jpeg(quality: Int): ByteArray? {
         ownJpeg?.let { return it }
@@ -74,7 +63,7 @@ class Frame(
     }
 }
 
-/** The newest frame of each eye, with a counter so readers can wait for the next one. */
+// The newest frame of each eye, with a counter so readers can wait for the next one
 class FrameHub : StreamFrames {
     private val lock = Object()
     private val frames = arrayOfNulls<Frame>(2)
@@ -110,26 +99,20 @@ class FrameHub : StreamFrames {
 
     override fun count(side: Int): Long = synchronized(lock) { counts[side] }
 
-    /** Frames per second of [side]; 0 once its camera has gone quiet. */
+    // Frames per second of [side]; 0 once its camera has gone quiet
     fun fps(side: Int): Float = synchronized(lock) {
         val frame = frames[side] ?: return 0f
         if (System.nanoTime() - frame.timeNs > 1_000_000_000L) 0f else rates[side]
     }
 
-    /** Blocks until either eye has a new frame, or the timeout passes. Returns the new total. */
+    // Blocks until either eye has a new frame, or the timeout passes
     override fun awaitAny(after: Long, timeoutMs: Long): Long = synchronized(lock) {
         if (counts[0] + counts[1] == after) lock.wait(timeoutMs)
         counts[0] + counts[1]
     }
 }
 
-/**
- * A camera picture squashed to a size x size square the way the desktop app
- * feeds NEXT: cv2.resize(..., INTER_AREA) (every source pixel weighted by how
- * much of it falls in the target pixel, rounded to a whole brightness level),
- * then turned by the camera rotation in quarter turns counter-clockwise.
- * One per user: it keeps its buffers.
- */
+// A camera picture squashed to a size x size square the way the desktop app feeds NEXT: cv2.resize
 class AreaResizer(val size: Int) {
     private class Table(val start: IntArray, val index: IntArray, val weight: FloatArray)
 
@@ -140,7 +123,7 @@ class AreaResizer(val size: Int) {
     private var rows = FloatArray(0)
     private val square = FloatArray(size * size)
 
-    /** OpenCV's computeResizeAreaTab. */
+    // OpenCV's computeResizeAreaTab
     private fun table(source: Int): Table {
         val scale = source.toDouble() / size
         val start = IntArray(size + 1)
@@ -169,7 +152,7 @@ class AreaResizer(val size: Int) {
         return Table(start, index.toIntArray(), weight.toFloatArray())
     }
 
-    /** [luma] holds width*height brightness bytes; [out] gets size*size values 0..255. */
+    // [luma] holds width*height brightness bytes; [out] gets size*size values 0..255
     fun resize(luma: ByteArray, width: Int, height: Int, rotation: Int, out: FloatArray) {
         if (width % size == 0 && height % size == 0) {
             whole(luma, width, height)
@@ -185,7 +168,7 @@ class AreaResizer(val size: Int) {
         }
     }
 
-    /** A whole number of source pixels per cell: OpenCV sums them as integers (ResizeAreaFast). */
+    // A whole number of source pixels per cell: OpenCV sums them as integers (ResizeAreaFast)
     private fun whole(luma: ByteArray, width: Int, height: Int) {
         val fx = width / size
         val fy = height / size
@@ -197,7 +180,7 @@ class AreaResizer(val size: Int) {
                     val row = (y * fy + j) * width + x * fx
                     for (i in 0 until fx) sum += luma[row + i].toInt() and 0xFF
                 }
-                // Halving rounds a half up; every other ratio rounds it to even.
+                // Halving rounds a half up; every other ratio rounds it to even
                 square[y * size + x] =
                     if (fx == 2 && fy == 2) ((sum + 2) shr 2).toFloat() else Math.rint((sum * scale).toDouble()).toFloat()
             }
@@ -233,7 +216,7 @@ class AreaResizer(val size: Int) {
         }
     }
 
-    /** A frame without a picture (a JPEG that would not decode) comes out black. */
+    // A frame without a picture (a JPEG that would not decode) comes out black
     fun resize(frame: Frame, rotation: Int, out: FloatArray) {
         if (frame.width <= 0 || frame.height <= 0) {
             out.fill(0f, 0, size * size)

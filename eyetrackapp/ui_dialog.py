@@ -1,12 +1,4 @@
-"""Small themed message and yes/no dialogs, in place of tkinter.messagebox.
-
-The native alerts tkinter.messagebox shows crash the app on macOS: OpenCV bundles
-SDL2, which loads Apple's GameController UI framework, and that framework traps
-while releasing the alert after it closes. These dialogs are plain Tk windows in
-the app's own theme instead, so they also match the rest of the app.
-
-Each call blocks until the dialog closes (like messagebox) and returns the answer.
-"""
+# Small themed message and yes/no dialogs, in place of tkinter.messagebox
 
 from __future__ import annotations
 
@@ -22,18 +14,13 @@ WRAP = 380
 
 
 def ask_yes_no(parent, title: str, message: str, destructive: bool = False) -> bool:
-    """Yes (True) or No (False); closing the window or Escape is No. ``destructive``
-    makes No the default (Return) and leaves Yes unhighlighted, so a stray Return
-    never deletes or resets anything."""
+    # Yes or No; closing the window or Escape is No. destructive makes No the default and leaves Yes unhighlighted
     buttons = ((tr("dialog.no"), False), (tr("dialog.yes"), True))
     return bool(_show(parent, title, message, buttons, default=0 if destructive else 1))
 
 
 def ask_confirm(parent, title: str, heading: str, message: str, confirm: str) -> bool:
-    """A question about something that cannot be undone: a warning icon, the
-    question as a heading, what happens underneath it, and Cancel beside a button
-    named after the action (``confirm``, in the danger colour). Cancel is the
-    default, so Return, Escape and closing the window all answer False."""
+    # A question about something that cannot be undone
     buttons = ((tr("dialog.cancel"), False), (confirm, True))
     return bool(_show(parent, title, message, buttons, default=0, heading=heading))
 
@@ -42,16 +29,13 @@ def show_info(parent, title: str, message: str) -> None:
     _show(parent, title, message, ((tr("dialog.ok"), True),))
 
 
-# A warning or an error reads the same: the message says what happened.
+# A warning or an error reads the same: the message says what happened
 show_warning = show_info
 show_error = show_info
 
 
 def _show(parent, title: str, message: str, buttons, default: int = -1, heading: str = "") -> object:
-    """``buttons``: (label, value) pairs, left to right. ``default`` (an index; the
-    last by default) is highlighted and answers Return; the first is what Escape or
-    closing the window answer. ``heading`` makes it a warning (ask_confirm): an
-    icon, the heading over a quieter message, and the True button in the danger colour."""
+    # buttons: pairs, left to right. default is highlighted and answers Return
     default = default % len(buttons)
     master = _master(parent)
     window = tk.Toplevel(master)
@@ -82,7 +66,7 @@ def _show(parent, title: str, message: str, buttons, default: int = -1, heading:
         if heading and value is True:
             style = "Danger.TButton"
         else:
-            # Only a safe default stands out; a destructive question's No stays plain.
+            # Only a safe default stands out; a destructive question's No stays plain
             style = "Accent.TButton" if is_default and value is not False else "TButton"
         button = ttk.Button(row, text=label, command=lambda v=value: answer(v), style=style)
         button.pack(side="left", padx=(0 if index == 0 else 8, 0))
@@ -90,8 +74,7 @@ def _show(parent, title: str, message: str, buttons, default: int = -1, heading:
             focus = button
     window.protocol("WM_DELETE_WINDOW", lambda: answer(buttons[0][1]))
     window.bind("<Escape>", lambda _e: answer(buttons[0][1]))
-    # Return answers the default. Kept on the window too, so it can be checked
-    # without relying on how each platform delivers a simulated key press.
+    # Return answers the default
     window.answer_default = lambda: answer(buttons[default][1])
     window.bind("<Return>", lambda _e: window.answer_default())
 
@@ -118,7 +101,7 @@ def _show(parent, title: str, message: str, buttons, default: int = -1, heading:
 
 
 def _warning_body(window, heading: str, message: str):
-    """The warning layout: icon, heading and message, then the button row."""
+    # The warning layout: icon, heading and message, then the button row
     colour = ui_theme.color
     scale = max(1.0, window.winfo_fpixels("1i") / 96)  # the app sets Tk's scaling from the display
 
@@ -160,7 +143,7 @@ def _master(parent):
 
 
 def _place(window, master) -> None:
-    """Centred over the window it belongs to, kept on screen."""
+    # Centred over the window it belongs to, kept on screen
     window.update_idletasks()
     width, height = window.winfo_reqwidth(), window.winfo_reqheight()
     top = master.winfo_toplevel()

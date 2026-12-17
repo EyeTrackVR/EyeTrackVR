@@ -1,7 +1,3 @@
-"""NEXT on the eye processor (next_processing): which model pass feeds each
-eye and in which gaze mode, the frame it submits, gaze units and Smart Calib
-fits, Y flips, lid/brow calibration, recenter and the squint hold."""
-
 import math
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -17,15 +13,11 @@ from next_processing import NextProcessingMixin
 from next_stereo_model import SharedPass
 from tests.next_stubs import next_processor
 
-# Esotropia-like right eye: points 0.2 further toward +x than the left.
 DEVIATION = np.array([0.2, 0.0])
 
 
 def _image(seed=1):
     return np.random.default_rng(seed).integers(0, 256, (64, 80, 3), dtype=np.uint8)
-
-
-# ── which pass feeds the eye ─────────────────────────────────────────────────
 
 
 def _routing_processor(eye, mode=GAZE_MODE_FUSED, dominant="left", setup="standard", rotation=0):
@@ -98,7 +90,6 @@ def test_processor_uses_hybrid_without_an_active_peer(monkeypatch, eye, hybrid_a
         mid = expected.shape[1] // 2
         expected = expected[:, :mid] if eye == EyeId.LEFT else expected[:, mid:]
     if rotation:
-        # This eye's half first, then turned upright (counter-clockwise, like the classical trackers).
         expected = cv2.rotate(expected, cv2.ROTATE_90_COUNTERCLOCKWISE)
     assert submitted_eye == eye
     assert submitted_ts == 1000.0
@@ -138,7 +129,7 @@ def test_a_new_rotation_restarts_the_next_frame_history(monkeypatch):
     processor.NEXTM()
     coord.reset_eye.assert_called_once_with(EyeId.LEFT)
     processor.next_runner.reset_history.assert_called_once()
-    assert coord.submit.call_args.args[1].shape[:2] == (80, 64)  # turned a quarter
+    assert coord.submit.call_args.args[1].shape[:2] == (80, 64)
     processor.NEXTM()
     coord.reset_eye.assert_called_once()
 
@@ -189,7 +180,6 @@ def test_per_eye_modes_route_the_monocular_gaze(monkeypatch, mode, dominant, eye
 
 
 def test_per_eye_mode_without_per_eye_channels_stays_fused(monkeypatch):
-    # Legacy 8-output stereo: nothing to route, so the fused gaze is kept.
     processor = _routing_processor(EyeId.RIGHT, GAZE_MODE_INDEPENDENT)
     served = SharedPass(1, np.zeros(8, dtype=np.float32), True, 1.0)
     coord = _coord(served)
@@ -207,11 +197,6 @@ def test_per_eye_mode_without_per_eye_channels_stays_fused(monkeypatch):
         pupil=None,
     )
 
-
-# ── gaze units and Smart Calib fits ──────────────────────────────────────────
-# Models stamped gaze_space=tan output the tangent of the gaze angle. The app
-# turns that into output gaze without a calibration, and only applies a Smart
-# Calib fit to the kind of model it was made on.
 
 GAZE_LIMITS = SimpleNamespace(
     gui_gaze_yaw_max_deg=40.0,
@@ -244,9 +229,8 @@ def test_tangent_model_without_a_fit_reads_as_angles():
     assert scaled
     assert x == pytest.approx(_tan(20.0) / _tan(40.0))
     assert y == pytest.approx(-_tan(20.0) / _tan(40.0))
-    # Up is a fraction of the smaller upward limit.
     assert p._next_gaze_out(0.0, _tan(15.0))[1] == pytest.approx(1.0)
-    assert p._next_calibrate_flip(_tan(60.0), 0.0) == (1.0, 0.0)  # clipped to the limit
+    assert p._next_calibrate_flip(_tan(60.0), 0.0) == (1.0, 0.0)
 
 
 def test_position_model_without_a_fit_passes_through():
@@ -267,19 +251,15 @@ def test_a_fit_from_the_other_kind_of_model_is_ignored(model, fit_space, caplog)
     with caplog.at_level("WARNING"):
         first = p._next_gaze_out(0.2, 0.0)
         p._next_gaze_out(0.2, 0.0)
-    assert sum("Re-run NEXT Smart Calib" in r.message for r in caplog.records) == 1  # said once
+    assert sum("Re-run NEXT Smart Calib" in r.message for r in caplog.records) == 1
     unfitted = _GazeOut(model=model)._next_gaze_out(0.2, 0.0)
     assert first == unfitted
 
-
-# ── a calibration belongs to the model it was made on ────────────────────────────
 
 MADE_ON = "NEXT_ETVR_121126.onnx"
 
 
 class _Calibrated(NextProcessingMixin):
-    """An eye whose config holds a full Smart Calib, loaded as at start-up."""
-
     def __init__(self, made_on=MADE_ON):
         self.eye_id = EyeId.LEFT
         self.settings = GAZE_LIMITS
@@ -315,7 +295,7 @@ OFF = (None,) * 6
 def test_a_calibration_stays_on_the_model_it_was_made_on(path, caplog):
     p = _Calibrated()
     with caplog.at_level("WARNING"):
-        p._next_bind_smartcal(path)  # Lite is the same weights at half precision
+        p._next_bind_smartcal(path)
     assert p.in_effect() == FULL and not caplog.records
     assert p._next_gaze_out(0.5, 0.0)[0] == pytest.approx((0.676 * 0.5 + 0.004) / _tan(40.0))
 
@@ -327,10 +307,10 @@ def test_a_calibration_is_off_on_another_model_and_back_on_its_own(caplog):
         for _frame in range(3):
             p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_121126.onnx")
     assert p.in_effect() == OFF
-    assert p._next_gaze_out(0.2, 0.1) == _GazeOut(model="tan")._next_gaze_out(0.2, 0.1)  # the model's own
+    assert p._next_gaze_out(0.2, 0.1) == _GazeOut(model="tan")._next_gaze_out(0.2, 0.1)
     said = [r.getMessage() for r in caplog.records]
     assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_121126.onnx" in said[0]
-    assert vars(p.config) == stored  # kept for the model it belongs to
+    assert vars(p.config) == stored
     p._next_bind_smartcal(f"assets/models/{MADE_ON}")
     assert p.in_effect() == FULL
 
@@ -354,11 +334,8 @@ def test_an_eye_without_a_calibration_says_nothing_on_a_model_change(caplog):
 def test_a_runner_without_a_model_file_leaves_the_calibration_alone():
     p = _Calibrated()
     p._next_bind_smartcal(None)
-    p._next_bind_smartcal(Mock())  # a stand-in runner in other tests
+    p._next_bind_smartcal(Mock())
     assert p.in_effect() == FULL and p._next_model is None
-
-
-# ── flips and lid/brow calibration ───────────────────────────────────────────
 
 
 def test_next_postprocessing_only_flips_y_when_requested():
@@ -385,12 +362,10 @@ def test_next_lid_brow_calibration_anchors_the_captured_neutral():
     processor._next_smartcal_lid_neutral = 0.5
     processor._next_smartcal_brow_neutral = 0.25
 
-    # Feeding the captured neutral back in must produce the target outputs.
     processor._next_apply(0.0, 0.0, 0.25, 0.5, 0.0)
     assert round(processor.eyeopen, 3) == 0.75
     assert round(processor.next_eyebrow, 3) == 0.5
 
-    # The ends of the range stay put: a full blink still reaches 0.
     processor._next_apply(0.0, 0.0, 1.0, 1.0, 0.0)
     assert round(processor.eyeopen, 3) == 1.0
     assert round(processor.next_eyebrow, 3) == 1.0
@@ -427,9 +402,6 @@ def test_a_squeeze_reads_as_a_more_closed_eye():
     assert squinting.squeeze == 0.5
 
 
-# ── recenter ─────────────────────────────────────────────────────────────────
-
-
 def test_recenter_keeps_the_deviation_in_independent_mode():
     left_gaze, right_gaze = (0.05, -0.02), (0.25, -0.02)
     left = next_processor(EyeId.LEFT, gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
@@ -451,56 +423,46 @@ def test_recenter_holds_for_both_eyes_then_clears_and_keeps_its_offset(monkeypat
     monkeypatch.setattr("next_processing.time.perf_counter", lambda: now[0])
     processor = next_processor(gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
 
-    processor._next_apply(0.3, 0.1, 0.5, 0.8, 0.0)  # arms the recenter
+    processor._next_apply(0.3, 0.1, 0.5, 0.8, 0.0)
     now[0] += 0.1
-    processor._next_apply(0.3, 0.1, 0.5, 0.8, 0.0)  # within the hold: the other eye can still catch it
+    processor._next_apply(0.3, 0.1, 0.5, 0.8, 0.0)
     assert processor.settings.gui_recenter_eyes
     now[0] += 0.15
     processor._next_apply(0.3, 0.1, 0.5, 0.8, 0.0)
     assert not processor.settings.gui_recenter_eyes
 
-    processor._next_apply(0.5, 0.1, 0.5, 0.8, 0.0)  # the offset stays after the hold
+    processor._next_apply(0.5, 0.1, 0.5, 0.8, 0.0)
     assert (processor.out_x, processor.out_y) == pytest.approx((0.2, 0.0))
 
 
 def test_recenter_does_not_shorten_the_range_on_one_side():
-    """The offset comes off the gaze before it is clipped to the avatar's range. Clipped
-    first, a recenter 8 degrees right and 3 up capped looking right at 0.83 and up at 0.80
-    however far the eye turned, while left and down still reached -1."""
     processor = next_processor(gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
-    processor._next_gaze_space = "tan"  # output scale: +-1 = 40 degrees sideways / down, 15 up
-    processor._next_apply(_tan(8.0), _tan(3.0), 0.5, 0.8, 0.0)  # "straight ahead" for this user
+    processor._next_gaze_space = "tan"
+    processor._next_apply(_tan(8.0), _tan(3.0), 0.5, 0.8, 0.0)
     assert (processor.out_x, processor.out_y) == pytest.approx((0.0, 0.0))
     processor.settings.gui_recenter_eyes = False
     offset_x = _tan(8.0) / _tan(40.0)
 
-    processor._next_apply(_tan(50.0), _tan(25.0), 0.5, 0.8, 0.0)  # past the limits, right and up
+    processor._next_apply(_tan(50.0), _tan(25.0), 0.5, 0.8, 0.0)
     assert (processor.out_x, processor.out_y) == (1.0, 1.0)
     processor._next_apply(_tan(-50.0), _tan(-50.0), 0.5, 0.8, 0.0)
     assert (processor.out_x, processor.out_y) == (-1.0, -1.0)
-    # Inside the range the offset is the same shift as before.
     processor._next_apply(_tan(20.0), _tan(3.0), 0.5, 0.8, 0.0)
     assert (processor.out_x, processor.out_y) == pytest.approx((_tan(20.0) / _tan(40.0) - offset_x, 0.0))
-    # A wild model value is still bounded before the offset, so it cannot carry it anywhere.
     processor._next_apply(1e9, 0.0, 0.5, 0.8, 0.0)
     assert processor.out_x == 1.0 and processor.rawx == 1.0
 
 
 @pytest.mark.parametrize("use_reference", [False, True])
 def test_recenter_zeroes_gaze_beyond_avatar_range(use_reference):
-    """Recentering when calibrated gaze is past +-1 (e.g. looking up >15 deg) must
-    capture the unclipped offset so both OSC and DFR gaze zero cleanly."""
     processor = next_processor(gui_NEXT_calib_lids_brows=False, gui_recenter_eyes=True)
-    processor._next_gaze_space = "tan"  # +-1 = 40 deg X, 15 deg up
-    raw = (_tan(50.0), _tan(25.0))  # calibrated > 1.0 on both axes
+    processor._next_gaze_space = "tan"
+    raw = (_tan(50.0), _tan(25.0))
     kwargs = {"raw_gaze": raw, "recenter_gaze": raw} if use_reference else {"raw_gaze": raw}
 
     processor._next_apply(*raw, 0.5, 0.8, 0.0, **kwargs)
     assert (processor.out_x, processor.out_y) == pytest.approx((0.0, 0.0))
     assert (processor.dfr_x, processor.dfr_y) == pytest.approx((0.0, 0.0))
-
-
-# ── squint Y hold ────────────────────────────────────────────────────────────
 
 
 class _Peer:
@@ -589,7 +551,7 @@ def test_frame_gray_crop_matches_mono_hybrid_and_preview(monkeypatch, hybrid):
     p.NEXTM()
     coord.reset_eye.assert_called_once_with(EyeId.RIGHT)
     p.next_runner.reset_history.assert_called_once()
-    np.testing.assert_array_equal(p._next_preview_frame()[:, :, 0], np.rot90(raw))
+    np.testing.assert_array_equal(p._next_preview_frame()[:, :, 0], np.rot90(raw)[:, ::-1])  # the mirror stays
 
 
 def test_camera_turn_during_frame_preparation_does_not_relabel_the_cache(monkeypatch):

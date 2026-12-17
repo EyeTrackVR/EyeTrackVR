@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 def safe_crop(img, x, y, x2, y2, keepsize=False):
     try:
-        # The order of the arguments can be reconsidered.
+        # The order of the arguments can be reconsidered
         img_h, img_w = img.shape[:2]
         outimg = img[max(0, y) : min(img_h, y2), max(0, x) : min(img_w, x2)].copy()
         reqsize_x, reqsize_y = abs(x2 - x), abs(y2 - y)
@@ -25,21 +25,12 @@ def safe_crop(img, x, y, x2, y2, keepsize=False):
             raise
 
 
-# Pillow's Tk bridge (PIL._tkinter_finder + the PyImagingPhoto Tcl command) is a
-# separate native piece that can be absent even though `from PIL import ImageTk`
-# imports fine: frozen Linux builds miss it unless it is a declared hidden
-# import, and some distro Pillow packages are built without it. Every call then
-# raises out of the Tk callback and the whole render tick dies, so no preview is
-# ever drawn. Latch the first failure and use Tk's own PPM decoder from then on.
+# Pillow's Tk bridge is a separate native piece that can be absent even though `from PIL import ImageTk` imports fine
 _imagetk_failed = False
 
 
 def tk_photo_from_rgb(rgb, master, previous=None):
-    """RGB uint8 [H, W, 3] -> a Tk image for `master`, or None.
-
-    Prefers PIL.ImageTk and falls back to a raw PPM handed to tkinter's own
-    PhotoImage, which needs no Pillow Tk support. Bytes reach Tcl as a byte
-    array, so the binary pixel data survives intact."""
+    # RGB uint8 [H, W, 3] -> a Tk image for `master`, or None
     global _imagetk_failed
     import tkinter as tk
 
@@ -64,12 +55,18 @@ def tk_photo_from_rgb(rgb, master, previous=None):
     return tk.PhotoImage(master=master, data=data, format="ppm")
 
 
-# A camera's rotation_angle is counter-clockwise (cv2.getRotationMatrix2D).
-_QUARTER_TURNS = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_CLOCKWISE}
+# A camera's rotation_angle is counter-clockwise (cv2.getRotationMatrix2D)
+# Each quarter turn as a transpose and then a flip: (transpose, flip_h, flip_v)
+_QUARTER_TURNS = {
+    0: (False, False, False),
+    90: (True, False, True),
+    180: (False, True, True),
+    270: (True, True, False),
+}
 
 
 def quarter_turn(angle) -> int:
-    """A camera's rotation_angle as the nearest of 0, 90, 180 and 270."""
+    # A camera's rotation_angle as the nearest of 0, 90, 180 and 270
     try:
         return (round(float(angle) / 90.0) * 90) % 360
     except (TypeError, ValueError, OverflowError):
@@ -77,18 +74,19 @@ def quarter_turn(angle) -> int:
 
 
 def eye_frame(frame, setup_mode: str, left: bool, angle, view=None):
-    """This eye's camera picture as NEXT sees it: its half of a Bigscreen frame
-    (one camera, both eyes side by side), turned upright by the camera's
-    rotation in quarter turns. No ROI: NEXT gets the whole picture, unless the
-    optional crop or flips are on (``view``, see utils.next_view)."""
+    # This eye's camera picture as NEXT sees it
     if setup_mode == "bigscreen":
         mid = frame.shape[1] // 2
         frame = frame[:, :mid] if left else frame[:, mid:]
     if view is not None:
         frame = crop_frame(frame, view.crop)
-    turn = _QUARTER_TURNS.get(quarter_turn(angle))
-    if turn is not None:
-        frame = cv2.rotate(frame, turn)
-    if view is not None and (view.flip_h or view.flip_v):
-        frame = cv2.flip(frame, -1 if view.flip_h and view.flip_v else int(view.flip_h))
+    # The view's flips join the turn's own flip, so mirroring never costs a pass of its own after a turn
+    transpose, flip_h, flip_v = _QUARTER_TURNS[quarter_turn(angle)]
+    if view is not None:
+        flip_h, flip_v = flip_h != view.flip_h, flip_v != view.flip_v
+    if transpose:
+        frame = cv2.transpose(frame)
+    if flip_h or flip_v:
+        # In place only on the transposed copy: the camera's frame is shared
+        frame = cv2.flip(frame, -1 if flip_h and flip_v else int(flip_h), dst=frame if transpose else None)
     return frame

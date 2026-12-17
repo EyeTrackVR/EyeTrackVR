@@ -1,31 +1,4 @@
-"""Steam Frame built-in eye cameras as a capture source (``frame://left`` / ``frame://right``).
-
-On the headset, Valve's ``dsp_service`` exposes both eye cameras through shared
-memory: connecting to its abstract unix socket hands back a dma-buf holding a
-control block and two 8-slot rings of 512x512 8-bit IR frames. No root is needed.
-The protocol was learned from Project Babble's Babble-Frame-Runtime and our own
-on-device notes (Frame-Reverse-Eng repo); this is an independent implementation.
-
-* ``DspClient`` speaks the protocol and uses only the standard library, so it can
-  be exercised with the headset's own python3 (no numpy there).
-* ``FrameEyeService`` is the one process-wide reader: a thread that polls the ring
-  indices, copies new frames for both eyes and publishes the latest frame per eye,
-  cropped to the camera image and turned upright. Each eye's Camera thread
-  subscribes to it.
-
-How the cameras actually run (measured on a retail headset, 2026-10): SteamVR's
-own eye tracker owns the cameras. It runs them only while the headset is worn,
-picks the rate (15 fps with no VR app running, 36-72 fps while one is) and takes
-each filled slot for itself, then hands it back to the DSP. Each slot's lock word
-shows where it is: 1 free, 4 queued to the camera, 8 or 2 filled and being
-claimed by SteamVR. So this reader only watches: it copies each new slot and
-writes nothing to the shared memory. Babble's reader marks every slot free (1)
-as soon as it sees it, which takes frames away from SteamVR's tracker ("Timed
-out waiting for image" in its log) and can hand the DSP a slot SteamVR is still
-reading. A gap in frames is normal (headset off), not a broken connection: the
-reader keeps its mapping and waits, and only reconnects when ``dsp_service``
-itself goes away.
-"""
+# Steam Frame built-in eye cameras as a capture source (frame://left / frame://right)
 
 from __future__ import annotations
 
@@ -47,8 +20,7 @@ FRAME_RIGHT_SOURCE = "frame://right"
 
 SERVICE_NAME = b"dsp_service"
 REGION_BYTES = 0x1000000  # each mapping is 16 MB
-# Babble maps the control block from this file offset of the dma-buf. On a
-# 2026-10 retail unit it shows the same memory as offset 0, which is the fallback.
+# Babble maps the control block from this file offset of the dma-buf
 CTRL_MAP_OFFSET = 0x80000000
 CTRL_BASE_CANDIDATES = (0x234000, 0x124000)
 NOT_READY = 0xFFFFFFFF
@@ -57,9 +29,7 @@ REQUEST_SHM_ONLY = 0  # shared memory only: no messages, no streaming-state chan
 
 @dataclass(frozen=True)
 class Layout:
-    """Control-block word offsets, relative to ``ctrl_base``. The rings live in the
-    data mapping at the same base. Names follow Babble's headers, which are the
-    wrong way round from the wearer: see ``EYE_RINGS``."""
+    # Control-block word offsets, relative to ctrl_base
 
     ctrl_base: int = 0
     transition: int = 0x04
@@ -85,9 +55,7 @@ class EyeRing:
     upside_down: bool = False  # camera mounted rotated 180 degrees
 
 
-# Wearer's eye -> ring. A closed-eye test on a retail headset showed the ring
-# Babble calls ``ring_l`` is the wearer's RIGHT eye. The left camera is mounted
-# rotated 180 degrees from the right one.
+# Wearer's eye -> ring
 EYE_RINGS = {
     "left": EyeRing("ring_r", "idx_r", upside_down=True),
     "right": EyeRing("ring_l", "idx_l"),
@@ -97,11 +65,7 @@ MIN_IMAGE_SIDE = 128  # a smaller nonzero box is not the camera image
 
 
 def find_image_box(img) -> tuple[int, int, int, int] | None:
-    """``(x, y, w, h)`` of the camera image inside a 512x512 slot. The DSP puts a
-    400x400 image somewhere in the slot (at 64,0 on 2026-10 retail firmware;
-    elsewhere on others) and zero-fills the rest. A few metadata bytes sit at the
-    start of row 0, so rows and columns are judged from row 1 down. None when no
-    plausible box is found."""
+    # (x, y, w, h) of the camera image inside a 512x512 slot
     body = img[1:]
     cols = body.any(axis=0).nonzero()[0]
     rows = body.any(axis=1).nonzero()[0]
@@ -122,7 +86,7 @@ def is_frame_capture_source(addr) -> bool:
 
 
 def frame_source_eye(addr: str) -> str | None:
-    """``frame://left`` -> ``"left"``; None for anything that is not a Frame eye."""
+    # frame://left -> "left"; None for anything that is not a Frame eye
     if not is_frame_capture_source(addr):
         return None
     eye = addr.strip().lower()[len(FRAME_SOURCE_PREFIX) :].strip("/")
@@ -139,14 +103,12 @@ def _dsp_service_listening() -> bool:
 
 _is_steam_frame: bool | None = None
 
-# Set while data collection records on a Steam Frame: the eye threads keep
-# draining their camera queues but run no tracking models, so the recording
-# gets the CPU and the full camera rate.
+# Set while data collection records on a Steam Frame
 models_paused_for_recording = threading.Event()
 
 
 def is_steam_frame() -> bool:
-    """True when running on a Steam Frame with its eye-camera service available."""
+    # True when running on a Steam Frame with its eye-camera service available
     global _is_steam_frame
     if _is_steam_frame is None:
         _is_steam_frame = (
@@ -156,9 +118,7 @@ def is_steam_frame() -> bool:
 
 
 def validate_layout(words: memoryview, layout: Layout) -> str | None:
-    """Check a control block image (a ``cast("I")`` view) without writing to it.
-    Returns None when valid, else the reason. A wrong base reads pointers or floats
-    where small integers belong, so these checks reject it."""
+    # Check a control block image (a cast("I") view) without writing to it
     if layout.ctrl_base + max(layout.locks_l, layout.locks_r) + 4 * layout.slots > len(words) * 4:
         return "control words beyond mapping"
     ring_end = (
@@ -193,17 +153,15 @@ def validate_layout(words: memoryview, layout: Layout) -> str | None:
 
 
 class EyeCamerasNotReady(RuntimeError):
-    """dsp_service is up but SteamVR's eye tracker has not set up the cameras
-    (camera-rate word still 0): not a fault, so it is retried quickly."""
+    # dsp_service is up but SteamVR's eye tracker has not set up the cameras: not a fault, so it is retried quickly
+    pass
 
 
 STEAMVR_SETTINGS = os.path.expanduser("~/.config/openvr/config/steamvr.vrsettings")
 
 
 def steamvr_eye_tracking_allowed(path: str = STEAMVR_SETTINGS) -> bool | None:
-    """SteamVR's ``steamvr/allowEyeTracking`` setting: when False, SteamVR never
-    starts its eye tracker and the cameras stay off for every app. None when the
-    settings file can't be read (or doesn't set it)."""
+    # SteamVR's steamvr/allowEyeTracking setting
     import json
 
     try:
@@ -220,8 +178,7 @@ def _as_float(bits: int) -> float:
 
 
 class DspClient:
-    """One connection to ``dsp_service``. Not thread-safe; FrameEyeService owns it.
-    The memory is mapped read-only: SteamVR's tracker owns the slots."""
+    # One connection to dsp_service
 
     def __init__(self, name: bytes = SERVICE_NAME, candidates=CTRL_BASE_CANDIDATES):
         self.name = name
@@ -235,15 +192,14 @@ class DspClient:
         self._ctrl: memoryview | None = None
 
     def connect(self) -> None:
-        """Connect, map and probe. Raises OSError / RuntimeError on failure, with
-        nothing written to the shared memory."""
+        # Connect, map and probe
         self.close()
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self._sock = sock
             sock.settimeout(2.0)
             sock.connect(b"\0" + self.name)
-            # The service sends the memory fd(s) first, then waits for the request type.
+            # The service sends the memory fd(s) first, then waits for the request type
             _msg, fds, _flags, _addr = socket.recv_fds(sock, 256, 4)
             if not fds:
                 raise RuntimeError("dsp_service sent no shared-memory fd")
@@ -252,8 +208,7 @@ class DspClient:
                 os.close(extra)
             sock.sendall(struct.pack("<I", REQUEST_SHM_ONLY))
             sock.setblocking(False)
-            # Touching a mapping past the end of an ordinary fd is SIGBUS, which
-            # would kill the whole app, so mappings are checked against the fd first.
+            # Touching a mapping past the end of an ordinary fd is SIGBUS, which would kill the whole app
             self._fd_size = os.lseek(self._fd, 0, os.SEEK_END)
             if self._fd_size < REGION_BYTES:
                 raise RuntimeError(f"dsp_service memory is only {self._fd_size} bytes")
@@ -272,8 +227,7 @@ class DspClient:
     def _probe(self) -> Layout:
         reasons = []
         views = []
-        # A dma-buf exporter validates the offset itself (EINVAL, never SIGBUS);
-        # any other fd only gets the high mapping when it is really that large.
+        # A dma-buf exporter validates the offset itself
         if self._fd_is_dmabuf() or self._fd_size >= CTRL_MAP_OFFSET + REGION_BYTES:
             try:
                 self._ctrl_map = mmap.mmap(
@@ -327,8 +281,7 @@ class DspClient:
         return self._word(getattr(self.layout, EYE_RINGS[eye].idx))
 
     def copy_frame(self, eye: str, idx: int) -> bytes:
-        """The full 512x512 frame in slot ``idx`` of ``eye``'s ring. The slot is
-        left to SteamVR's tracker, which claims and frees it."""
+        # The full 512x512 frame in slot idx of eye's ring
         lay = self.layout
         off = lay.ctrl_base + getattr(lay, EYE_RINGS[eye].ring) + idx * lay.slot_stride
         return self._data[off : off + lay.width * lay.height]
@@ -343,8 +296,7 @@ class DspClient:
         )
 
     def drain(self) -> int:
-        """Read and drop any messages; unread ones fill the socket and upset the
-        service. Raises ConnectionError once the service has closed the socket."""
+        # Read and drop any messages; unread ones fill the socket and upset the service
         total = 0
         while self._sock is not None:
             try:
@@ -379,7 +331,7 @@ class DspClient:
 
 
 class FrameEyeService:
-    """Process-wide reader shared by the left and right Camera threads."""
+    # Process-wide reader shared by the left and right Camera threads
 
     ACTIVE_POLL = 0.001  # while frames are flowing
     IDLE_POLL = 0.02  # after IDLE_AFTER without a frame
@@ -439,8 +391,7 @@ class FrameEyeService:
                 thread.join(timeout=2.0)
 
     def latest(self, eye: str, after_seq: int, timeout: float):
-        """Newest ``(gray_image, seq, timestamp)`` for ``eye`` newer than ``after_seq``,
-        waiting up to ``timeout`` seconds; None if nothing new arrived."""
+        # Newest for eye newer than after_seq, waiting up to timeout seconds; None if nothing new arrived
         deadline = time.monotonic() + timeout
         with self._cond:
             while True:
@@ -453,8 +404,7 @@ class FrameEyeService:
                 self._cond.wait(remaining)
 
     def _capture_ts(self, eye: str) -> float:
-        """Capture time for a new frame. Both eyes of one camera pair get the same
-        value, so the stereo model can tell they belong together."""
+        # Capture time for a new frame
         now = time.perf_counter()
         if now - self._pair_ts <= self.PAIR_WINDOW and eye not in self._pair_eyes:
             self._pair_eyes.add(eye)
@@ -505,8 +455,7 @@ class FrameEyeService:
                 logger.info("Steam Frame eye cameras connected")
                 self._stream(client, stop)
             except EyeCamerasNotReady as exc:
-                # Not a fault: retry steadily so frames start soon after eye
-                # tracking comes on, and keep the backoff for real failures.
+                # Not a fault: retry steadily so frames start soon after eye tracking comes on
                 retry = self.NOT_READY_RETRY
                 self.not_ready = True
                 self.eye_tracking_off = "turned off" in str(exc)
@@ -536,7 +485,7 @@ class FrameEyeService:
     def _stream(self, client: DspClient, stop: threading.Event | None = None) -> None:
         stop = self._stop if stop is None else stop
         layout = client.layout
-        # Slots already in the ring are old frames: start from the next new index.
+        # Slots already in the ring are old frames: start from the next new index
         last = {eye: client.read_index(eye) for eye in EYE_RINGS}
         last_frame = self._clock()
         next_check = 0.0
@@ -545,8 +494,7 @@ class FrameEyeService:
         while not stop.is_set():
             now = self._clock()
             if now >= next_check:
-                # SteamVR sets the camera rate when the headset is put on and when a VR
-                # app starts or stops (15 fps while none is running).
+                # SteamVR sets the camera rate when the headset is put on and when a VR app starts or stops
                 fps = client.read_fps()
                 if fps > 0 and fps != self.camera_fps:
                     logger.info("Steam Frame eye camera rate %.0f fps (set by SteamVR)", fps)

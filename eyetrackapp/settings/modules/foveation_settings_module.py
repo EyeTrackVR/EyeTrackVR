@@ -1,13 +1,4 @@
-"""
-"Foveated rendering" section of General settings.
-
-One switch, "Foveated rendering support" (gui_foveation_gaze, on by default): it
-shares gaze with foveated rendering (port 9020 and the gaze shared memory, the SteamVR
-driver and the OpenXR layer; osc/foveation_gaze_sender.py). On Windows the per-game
-panel (settings/dfr_panel.py) sits under it and is hidden while the switch is off; on
-Linux the same panel shows OpenXR games only. The whole section is left out where the
-gaze can reach nothing (ovr/foveation_support.py; settings/general_settings_widget.py).
-"""
+# "Foveated rendering" section of General settings
 
 import tkinter as tk
 from tkinter import ttk
@@ -43,8 +34,7 @@ class FoveationSettingsModule(BaseSettingsModule):
         from ovr.dfr import dfr_controller
         from settings.dfr_panel import DfrPanel
 
-        # Ticked through the variable: the next render_tick saves it, where a direct
-        # config write would be undone by it.
+        # Ticked through the variable: the next render_tick saves it
         self.panel = DfrPanel(dfr_controller, self.main_config, lambda: var.set(True))
         body = self.panel.build(parent, framed=False)
 

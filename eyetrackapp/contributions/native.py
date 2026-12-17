@@ -1,4 +1,4 @@
-"""Shared icon and native window chrome for contribution windows."""
+# Shared icon and native window chrome for contribution windows
 
 from pathlib import Path
 import sys
@@ -18,7 +18,7 @@ def dark_titlebar(hwnd):
 
     dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
     dwm.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-    # Dark mode flag, caption colour, caption text (COLORREF is 0x00BBGGRR); light follows the theme.
+    # Dark mode flag, caption colour, caption text (COLORREF is 0x00BBGGRR); light follows the theme
     attributes = ((20, 0), (35, 0xF7F9FA), (36, 0x261D1F)) if is_light() else ((20, 1), (35, 0x202020), (36, 0xEEEEEE))
     for attribute, value in attributes:
         color = ctypes.c_int(value)

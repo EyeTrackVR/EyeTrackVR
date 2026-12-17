@@ -1,22 +1,4 @@
-"""The Quest app's camera stream ("PC VR, PC tracks"): hmdcam://left|right.
-
-One TCP connection carries both eyes, opened by this PC to the Quest found by
-quest_link. Built for a live picture, not a complete one:
-
-  PC -> Quest   hello: "ETVS", u8 version, u8 eyes wanted (bit 0 left, bit 1 right), u16 0
-  Quest -> PC   frame: u8 1, u8 eye, u8 codec (1 = JPEG), u8 0, u32 seq,
-                u64 capture time, u64 send time (Quest clock, microseconds),
-                u32 length, then the picture
-  PC -> Quest   ack: u32 seq, as soon as a frame has arrived
-
-Frame drop: the Quest sends an eye's newest picture only while at most two of
-that eye's frames are unacknowledged, so a slow link skips pictures on the
-Quest instead of queueing them. Each picture is a whole JPEG, so a skipped one
-costs nothing. Sync: every frame carries when the Quest's camera took it; that
-is moved onto this PC's clock by the smallest send-to-arrival delay seen, so
-both eyes keep their real spacing whatever the network did to them.
-All integers are big-endian.
-"""
+# The Quest app's camera stream ("PC VR, PC tracks"): hmdcam://left|right
 
 from __future__ import annotations
 
@@ -44,7 +26,7 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 _CONNECT_TIMEOUT_S = 2.0
 _QUIET_TIMEOUT_S = 3.0  # no frame for this long: reconnect
 _RETRY_S = 1.0
-# The Quest's clock may run this much faster or slower than ours (far more than a real crystal does).
+# The Quest's clock may run this much faster or slower than ours (far more than a real crystal does)
 _CLOCK_DRIFT = 1e-3
 
 
@@ -62,9 +44,7 @@ def hello(sides) -> bytes:
 
 
 class ClockOffset:
-    """Quest time -> this PC's perf_counter. A frame cannot arrive before it
-    was sent, so the smallest (arrival - send) seen is the offset plus the
-    link's best-case delay; it creeps up slowly so clock drift cannot pin it."""
+    # Quest time -> this PC's perf_counter
 
     def __init__(self):
         self._offset = None
@@ -104,8 +84,7 @@ class QuestStream:
         return [side for side in SIDES if stream_side(eyes[side].capture_source) == side]
 
     def latest(self, side: str, after, timeout: float):
-        """(jpeg bytes, count, capture time) of *side*'s newest picture once it
-        is not number *after*, or None after *timeout*."""
+        # of *side*'s newest picture once it is not number *after*, or None after *timeout*
         with self._new_frame:
             self._new_frame.wait_for(lambda: side in self._frames and self._frames[side][1] != after, timeout)
             frame = self._frames.get(side)
@@ -134,7 +113,7 @@ class QuestStream:
             self._stop.wait(_RETRY_S)
 
     def receive(self, s, sides) -> None:
-        """Read frames until the connection ends or the wanted eyes change."""
+        # Read frames until the connection ends or the wanted eyes change
         clock = ClockOffset()
         reader = s.makefile("rb")
         while not self._stop.is_set() and self.wanted_sides() == sides:
@@ -149,14 +128,14 @@ class QuestStream:
             if len(payload) < length:
                 return
             arrived = time.perf_counter()
-            # Acknowledged before anything else: this is what lets the Quest send the next one.
+            # Acknowledged before anything else: this is what lets the Quest send the next one
             s.sendall(ACK.pack(seq))
             if codec != CODEC_JPEG:
                 continue
             offset = clock.update(sent_us / 1e6, arrived)
             with self._new_frame:
                 self._count += 1
-                # Never later than now: the tracker reads the age of a picture from this.
+                # Never later than now: the tracker reads the age of a picture from this
                 self._frames[SIDES[side]] = (payload, self._count, min(arrived, captured_us / 1e6 + offset))
                 self._new_frame.notify_all()
 

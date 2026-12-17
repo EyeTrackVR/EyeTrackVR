@@ -1,5 +1,4 @@
-"""The gaze range check steps dots out to the edge of the headset's view and
-measures how far out the calibrated gaze still lands on them."""
+# The gaze range check steps dots out to the edge of the headset's view
 
 import math
 import time
@@ -24,7 +23,7 @@ SETTINGS = SimpleNamespace(
     gui_gaze_pitch_down_deg=40.0,
     osc_invert_eye_close=False,
 )
-# The range the overlay logs when it can show the whole configured range.
+# The range the overlay logs when it can show the whole configured range
 FULL_RANGE_LINE = GAZE_RANGE_LINE.replace("(±30°)", "(±40°)")
 GAZE_RANGE = (40.0, 15.0, -40.0, 0.0)
 
@@ -59,7 +58,7 @@ def test_the_gaze_is_read_through_the_calibration_before_the_limits_clip_it():
     )
     uncalibrated = SimpleNamespace(_next_smartcal_w=None, _next_smartcal_b=None)
     frames = [(0.0, 0.9, 0.4, 0.8, 0.5)]
-    # 2 * 0.9 is far past tan(40 deg): the check sees it, the output would not.
+    # 2 * 0.9 is far past tan(40 deg): the check sees it, the output would not
     assert check.gaze_samples([(calibrated, frames)], SETTINGS) == [[pytest.approx((1.8, 0.9, True))]]
     tan40, tan15 = math.tan(math.radians(40.0)), math.tan(math.radians(15.0))
     assert check.gaze_samples([(uncalibrated, frames)], SETTINGS) == [[pytest.approx((0.9 * tan40, 0.4 * tan15, True))]]
@@ -72,11 +71,11 @@ def test_a_point_scores_its_error_and_jitter():
     ahead = (0.0, math.tan(math.radians(10.0)))
     error, _ = check.score_point(_on_target(ahead, pitch_off_deg=2.0), ahead)
     assert error == pytest.approx(2.0, abs=1e-6)
-    # Gaze alternating 1 deg either side of the target: no error, 1 deg of jitter.
+    # Gaze alternating 1 deg either side of the target: no error, 1 deg of jitter
     wobble = _on_target(ahead, n=5, pitch_off_deg=1.0) + _on_target(ahead, n=5, pitch_off_deg=-1.0)
     error, jitter = check.score_point(wobble, ahead)
     assert error == pytest.approx(0.0, abs=1e-6) and jitter == pytest.approx(1.0, abs=1e-3)
-    # Blinks don't count, and too few samples is not tracked.
+    # Blinks don't count, and too few samples is not tracked
     assert check.score_point(_on_target(target, is_open=False), target) is None
     assert check.score_point(_on_target(target, n=4), target) is None
 
@@ -84,7 +83,7 @@ def test_a_point_scores_its_error_and_jitter():
 def test_blinks_are_judged_against_each_eyes_usual_lid():
     low, high = SimpleNamespace(_next_smartcal_w=None), SimpleNamespace(_next_smartcal_w=None)
     frames = [(0.0, 0.1, 0.1, 0.2, 0.5), (0.1, 0.1, 0.1, 0.02, 0.5)]
-    # Without the run's lids a lid of 0.2 is a blink; for an eye that reads low it is open.
+    # Without the run's lids a lid of 0.2 is a blink; for an eye that reads low it is open
     assert [[is_open for _, _, is_open in eye] for eye in check.gaze_samples([(low, frames)], SETTINGS)] == [
         [False, False]
     ]
@@ -100,11 +99,11 @@ def test_closed_eyes_are_not_tracked_gaze():
 
 def test_each_eye_is_scored_on_its_own():
     target = (0.0, math.tan(math.radians(10.0)))
-    # The eyes sit 2 deg either side of the dot: steady, each 2 deg off.
+    # The eyes sit 2 deg either side of the dot: steady, each 2 deg off
     eyes = [_on_target(target, pitch_off_deg=2.0), _on_target(target, pitch_off_deg=-2.0)]
     error, jitter = check.score_dot(eyes, target)
     assert error == pytest.approx(2.0, abs=1e-6) and jitter == pytest.approx(0.0, abs=1e-3)
-    # The worse eye decides, and an eye that lost the dot does not hide the other.
+    # The worse eye decides, and an eye that lost the dot does not hide the other
     assert check.score_dot([_on_target(target), _on_target(target, pitch_off_deg=3.0)], target)[0] == pytest.approx(3.0)
     assert check.score_dot([_on_target(target), []], target)[0] == pytest.approx(0.0, abs=1e-6)
     assert check.score_dot([[], _on_target(target, n=4)], target) is None
@@ -119,7 +118,7 @@ def test_only_eyes_with_a_gaze_fit_are_scored():
     assert check.scored_eyes([left, right], SETTINGS) == [left, right]
     assert check.scored_eyes([left, raw], SETTINGS) == [left]
     assert check.scored_eyes([raw], SETTINGS) == [raw]
-    # The per-eye gaze modes fit the dominant eye and hand the fit to both.
+    # The per-eye gaze modes fit the dominant eye and hand the fit to both
     independent = SimpleNamespace(gui_NEXT_gaze_mode="independent", gui_NEXT_dominant_eye="right")
     assert check.scored_eyes([left, right], independent) == [right]
 
@@ -148,8 +147,7 @@ def test_a_direction_is_verified_out_to_its_first_miss():
 
 
 def _verified(offsets):
-    """Verified angle per ray when each dot reads ``offsets(name, level)``
-    degrees low."""
+    # Verified angle per ray when each dot reads offsets(name, level) degrees low
     points = check.check_points()
     tangents = _tangents(points)
     samples = {
@@ -160,17 +158,14 @@ def _verified(offsets):
 
 
 def test_a_less_accurate_setup_is_judged_against_its_own_centre():
-    # 3 deg off everywhere: worse than a good insert, but just as good at the
-    # edges as in the middle, so the whole range counts as usable.
-    # 2x the 3 deg centre error would be 6 deg, but the limit never goes past
-    # MAX_ERROR_DEG, so a frozen or badly calibrated gaze cannot pass everywhere.
+    # 3 deg off everywhere: worse than a good insert, but just as good at the edges as in the middle
     result, verified = _verified(lambda name, level: 3.0)
     assert result.max_error_deg == pytest.approx(check.MAX_ERROR_DEG, abs=0.1)
     assert verified["up"] == pytest.approx(15.0) and verified["down"] == pytest.approx(40.0)
 
 
 def test_degrading_edges_fail_however_good_the_centre_is():
-    # 0.5 deg off near the centre, 4 deg at the edge of the range.
+    # 0.5 deg off near the centre, 4 deg at the edge of the range
     result, verified = _verified(lambda name, level: 4.0 if level == 1.0 else 0.5)
     assert result.max_error_deg == pytest.approx(check.MIN_ERROR_DEG)
     assert verified["right"] == pytest.approx(math.degrees(math.atan(0.75 * math.tan(math.radians(40.0)))))
@@ -208,13 +203,7 @@ def english():
 
 
 class _Eye:
-    """An eye processor that looks at each dot from the moment the app tells
-    the overlay to show it.
-
-    Its trace holds a frame every FRAME_S up to the moment it is read, each
-    with the raw gaze an uncalibrated model reads on the dot the eye looked
-    at then: what an eye thread would have appended, without a thread or an
-    overlay whose timing decides which dot a frame is of."""
+    # An eye processor that looks at each dot from the moment the app tells the overlay to show it
 
     FRAME_S = 0.002
     eye_id = EyeId.LEFT

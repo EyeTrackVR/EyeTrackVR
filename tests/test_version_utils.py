@@ -1,6 +1,4 @@
-"""Release names (utils/version_utils.py) order the way the update check needs: betas,
-then release candidates, then the final release; hotfixes (BETA 5.1, RC 1.1) after
-their base; a name that is no version never counts as an update."""
+# Release names order the way the update check needs: betas, then release candidates, then the final release
 
 import pytest
 
@@ -13,12 +11,12 @@ from utils.version_utils import compare_app_versions, parse_app_version
         ("EyeTrackApp 0.2.5.6", "EyeTrackApp 0.3.0 BETA 7"),  # a beta of a newer version beats a four-part release
         ("EyeTrackApp 0.3.0 BETA 7", "EyeTrackApp 0.3.0 BETA 8"),
         ("0.3.0 beta 8", "v0.3.0"),  # the final release is newer than its betas
-        # Release candidates sit between the betas and the final release.
+        # Release candidates sit between the betas and the final release
         ("EyeTrackApp 0.3.0 BETA 11", "EyeTrackApp 0.3.0 RC1"),
         ("EyeTrackApp 0.3.0 BETA 12", "EyeTrackApp 0.3.0 RC1"),
         ("EyeTrackApp 0.3.0 RC1", "EyeTrackApp 0.3.0 RC2"),
         ("EyeTrackApp 0.3.0 RC1", "v0.3.0"),
-        # Hotfixes: newer than their base, older than the next stage number.
+        # Hotfixes: newer than their base, older than the next stage number
         ("EyeTrackApp 0.3.0 BETA 5", "EyeTrackApp 0.3.0 BETA 5.1"),
         ("EyeTrackApp 0.3.0 BETA 5.1", "EyeTrackApp 0.3.0 BETA 6"),
         ("EyeTrackApp 0.3.0 RC1", "EyeTrackApp 0.3.0 RC 1.1"),

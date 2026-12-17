@@ -1,12 +1,4 @@
-// A tiny, strict OpenXR runtime for testing the layer through the real loader. Headless only.
-// It is strict where the layer must cover for real runtimes: no XR_EXT_eye_gaze_interaction,
-// rejects /user/eyes_ext, the eye gaze profile, and unknown structs in xrGetSystemProperties.
-// The head (VIEW in LOCAL) sits at (0, 1.6, 0) turned 30 degrees left.
-//
-// FAKE_RUNTIME_EYE_GAZE=1 makes it offer the extension itself (the layer must then stay out).
-// FAKE_RUNTIME_EYE_GAZE=unsupported offers the extension but reports supportsEyeGazeInteraction =
-// false, like VDXR on a headset without eye tracking (the layer must then provide gaze).
-// With working eye gaze, every action space is located straight ahead from the head.
+// A tiny, strict OpenXR runtime for testing the layer through the real loader
 
 #include <atomic>
 #include <chrono>
@@ -103,7 +95,7 @@ namespace {
         const XrVector3f t = rot(q, p.position);
         return {q, {-t.x, -t.y, -t.z}};
     }
-    // A reference space's pose in LOCAL.
+    // A reference space's pose in LOCAL
     XrPosef inLocal(const Space& s) {
         const XrPosef head{yaw(30.f), {0.f, 1.6f, 0.f}};
         const XrPosef origin = s.type == XR_REFERENCE_SPACE_TYPE_VIEW ? head : XrPosef{{0, 0, 0, 1}, {0, 0, 0}};
@@ -123,7 +115,7 @@ namespace {
 #endif
     }
 
-    // ---------------------------------------------------------------- API
+    // API
 
     XrResult XRAPI_CALL rt_xrEnumerateInstanceExtensionProperties(const char* layer, uint32_t cap, uint32_t* count,
                                                                   XrExtensionProperties* props) {
@@ -332,7 +324,7 @@ namespace {
                 return XR_ERROR_VALIDATION_FAILURE; // strict: XrEyeGazeSampleTimeEXT without the extension
         loc->locationFlags = 0;
         loc->pose = {{0, 0, 0, 1}, {0, 0, 0}};
-        // With working eye gaze, an action space is the runtime's gaze: straight ahead from the head.
+        // With working eye gaze, an action space is the runtime's gaze: straight ahead from the head
         auto resolve = [](const Space& s) { return s.action ? Space{XR_REFERENCE_SPACE_TYPE_VIEW, false, s.pose} : s; };
         if ((a->second.action || b->second.action) && !g_eyeGazeWorks)
             return XR_SUCCESS; // nothing bound in this runtime

@@ -1,6 +1,4 @@
-"""Classic VRChat output modes (VRCFT v1 params, VRCFT v2 params, VRChat native):
-exactly what reaches the wire for each eye sample, end to end through OSCManager,
-plus the closed-eye burst, eyelid inversion and brows."""
+# Classic VRChat output modes: exactly what reaches the wire for each eye sample, end to end through OSCManager
 
 import math
 from types import SimpleNamespace
@@ -53,7 +51,7 @@ def _sent(main_config, mode, display, messages, *, falloff=False, invert=False):
     return run_messages(main_config, messages).osc_sender.vrc_client.messages
 
 
-# Single-eye mode sends both eyes from whichever camera reports (eye id 0 or 1).
+# Single-eye mode sends both eyes from whichever camera reports (eye id 0 or 1)
 SINGLE_OPEN = {
     "v1": [
         (V1 + "LeftEyeX", 0),
@@ -89,8 +87,7 @@ def test_single_eye_sends_both_eyes_from_one_camera(main_config, mode, eye_id):
 
 
 def _mirrored(mode, lid, x=0, y=0, dilation=1, squeeze=0.0):
-    """Dual-eye mode, first frame: only the right eye (x=0, y=0, dilation=1 by
-    default) has reported, so it is mirrored to both eyes until the left one shows up."""
+    # Dual-eye mode, first frame: only the right eye has reported
     if mode == "v1":
         return [
             (V1 + "LeftEyeX", x),
@@ -111,7 +108,7 @@ def _mirrored(mode, lid, x=0, y=0, dilation=1, squeeze=0.0):
             (V2 + "EyeSquintRight", squeeze),
             (V2 + "EyeSquint", squeeze),
             (V2 + "EyeLid", lid),
-            # ... and the per-eye parameters a two-eye avatar reads.
+            # ... and the per-eye parameters a two-eye avatar reads
             (V2 + "EyeLeftX", x),
             (V2 + "EyeLeftY", y),
             (V2 + "EyeRightX", x),
@@ -119,13 +116,12 @@ def _mirrored(mode, lid, x=0, y=0, dilation=1, squeeze=0.0):
             (V2 + "EyeLidLeft", lid),
             (V2 + "EyeLidRight", lid),
         ]
-    # native: a closed eye goes out as its 5x burst. 0.75 is normally open (0 closed).
+    # native: a closed eye goes out as its 5x burst
     closed = [(CLOSED, 1.0)] * 5 if lid == 0.0 else [(CLOSED, max(0.0, 1.0 - lid / 0.75))]
     return closed + [(VEC, [float(x), float(y), 1.0, float(x), float(y), 1.0])]
 
 
-# Dual-eye: right (id 0) open, then left (id 1) half closed. Each table is the
-# mirrored first frame plus what the left eye's frame changes.
+# Dual-eye: right (id 0) open, then left (id 1) half closed
 DUAL_EYES = [
     eye_msg(EyeId.RIGHT, x=0, y=0, blink=1, pupil_dilation=1),
     eye_msg(EyeId.LEFT, x=10, y=5, blink=0.5, pupil_dilation=1),
@@ -145,13 +141,11 @@ DUAL = {
         (V2 + "EyeLeftY", 5),
         (V2 + "PupilDilation", 1.0),
     ],
-    # Dual-eye native blink is the average of both eyes: (1.0 + 0.5) / 2 = 0.75,
-    # normally open on the lid scale, so nothing closed.
+    # Dual-eye native blink is the average of both eyes: / 2 = 0.75, normally open on the lid scale
     "native": _mirrored("native", 1.0) + [(CLOSED, 0.0), (VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
 }
 
-# Dual-eye, both closed (binary blink): once both eyes report, a closed eye goes
-# out as a 5x burst, which stands in for its per-frame send.
+# Dual-eye, both closed: once both eyes report, a closed eye goes out as a 5x burst
 DUAL_CLOSED_EYES = [
     eye_msg(EyeId.RIGHT, x=0, y=0, blink=0, pupil_dilation=1),
     eye_msg(EyeId.LEFT, x=10, y=5, blink=0, pupil_dilation=1),
@@ -170,7 +164,7 @@ DUAL_CLOSED = {
     "native": _mirrored("native", 0.0) + [(CLOSED, 1.0)] * 6 + [(VEC, [10.0, 5.0, 1.0, 0.0, 0.0, 1.0])],
 }
 
-# Outer-side falloff on: when the other eye is closed too, both lids are resent.
+# Outer-side falloff on: when the other eye is closed too, both lids are resent
 _FALLOFF_V1 = [(V1 + "LeftEyeLidExpandedSqueeze", 0.0), (V1 + "RightEyeLidExpandedSqueeze", 0.0)]
 _FALLOFF_V2 = [(V2 + "EyeLidLeft", 0.0), (V2 + "EyeLidRight", 0.0)]
 DUAL_CLOSED_FALLOFF = {
@@ -196,7 +190,7 @@ def test_dual_eye_output(main_config, mode, messages, table, falloff):
 
 @pytest.mark.parametrize("mode", ["v1", "v2", "native"])
 def test_dual_eye_mirrors_the_only_reporting_eye_every_frame(main_config, mode):
-    """Two cameras configured, one never delivers: the working eye keeps driving both."""
+    # Two cameras configured, one never delivers: the working eye keeps driving both
     samples = [(0.0, 0.0, 1.0, 1, 0.0), (0.25, -0.5, 0.9, 2, 0.1), (-0.5, 0.25, 0.8, 3, 0.2)]
     frames = [
         eye_msg(EyeId.RIGHT, x=x, y=y, blink=lid, pupil_dilation=dilation, squeeze=squeeze)
@@ -226,8 +220,7 @@ def test_invert_eye_close_flips_avatar_eyelids(main_config, mode, lids):
 
 
 def test_native_dual_eye_held_blink_ignores_invert(main_config_native_params):
-    """EyesClosedAmount is 1 = closed in VRChat whatever the avatar-param invert
-    setting says (the per-frame send used to be inverted to 0 while the burst sent 1)."""
+    # EyesClosedAmount is 1 = closed in VRChat whatever the avatar-param invert setting says
     main_config_native_params.eye_display_id = EyeId.BOTH
     settings = main_config_native_params.settings
     settings.osc_invert_eye_close = True
@@ -251,8 +244,7 @@ def test_native_dual_eye_held_blink_ignores_invert(main_config_native_params):
     [(0.0, 1.0), (0.375, 0.5), (0.75, 0.0), (0.95, 0.0), (1.0, 0.0), (-0.1, 1.0)],
 )
 def test_native_eyes_closed_reads_the_lid_scale(lid, closed):
-    """The lid is 0.75 when normally open (v2/EyeLid scale); 1 - lid left a
-    relaxed eye 25% closed in VRChat and a widened one negative."""
+    # The lid is 0.75 when normally open; 1 - lid left a relaxed eye 25% closed in VRChat and a widened one negative
     assert native_eyes_closed(lid) == pytest.approx(closed)
 
 
@@ -262,7 +254,7 @@ def test_native_eyes_closed_reads_the_lid_scale(lid, closed):
         (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.75)], 0.0),
         (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.95)], 0.0),  # widened: still fully open
         (EyeId.RIGHT, [eye_msg(EyeId.RIGHT, blink=0.375)], 0.5),
-        # Dual eye: the average of both lids, (0.75 + 0.375) / 2, on the same scale.
+        # Dual eye: the average of both lids, (0.75 + 0.375) / 2, on the same scale
         (EyeId.BOTH, [eye_msg(EyeId.RIGHT, blink=0.75), eye_msg(EyeId.LEFT, blink=0.375)], 0.25),
     ],
     ids=["single-open", "single-wide", "single-half", "dual-average"],
@@ -297,7 +289,7 @@ def clock(monkeypatch):
 
 
 def test_dual_eye_burst_is_rate_limited_per_eye(main_config_v2_params, clock):
-    """A closed eye is resent as a 5x burst at most once per BLINK_BURST_INTERVAL_S per eye."""
+    # A closed eye is resent as a 5x burst at most once per BLINK_BURST_INTERVAL_S per eye
     main_config_v2_params.eye_display_id = EyeId.BOTH
     sender, client = VRChatOSCSender(), SimpleUDPClientMock("127.0.0.1", 9000)
 
@@ -357,7 +349,7 @@ def test_native_single_eye_closed_sends_every_frame_and_bursts_rarely(main_confi
     [(0.0, -1.0), (0.25, -0.5), (0.5, 0.0), (0.75, 0.5), (1.0, 1.0), (-0.2, -1.0), (1.3, 1.0)],
 )
 def test_brow_expression_centres_tracker_neutral(brow, expected):
-    # Tracker brow is 0..1 with 0.5 = rest; VRCFT BrowExpression is -1..+1.
+    # Tracker brow is 0..1 with 0.5 = rest; VRCFT BrowExpression is -1..+1
     assert brow_expression(brow) == pytest.approx(expected)
 
 
@@ -374,13 +366,13 @@ def _brow(eye_id, value):
             [_brow(EyeId.LEFT, 0.5), _brow(EyeId.RIGHT, 0.0)],
             [(V2 + "BrowExpressionLeft", 0.0), (V2 + "BrowExpressionRight", -1.0)],
         ),
-        # Only the right eye has reported: its brow drives both, like its gaze.
+        # Only the right eye has reported: its brow drives both, like its gaze
         (
             EyeId.BOTH,
             [eye_msg(EyeId.RIGHT), _brow(EyeId.RIGHT, 0.75)],
             [(V2 + "BrowExpressionLeft", 0.5), (V2 + "BrowExpressionRight", 0.5)],
         ),
-        # NaN must not reach the clamp, which would turn it into a full raise.
+        # NaN must not reach the clamp, which would turn it into a full raise
         (EyeId.BOTH, [_brow(EyeId.LEFT, float("nan")), _brow(EyeId.LEFT, float("inf"))], []),
     ],
     ids=["single-eye", "dual-eye", "dual-eye-one-reporting", "non-finite"],
@@ -402,7 +394,7 @@ def test_module_brow_keeps_the_tracker_scale(brow, expected):
 @pytest.mark.parametrize(
     "display, messages, expected",
     [
-        # A resting brow is 0.5 to the module (its neutral), not 0 (a full lower there).
+        # A resting brow is 0.5 to the module (its neutral), not 0 (a full lower there)
         (EyeId.RIGHT, [_brow(EyeId.RIGHT, 0.5)], [(V2 + "BrowExpression", 0.5)]),
         (
             EyeId.BOTH,
@@ -418,8 +410,7 @@ def test_module_brow_keeps_the_tracker_scale(brow, expected):
     ids=["single-eye-neutral", "dual-eye", "non-finite"],
 )
 def test_vrcft_module_brow_output(main_config_v2_params, display, messages, expected):
-    """VRCFT (v2) mode sends to the ETVR VRCFT module, whose V2Mapper reads
-    BrowExpression* as 0..1 with 0.5 = neutral (module 0.0.6 alpha)."""
+    # VRCFT mode sends to the ETVR VRCFT module, whose V2Mapper reads BrowExpression* as 0..1 with 0.5 = neutral
     main_config_v2_params.settings.gui_use_module = True
     main_config_v2_params.eye_display_id = display
     sender = run_messages(main_config_v2_params, messages).osc_sender
@@ -432,9 +423,7 @@ def test_vrcft_module_brow_output(main_config_v2_params, display, messages, expe
 
 @pytest.mark.parametrize("mode", ["v1", "v2", "native", "pyvrcft"])
 def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_config, mode, monkeypatch):
-    """Real UDP to a local socket. numpy scalars once raised inside python-osc and
-    killed the sender thread; NaN/inf must never reach an avatar (it holds the last
-    good value instead) and must not stop the next frame."""
+    # Real UDP to a local socket. numpy scalars once raised inside python-osc and killed the sender thread
     no_pyvrcft_discovery(monkeypatch)
     s = main_config.settings
     set_output_mode(s, mode)
@@ -443,7 +432,7 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
     with udp_listener() as vrchat:
         s.gui_osc_port = vrchat.getsockname()[1]
         with running_manager(main_config, mock_udp=False) as (manager, msg_queue):
-            # A partly bad frame: the finite values still go out.
+            # A partly bad frame: the finite values still go out
             msg_queue.put(eye_msg(x=float("nan"), y=0.5, blink=float("nan"), pupil_dilation=float("inf")))
             msg_queue.put(
                 eye_msg(

@@ -1,8 +1,6 @@
-"""What a gaze range check found, in words.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# What a gaze range check found, in words
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 from localization import tr
 from utils.overlay_launch import headset_text
@@ -25,9 +23,7 @@ def _sides(result, names) -> str:
 
 
 def headset_report(result, no_range: bool = False) -> str:
-    """What the check found, for the headset. ``result`` is None when the
-    check did not finish, or with ``no_range`` when it did but the overlay
-    did not report where it showed the dots."""
+    # What the check found, for the headset. result is None when the check did not finish
     if result is None:
         return tr("range_check.no_range" if no_range else "range_check.stopped")
     if not result.tracked:
@@ -44,7 +40,7 @@ def headset_report(result, no_range: bool = False) -> str:
 
 
 def log_report(result, no_range: bool = False) -> str:
-    """The headset report, and the output limits to compare it with."""
+    # The headset report, and the output limits to compare it with
     if result is None or not result.tracked:
         return headset_report(result, no_range)
     yaw, up, down = result.limits

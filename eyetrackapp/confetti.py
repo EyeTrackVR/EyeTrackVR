@@ -1,10 +1,4 @@
-"""A short burst of confetti over a page (the end of the setup wizard).
-
-All pieces are drawn on one canvas that lies behind the page's text: Tk repaints it
-in one go, so nothing flickers or smears (separate little windows did), and it takes
-no clicks from the page. The motion is the usual confetti cannon: a launch, air drag,
-gravity and a sideways flutter.
-"""
+# A short burst of confetti over a page (the end of the setup wizard)
 
 import math
 import random
@@ -23,7 +17,7 @@ GRAVITY = 520.0  # pixels/s², at 100 % scaling
 
 
 def animations_enabled() -> bool:
-    """False when Windows is set to show no animations."""
+    # False when Windows is set to show no animations
     if sys.platform != "win32":
         return True
     import ctypes
@@ -36,8 +30,7 @@ def animations_enabled() -> bool:
 
 class _Piece:
     def __init__(self, canvas, left: bool, width: int, height: int, scale: float):
-        # Cannons in the two bottom corners, aimed inwards. With the drag, a launch
-        # speed of v gets about v / DRAG far: scaled to the page it fills any size.
+        # Cannons in the two bottom corners, aimed inwards
         angle = math.radians(random.uniform(50, 82))
         speed = random.uniform(0.75, 1.5)
         self.vx = (1 if left else -1) * math.cos(angle) * speed * width * 2.0
@@ -61,7 +54,7 @@ class _Piece:
         self.y += self.vy * dt
 
     def draw(self) -> None:
-        # Tumbling: the height a turning piece shows.
+        # Tumbling: the height a turning piece shows
         w, h = self.w / 2, max(1.0, self.h * abs(math.sin(self.phase)) / 2)
         c, s = math.cos(self.tilt), math.sin(self.tilt)
         corners = ((-w, -h), (w, -h), (w, h), (-w, h))
@@ -70,8 +63,7 @@ class _Piece:
 
 
 class Confetti:
-    """``after(ms, fn)`` schedules the frames, so the page that owns them can cancel
-    them. Make it before the page's other widgets: they then lie on top."""
+    # after(ms, fn) schedules the frames, so the page that owns them can cancel them
 
     def __init__(self, page, after, scale: float = 1.0):
         self._after, self._scale = after, scale

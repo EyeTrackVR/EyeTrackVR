@@ -1,4 +1,4 @@
-"""The confetti at the end of the setup wizard."""
+# The confetti at the end of the setup wizard
 
 import tkinter as tk
 from types import SimpleNamespace

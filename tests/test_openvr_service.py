@@ -1,6 +1,4 @@
-"""SteamVR registration and lifecycle (ovr/openvr_service.py) against a stand-in pyopenvr:
-the app manifest, auto-launch that respects the user's SteamVR choice, connecting to a
-SteamVR started later, quitting with it, and never crashing on a read-only manifest."""
+# SteamVR registration and lifecycle against a stand-in pyopenvr
 
 import importlib.util
 import os
@@ -107,8 +105,7 @@ def test_registration_from_another_install_is_replaced(ovr, monkeypatch, tmp_pat
 
 
 def test_startup_does_not_reenable_auto_launch_turned_off_in_steamvr(ovr, monkeypatch):
-    # The user keeps "Start and Stop With SteamVR" on (auto-stop) but switched
-    # EyeTrackVR's auto-launch off in SteamVR: restarting the app must not undo that.
+    # The user keeps "Start and Stop With SteamVR" on but switched EyeTrackVR's auto-launch off in SteamVR
     service = _connected(ovr)
     service.autostart_enabled = True
     service.app.isApplicationInstalled.return_value = True
@@ -120,7 +117,7 @@ def test_startup_does_not_reenable_auto_launch_turned_off_in_steamvr(ovr, monkey
 
 
 def test_startup_enables_auto_launch_on_first_registration(ovr):
-    # Enabled while SteamVR was closed and never registered: the opt-in still applies.
+    # Enabled while SteamVR was closed and never registered: the opt-in still applies
     service = _connected(ovr)
     service.autostart_enabled = True
     service.ensure_registered()
@@ -191,7 +188,7 @@ def test_manifest_is_written_next_to_the_settings(ovr, monkeypatch, tmp_path):
     monkeypatch.setattr(ovr, "_USER_DATA_DIR", str(tmp_path / "config"))
     assert ovr.OpenVRService().manifestPath == str(tmp_path / "config" / "app.vrmanifest")
 
-    # Windows and source checkouts keep their settings in the app folder.
+    # Windows and source checkouts keep their settings in the app folder
     monkeypatch.setattr(ovr, "_USER_DATA_DIR", "")
     assert ovr.OpenVRService().manifestPath == str(tmp_path / "install" / "app.vrmanifest")
 
@@ -304,7 +301,7 @@ def test_steamvr_started_later_connects_in_background_and_registers(ovr, monkeyp
     assert service.is_initialized and service._registered
     app.addApplicationManifest.assert_called_once()
     app.identifyApplication.assert_called_once_with(os.getpid(), service.appKey)
-    # A closed SteamVR is retried no more often than the reconnect interval.
+    # A closed SteamVR is retried no more often than the reconnect interval
     service._shutdown()
     ovr.openvr.init.side_effect = ovr.openvr.error_code.InitError_Init_NoServerForBackgroundApp()
     service.poll_quit_event()
@@ -334,7 +331,7 @@ def test_quit_poll_reuses_system_and_event_until_shutdown(ovr):
     event = system.pollNextEvent.call_args.args[0]
     assert all(call.args[0] is event for call in system.pollNextEvent.call_args_list)
 
-    # A new session must not poll through the old session's interface.
+    # A new session must not poll through the old session's interface
     service._shutdown()
     service.is_initialized = True
     service.poll_quit_event()

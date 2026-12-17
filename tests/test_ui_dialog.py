@@ -1,5 +1,4 @@
-"""The app's own message and yes/no dialogs (ui_dialog.py), used instead of native
-alerts, which crash the app on macOS."""
+# The app's own message and yes/no dialogs, used instead of native alerts, which crash the app on macOS
 
 import pytest
 
@@ -46,7 +45,7 @@ def test_yes_and_no(root):
 def test_escape_and_closing_the_window_mean_no(root):
     _answer_with(root, lambda d: d.event_generate("<Escape>"))
     assert ui_dialog.ask_yes_no(root, "Delete config", "Delete?") is False
-    # The window manager's close button runs the protocol handler (a Tcl command name).
+    # The window manager's close button runs the protocol handler (a Tcl command name)
     _answer_with(root, lambda d: d.tk.call(d.protocol("WM_DELETE_WINDOW")))
     assert ui_dialog.ask_yes_no(root, "Delete config", "Delete?") is False
 
@@ -63,8 +62,7 @@ def test_message_has_one_button_and_closes(root):
 
 
 def test_return_answers_no_on_a_destructive_question(root):
-    # What Return does (window.answer_default, bound to <Return>); a simulated key
-    # press only reaches a window that has the focus, which CI displays don't give.
+    # What Return does; a simulated key press only reaches a window that has the focus, which CI displays don't give
     def press_return(dialog):
         assert dialog.bind("<Return>")
         dialog.answer_default()

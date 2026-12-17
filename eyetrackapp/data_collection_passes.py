@@ -1,9 +1,6 @@
-"""The overlay passes of a data collection session: where each dot goes and
-how the overlay is driven through them.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# The overlay passes of a data collection session: where each dot goes and how the overlay is driven through them
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import logging
 import os
@@ -23,10 +20,7 @@ DATA_COLLECTION_VERSION = "v6"
 logger = logging.getLogger(__name__)
 
 OVERLAY_PASSES = [
-    # (overlay_cmd, label_prefix, prompt key, n_jitter). The prompt key selects
-    # both the spoken line ("pass_<key>") and the overlay card ("panel_<key>").
-    # gaze/squint/widen: bumped to 20 so the full 22-point grid gets sampled
-    # (evenly-spaced skip picks 20 of 22, preserving outer+intermediate+center coverage).
+    # (overlay_cmd, label_prefix, prompt key, n_jitter)
     (100, "gaze", "gaze", 20),
     (101, "squint", "squint", 20),
     (102, "widen", "widen", 20),
@@ -36,8 +30,7 @@ OVERLAY_PASSES = [
     (104, "brows_up_half", "brows_up_half", 4),
 ]
 
-# Maps DC_POS index (sent by overlay as signal 0–8) to label name.
-# Order matches C++ DC_POS: clockwise outer ring, then center.
+# Maps DC_POS index (sent by overlay as signal 0–8) to label name
 OVERLAY_POINT_NAMES = {
     0: "upper_left",
     1: "up",
@@ -50,24 +43,9 @@ OVERLAY_POINT_NAMES = {
     8: "center",
 }
 
-# Jitter grid base positions ordered as a smooth snake path.
-#
-# Layout with 22 points for broad radial coverage. The gaze LABEL
-# for each point is its coordinate, and the deployed model was under-reaching
-# (only ~±0.6 at full gaze) because this dense grid formed most of the gaze
-# supervision and previously topped out at ±0.60, *narrower* than the overlay's
-# ±0.786 fixed ring. Relocating (not adding) these points to the edge shifts the
-# dense label mass outward so the model learns to use its full range, at zero
-# extra capture time. Each dot is a saccade target (appear→shrink→hold), so the
-# larger adjacent jumps are fine (no smooth-pursuit constraint).
-#   Outer ring:   cardinals at ±0.85; corners near ±0.60 per axis
-#                 (all jittered points are limited to radius 0.88)
-#   Intermediate: ±0.35–0.49 band
-#   Near-center:  ±0.17–0.25 cluster (still bridges the center prompts outward)
-# Center itself stays well covered by the straight/blink/closed/hshift prompts,
-# so this grid deliberately spends its points on the mid+outer field instead.
+# Jitter grid base positions ordered as a smooth snake path
 _JITTER_GRID_BASE = [
-    # ── left outer column (bottom → top) ──────────────────────────────
+    # -- left outer column (bottom → top) --
     (-0.60, -0.60),  # equal-eccentricity outer bottom-left
     (-0.85, -0.26),  # outer left mid-low
     (-0.43, -0.46),  # intermediate lower-left
@@ -75,40 +53,32 @@ _JITTER_GRID_BASE = [
     (-0.85, 0.33),  # outer left mid-high
     (-0.43, 0.46),  # intermediate upper-left
     (-0.60, 0.60),  # equal-eccentricity outer top-left
-    # ── cross to top-center, spiral inward ────────────────────────────
+    # -- cross to top-center, spiral inward --
     (0.00, 0.85),  # outer top-center
     (0.00, 0.39),  # intermediate upper-center
     (-0.26, 0.16),  # near-center upper-left
     (-0.17, -0.23),  # near-center lower-left
     (0.00, -0.39),  # intermediate lower-center
-    # ── bottom-center, spiral outward right ───────────────────────────
+    # -- bottom-center, spiral outward right --
     (0.00, -0.85),  # outer bottom-center
     (0.43, -0.46),  # intermediate lower-right
     (0.26, -0.16),  # near-center lower-right
     (0.36, 0.00),  # intermediate right-center
     (0.17, 0.23),  # near-center upper-right
     (0.43, 0.46),  # intermediate upper-right
-    # ── right outer column (top → bottom) ─────────────────────────────
+    # -- right outer column (top → bottom) --
     (0.60, 0.60),  # equal-eccentricity outer top-right
     (0.85, 0.33),  # outer right mid-high
     (0.85, -0.26),  # outer right mid-low
     (0.60, -0.60),  # equal-eccentricity outer bottom-right
 ]
 
-# The HMD FOV is rectangular per axis but the lens-visible corner is generally
-# rounded, especially through native OpenXR runtimes. Keep randomized targets
-# within the same radial eccentricity as the fixed ring cardinals. Returned
-# coordinates are written into each filename, so training labels remain exact.
-# One millith inside 0.88 so three-decimal filename/command rounding cannot
-# push a point just back outside the intended boundary.
+# The HMD FOV is rectangular per axis but the lens-visible corner is generally rounded
 _JITTER_MAX_RADIUS = 0.879
 
 
 def _jittered_grid_positions(session_seed, pass_index, n=22, jitter=0.12):
-    """Return n positions following the base path, each offset by a small random amount.
-    Seeded by (session_seed, pass_index) so every pass type gets different offsets.
-    When n < len(_JITTER_GRID_BASE), evenly-spaced points are taken to preserve
-    spatial coverage across the full outer→intermediate→near-center range."""
+    # Return n positions following the base path, each offset by a small random amount
     rng = random.Random(f"{session_seed}:{pass_index}")
     all_pos = []
     for bx, by in _JITTER_GRID_BASE:
@@ -126,27 +96,13 @@ def _jittered_grid_positions(session_seed, pass_index, n=22, jitter=0.12):
     return [all_pos[int(i * step)] for i in range(n)]
 
 
-# ── Blink-at-dot pass ─────────────────────────────────────────────────────────
-# The user fixates a pinned dot and blinks repeatedly with a relaxed brow.
-# Burst captures sample every phase of the blink sweep including the mid blink frames
-# that held-pose prompts never produce and that the model otherwise confuses
-# with lowered eyebrows (the blink -> eyebrow-wobble artifact). Training reads
-# these from the "blinkdot_x{±f}_y{±f}" label: gaze = dot coords, brow anchored
-# neutral, squeeze anchored 0, eyelid unsupervised (aperture unknown mid-sweep).
-#
-# Mid-eccentricity base positions (jittered per session): far corners + blinking
-# is an awkward combo users do badly, and four spread positions are enough for
-# the decorrelation this pass exists for.
+# -- Blink-at-dot pass --
 _BLINKDOT_BASE = [(-0.45, 0.35), (0.45, 0.35), (0.45, -0.35), (-0.45, -0.35)]
 _BLINKDOT_JITTER = 0.12
 BLINKDOT_BURST_FRAMES = 15  # per position
 BLINKDOT_BURST_INTERVAL = 0.2  # ~3 s of blinking per position
 
-# ── Closed-eye roam pass ──────────────────────────────────────────────────────
-# Eyes held shut while the user moves face/brows/cheeks around: diversifies
-# closed-lid appearance so "closed" is recognized under any facial pose. Only
-# the eyelid label is trusted in training ("closed_roam"); brow/squeeze/gaze
-# are all changing or unobservable and get zero weight.
+# -- Closed-eye roam pass --
 CLOSED_ROAM_FRAMES = 25
 CLOSED_ROAM_INTERVAL = 0.2
 
@@ -163,7 +119,7 @@ def _blinkdot_positions(session_seed):
 
 OVERLAY_CMD_PORT = 2113
 
-# Overlay command codes used by the passes below (see modes.cpp InteractiveMode).
+# Overlay command codes used by the passes below (see modes.cpp InteractiveMode)
 OVERLAY_CMD_PIN_DOT = 113  # >iff x y: persistent dot at (x, y); overlay acks 21
 OVERLAY_CMD_UNPIN = 114  # hide the pinned dot
 OVERLAY_SIG_PINNED = 21
@@ -171,25 +127,12 @@ OVERLAY_CMD_TEXT = 50  # >i + UTF-8: instruction card ("title\nsubtitle")
 
 
 def _overlay_text(cmd_sock, text):
-    """Show ``text`` on the overlay's instruction card. Sent BEFORE the matching
-    voice prompt starts so the card is up while it is being read, not after;
-    the overlay keeps it when the pass/target command follows."""
+    # Show text on the overlay's instruction card
     cmd_sock.sendto(struct.pack(">i", OVERLAY_CMD_TEXT) + text.encode("utf-8"), ("127.0.0.1", OVERLAY_CMD_PORT))
 
 
 def _drain_udp_socket(sock):
-    """Discard datagrams already buffered in ``sock``'s receive queue.
-
-    Called at the start of each overlay pass so a stale signal left over from
-    the previous pass's end-of-pass handshake (a late or duplicated ``19``)
-    isn't misread by the next pass's phase-1 loop. Reading a stale ``19`` there
-    breaks phase 1 immediately with ``phase1_done=False``, which makes the pass
-    skip its entire jittered-grid capture (phase 2). When several passes skip
-    like this the whole session races through in seconds and ends with the
-    "you are done" prompt far too early (the reported bug). The skip is
-    timing-dependent and shows up more in bigscreen, where ``drain_to_video``
-    copies frames for two queues off the one shared camera and so widens the
-    window in which packets pile up unread between passes."""
+    # Discard datagrams already buffered in sock's receive queue
     sock.setblocking(False)
     try:
         while True:
@@ -212,10 +155,7 @@ class OverlayPassesMixin:
             except queue.Empty:
                 pass
             except Exception:
-                # A transient grab/split/write failure for one eye must not drop
-                # the whole pass. Log the traceback (this is the only place the
-                # real cause of an aborted session would surface) and skip just
-                # this eye's capture for this point.
+                # A transient grab/split/write failure for one eye must not drop the whole pass
                 logger.exception(
                     "Overlay capture failed for eye index %d (label=%s); skipping this frame",
                     j,
@@ -255,12 +195,7 @@ class OverlayPassesMixin:
             if self.session_cancel.is_set():
                 break
 
-            # Isolate each pass: a transient error (frame grab, socket, codec)
-            # in one pass must NOT abort the whole multi-minute session. Before
-            # this, any exception here propagated to _run_collection's handler,
-            # which silently played "you are done" mid-run, e.g. completing
-            # gaze + squint then stopping before the widen/eyebrow passes. Log
-            # the full traceback and move on to the next pass instead.
+            # Isolate each pass: a transient error in one pass must NOT abort the whole multi-minute session
             try:
                 self.gui_queue.put(
                     (
@@ -274,8 +209,7 @@ class OverlayPassesMixin:
                     )
                 )
                 self.gui_queue.put(("progress", (pass_num + 1, total_passes)))
-                # Card first, then the voice: the overlay keeps this text when
-                # the pass command below starts the dots.
+                # Card first, then the voice: the overlay keeps this text when the pass command below starts the dots
                 _overlay_text(cmd_sock, prompt_text(f"panel_{key}"))
                 done = say(f"pass_{key}")
                 while not done.is_set():
@@ -284,10 +218,7 @@ class OverlayPassesMixin:
                     drain_to_video()
                     time.sleep(0.01)
 
-                # Clear any datagrams buffered while we were speaking (e.g. a
-                # leftover end-of-pass `19` from the previous pass). Otherwise
-                # phase 1 below reads that stale signal first, breaks with
-                # phase1_done=False, and silently skips this pass's capture.
+                # Clear any datagrams buffered while we were speaking
                 _drain_udp_socket(udp_sock)
                 send_cmd(pass_cmd)
 
@@ -384,10 +315,7 @@ class OverlayPassesMixin:
     def _burst_capture(
         self, seed, output_dir, n, video_writers, timestamp_files, drain_to_video, label, idx, frames, interval
     ):
-        """Capture `frames` snapshots ~`interval` seconds apart under one label.
-        Returns the next free capture index. Mirrors the headset-shift pass's
-        cadence (drain, wait, drain, capture) so full-session video keeps
-        flowing between snapshots."""
+        # Capture `frames` snapshots ~`interval` seconds apart under one label
         for _ in range(frames):
             if self.session_cancel.is_set():
                 break
@@ -411,10 +339,7 @@ class OverlayPassesMixin:
         send_cmd,
         cmd_sock,
     ):
-        """Blink-at-dot: pin the overlay dot at 4 jittered positions; the user
-        blinks repeatedly at each while holding a neutral brow (burst capture).
-        Falls back gracefully if the overlay exe predates cmd 113 (no ack 21):
-        the pass is skipped rather than capturing dot-less mislabeled gaze."""
+        # Blink-at-dot: pin the overlay dot at 4 jittered positions
         overlay_idx = base_idx
         self.gui_queue.put(("status", tr("data_collection.status_blinkdot")))
 
@@ -432,9 +357,7 @@ class OverlayPassesMixin:
             _drain_udp_socket(udp_sock)
             cmd_sock.sendto(struct.pack(">iff", OVERLAY_CMD_PIN_DOT, gx, gy), ("127.0.0.1", OVERLAY_CMD_PORT))
 
-            # Wait for the pin ack (21). An old overlay exe ignores 113 and
-            # never acks so skip the pass instead of labeling gaze at a dot the
-            # user cannot see.
+            # Wait for the pin ack (21)
             pinned = False
             deadline = time.time() + 2.0
             while time.time() < deadline and not self.session_cancel.is_set():
@@ -451,8 +374,7 @@ class OverlayPassesMixin:
                 self.gui_queue.put(("status", tr("data_collection.status_blinkdot_skipped")))
                 return overlay_idx
 
-            # Give the dot its appear/shrink animation + the user a beat to
-            # acquire it and start blinking.
+            # Give the dot its appear/shrink animation + the user a beat to acquire it and start blinking
             t0 = time.time()
             while time.time() - t0 < 1.2:
                 if self.session_cancel.is_set():
@@ -479,8 +401,7 @@ class OverlayPassesMixin:
         return overlay_idx
 
     def _run_blink_pass_no_overlay(self, seed, output_dir, n, video_writers, timestamp_files, drain_to_video, base_idx):
-        """No-overlay blink burst: fixate straight ahead and blink repeatedly.
-        Center-gaze-only version of the blinkdot pass (label carries 0,0)."""
+        # No-overlay blink burst: fixate straight ahead and blink repeatedly
         self.gui_queue.put(("status", tr("data_collection.status_blinkdot")))
         speech_done = say("blink_no_overlay")
         while not speech_done.is_set():
@@ -504,8 +425,7 @@ class OverlayPassesMixin:
     def _run_closed_roam_pass(
         self, seed, output_dir, n, video_writers, timestamp_files, drain_to_video, base_idx, use_overlay, cmd_sock
     ):
-        """Closed-eye roam: eyes shut, move face/brows/cheeks around (burst).
-        Works with or without the overlay (TTS carries the instruction)."""
+        # Closed-eye roam: eyes shut, move face/brows/cheeks around (burst)
         self.gui_queue.put(("status", tr("data_collection.status_closed_roam")))
         if use_overlay and cmd_sock is not None:
             _overlay_text(cmd_sock, prompt_text("closed_roam_panel"))
@@ -594,7 +514,7 @@ class OverlayPassesMixin:
     def _run_dilation_reference_pass(
         self, seed, output_dir, n, video_writers, timestamp_files, drain_to_video, base_idx, udp_sock, cmd_sock
     ):
-        """Collect fixation-matched dim/bright references, not diameter labels."""
+        # Collect fixation-matched dim/bright references, not diameter labels
         image_dir = os.path.join(output_dir, "DILATION_REFERENCE")
 
         def command(value, message=None):
@@ -616,7 +536,7 @@ class OverlayPassesMixin:
             return False
 
         try:
-            command(120)  # Center fixation target.
+            command(120)  # Center fixation target
             command(OVERLAY_CMD_TEXT, prompt_text("center_dot_panel"))
             for code, phase in ((130, "dim"), (131, "bright")):
                 if self.session_cancel.is_set():
@@ -647,6 +567,6 @@ class OverlayPassesMixin:
                     )
                     base_idx += 1
         finally:
-            command(132)  # Restore neutral illumination for subsequent passes.
+            command(132)  # Restore neutral illumination for subsequent passes
             command(121)
         return base_idx

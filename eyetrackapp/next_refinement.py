@@ -1,37 +1,5 @@
-"""On-device user refinement for the NEXT models, app-side, no training graph.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-
-Two independent parts, stored separately in the settings:
-
-**Session gaze refinement** (``settings.next_refine_gaze``), refitted at the
-end of every Smart Calib run and cleared with Smart Calib's reset. It corrects
-the model's pre-tanh gaze from the export's ``feat`` (L1, closed form) and
-``tap`` (L3, a small spatial adapter trained on the CPU in about a second)
-outputs. Each part is kept only when it beats the simpler one on calibration
-dots it did not see, and the total correction is clipped (``MAX_GAZE_DZ``).
-Past the gaze the calibration dots covered, each part holds the correction it
-had at that edge (``held_range``), so the model's own gaze carries on from
-there at its own rate.
-Its targets are the raw gaze the Smart Calib mapping in effect reads as each
-dot, so refined gaze then goes through Smart Calib as raw gaze did. It is
-stored as one opaque versioned payload, keyed to the model it was fitted on.
-
-**Per-user expression refinement** (``settings.next_refine_expression``),
-captured once in its own guided sequence and kept across sessions and Smart
-Calib runs. It only moves the ends the user showed it: per eye a lid surface
-(the relaxed open lid at the current gaze reads 0.75, the closed lid 0), the
-relaxed brow at 0.5, and an optional dim/bright pupil range. These replace
-Smart Calib's lid and brow anchors. Everything between and beyond those
-points is the model's own reading, rescaled: no widen or brow poses are
-taught, and nothing is fitted on the features. (An earlier version fitted a
-per-eye feature adapter to widen, squint and brow poses. A few seconds of
-each pose could not carry it: brows snapped between the taught ends, the
-widen end sat barely above neutral and the eyes drifted apart.)
-
-Both are ignored, with one log line, on any other model.
-"""
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 from __future__ import annotations
 
@@ -51,74 +19,42 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# Of the stored expression refinement. 1 held the feature adapter and the
-# widen end, which are gone: an entry of that format is ignored.
 FORMAT = 2
 Z_CLIP = 0.999
-# Largest gaze correction in pre-tanh units (about 0.4 of the model's range
-# near the centre): a calibration can refine the gaze, never fling it.
 MAX_GAZE_DZ = 0.6
-# A correction is fitted on the calibration dots only. Its terms are held at
-# the range they took there, widened by this fraction of that range on each
-# side. Without it a fit that shrinks the model's gaze towards the middle (and
-# reads the rest off the features) keeps shrinking it past the outer dots,
-# where the features no longer follow: the gaze then stops at a ring just
-# outside the dots however far the eye turns.
 HOLD_MARGIN = 0.1
 LOGIT_EPS = 1e-3
-# lambda = alpha * mean squared norm of a standardized feature row.
 RIDGE_ALPHAS = tuple(10.0**k for k in np.arange(-3.0, 2.01, 0.5))
-# A refinement is kept only when its leave-one-target-out error is at most this
-# share of the error without it.
 KEEP_IF_BELOW = 0.95
 MIN_TARGETS = 5
 MIN_FRAMES_PER_TARGET = 3
-# A frame counts for gaze only with this much lid (a blink reads no gaze).
 GAZE_MIN_LID = 0.3
 
 LID_NEUTRAL = 0.75
 BROW_NEUTRAL = 0.5
 LID_SURFACE_EPS = 0.03
-# A closed capture is taken as this eye's closed lid only when it reads at most
-# CLOSED_MAX and at least CLOSED_MIN_GAP below the relaxed open lid. Anything
-# else was not a closed eye (opened early, or a camera the model cannot read
-# shut), and stretching the lid down to it would shut the eye at half mast and
-# pull the two eyes apart. The model's own closed end (0) is kept then.
 CLOSED_MAX = 0.35
 CLOSED_MIN_GAP = 0.25
-# The closed end sits this much above the closed reading, so its noise still
-# reads as fully closed.
 CLOSED_MARGIN = 0.02
-# A relaxed brow outside this range is not anchored.
 BROW_NEUTRAL_MIN = 0.05
 BROW_NEUTRAL_MAX = 0.95
-# Neutral frames with the lid below this share of the capture's usual lid are
-# blinks, not the relaxed open eye.
 NEUTRAL_BLINK_FRACTION = 0.6
 NEUTRAL_MIN_FRAMES = 10
-# Pupil: the user's bright and dim readings are mapped here (0 constricted .. 1 dilated).
 PUPIL_BRIGHT_TARGET = 0.25
 PUPIL_DIM_TARGET = 0.75
 PUPIL_MIN_RANGE = 0.05
-# Same as next_model.PUPIL_LID_HOLD: below it the lid hides the pupil.
 PUPIL_MIN_LID = 0.25
 
 GAZE_SLOTS = ("fused", "mono_l", "mono_r")
-# Where each slot sits in the 12-vector [brow_l lid_l sq_l brow_r lid_r sq_r gx gy gx_l gy_l gx_r gy_r].
 _SLOT_COLUMNS = {"fused": slice(6, 8), "mono_l": slice(8, 10), "mono_r": slice(10, 12)}
 
-# Expression capture steps (see ExpressionCaptureController).
 STEP_NEUTRAL = "neutral"
 STEP_CLOSED = "closed"
 STEP_PUPIL_BRIGHT = "pupil_bright"
 STEP_PUPIL_DIM = "pupil_dim"
 
 
-# ── numerics ──────────────────────────────────────────────────────────────────
-
-
 def pre_tanh(y) -> np.ndarray:
-    """atanh of a model gaze, clipped so a saturated output stays finite. Float64."""
     return np.arctanh(np.clip(np.asarray(y, dtype=np.float64), -Z_CLIP, Z_CLIP))
 
 
@@ -132,10 +68,6 @@ def sigmoid(x) -> np.ndarray:
 
 
 def ridge_solve(X0, F, R, lam: float, w=None):
-    """Least squares ``R ~ X0 B + F U`` with ``X0`` unpenalized and ``lam
-    ||U||^2``; optional row weights ``w``. Returns (B, U). Either block may be
-    None. Solved on the part of F and R that X0 does not explain (Frisch-Waugh),
-    in the dual when there are fewer rows than features."""
     R = np.asarray(R, dtype=np.float64)
     n = R.shape[0]
     s = np.ones(n) if w is None else np.sqrt(np.asarray(w, dtype=np.float64))
@@ -156,8 +88,6 @@ def ridge_solve(X0, F, R, lam: float, w=None):
 
 
 def held_range(values) -> np.ndarray:
-    """[[low per column], [high per column]] of the rows of ``values``, widened
-    by HOLD_MARGIN of the span on each side."""
     values = np.asarray(values, dtype=np.float64)
     low, high = values.min(0), values.max(0)
     pad = HOLD_MARGIN * (high - low)
@@ -183,18 +113,8 @@ def _unb64(text: str, shape) -> np.ndarray:
     return a.reshape(shape)
 
 
-# ── residual adapter ─────────────────────────────────────────────────────────
-
-
 @dataclass
 class ResidualAdapter:
-    """``delta = (x A + b) + ((f - mu) / sd) U``, clipped to +-max_delta.
-
-    ``x`` is the adapted value itself (pre-tanh gaze, with its unpenalized
-    affine ``A``) or nothing (expression adapters: ``A`` None). ``x_range``
-    and ``f_range`` ([[low], [high]] per output) are what ``x`` and the feature
-    term spanned where it was fitted: both are held inside them."""
-
     b: np.ndarray
     U: np.ndarray
     mu: np.ndarray
@@ -210,8 +130,6 @@ class ResidualAdapter:
         return int(self.U.shape[0])
 
     def delta(self, x, f) -> np.ndarray | None:
-        """The correction for one frame (or rows); None without features of
-        this adapter's width."""
         if f is None:
             return None
         f = np.asarray(f, dtype=np.float64)
@@ -270,18 +188,17 @@ class ResidualAdapter:
 
 @dataclass
 class FitReport:
-    kind: str  # "none", "l1" or "l3"
+    kind: str
     loto_none: float
     loto_l1: float | None = None
     alpha: float | None = None
     frames: int = 0
     targets: int = 0
-    cv_base: float | None = None  # held-out dot error of what L3 builds on
+    cv_base: float | None = None
     cv_l3: float | None = None
 
 
 def _loto_errors(groups, fit_predict, R):
-    """Mean absolute error of each held-out group's prediction."""
     errs = []
     for g in np.unique(groups):
         k = groups == g
@@ -291,10 +208,6 @@ def _loto_errors(groups, fit_predict, R):
 
 
 def _fit_l1(z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None) -> ResidualAdapter:
-    """Ridge residual ``R ~ z A + b + std(f) U`` on ``rows``, A and b free.
-    ``groups`` names each frame's dot: the model's gaze is then held to the
-    span of its middle reading per dot, not of single frames (a noisy model
-    gaze strays well past the outer dots and would move the edge out with it)."""
     mu, sd = _standardize(f[rows])
     Ft = (f[rows] - mu) / sd
     lam = alpha * float((Ft**2).sum(1).mean() or 1.0)
@@ -319,11 +232,6 @@ def _per_group_median(values, groups):
 
 
 class _L1Kernel:
-    """The L1 ridge in kernel form, on features standardized over every frame,
-    for fast refits on row subsets: one eigendecomposition per subset gives
-    every lambda, and leave-one-dot-out predictions come in closed form
-    (``e_-g = (I - S_gg)^-1 e_g`` for a linear smoother ``S``)."""
-
     def __init__(self, z, R, f):
         mu, sd = _standardize(f)
         Fs = (f - mu) / sd
@@ -346,7 +254,6 @@ class _L1Kernel:
         return self._cache[key]
 
     def loo(self, rows, groups, alpha, max_delta=MAX_GAZE_DZ):
-        """Each row's delta from the fit on ``rows`` without its own group."""
         tr, _, H, _, _, vals, Q, energy = self._parts(rows)
         w = vals / (vals + alpha * energy)
         R = self.R[tr]
@@ -359,7 +266,6 @@ class _L1Kernel:
         return np.clip(out, -max_delta, max_delta)
 
     def predict(self, rows, alpha, apply, max_delta=MAX_GAZE_DZ):
-        """Deltas of the ``apply`` rows from the fit on ``rows``."""
         tr, P, _, IH, Ktt, vals, Q, energy = self._parts(rows)
         R = self.R[tr]
         v = IH @ (Q @ ((Q.T @ (IH @ R)) / (vals + alpha * energy)[:, None]))
@@ -369,10 +275,6 @@ class _L1Kernel:
 
 
 def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
-    """Fit one gaze slot. ``z`` (n, 2) pre-tanh model gaze, ``z_target`` (n, 2)
-    where it should be, ``groups`` the target (dot) of each frame, ``f`` (n, d)
-    features. Returns (ResidualAdapter or None, FitReport). The adapter is None
-    when it does not beat leaving the gaze alone, one target left out at a time."""
     z = np.asarray(z, dtype=np.float64)
     R = np.asarray(z_target, dtype=np.float64) - z
     f = np.asarray(f, dtype=np.float64)
@@ -400,8 +302,6 @@ def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
     return _fit_l1(z, R, f, every, best[1], max_delta, groups), report
 
 
-# ── spatial gaze adapter (L3) ────────────────────────────────────────────────
-
 TAP_RANK = 12
 L3_WIDTH = 4
 L3_GRID = 3
@@ -411,8 +311,6 @@ L3_LR = 0.03
 L3_DECAY = 1e-3
 HUBER_DELTA = 0.05
 L3_FOLDS = 4
-# L3 is kept only when its held-out dot error is at most this share of L1's
-# (or of no refinement's, when L1 was not kept).
 L3_KEEP_IF_BELOW = 0.9
 _L3_PARAMS = ("V", "c", "W2", "b2", "W3", "b3")
 
@@ -422,15 +320,12 @@ def hardswish(a):
 
 
 def _hardswish_both(a):
-    """Hardswish and its derivative."""
     c = np.clip(a + 3.0, 0.0, 6.0)
     return a * c / 6.0, (c + a * ((a > -3.0) & (a < 3.0))) / 6.0
 
 
 @lru_cache(maxsize=8)
 def pool_matrix(h: int, w: int, grid: int) -> np.ndarray:
-    """(cells, h * w) adaptive average pooling onto a grid of at most grid x grid
-    (cached: do not modify)."""
     gh, gw = min(grid, h), min(grid, w)
     P = np.zeros((gh * gw, h * w))
     for i in range(gh):
@@ -444,15 +339,12 @@ def pool_matrix(h: int, w: int, grid: int) -> np.ndarray:
 
 
 def smooth_l1(e, delta: float):
-    """(loss, d loss / d e) elementwise."""
     a = np.abs(e)
     small = a < delta
     return np.where(small, 0.5 * e * e / delta, a - 0.5 * delta), np.where(small, e / delta, np.sign(e))
 
 
 def l3_init(k: int, d_in: int, rng, dtype=np.float32) -> dict:
-    """Zero output layer and zero tap inputs to the MLP: the adapter starts as
-    the identity and the decay pulls it back toward ignoring the tap."""
     width, hidden = L3_WIDTH, L3_HIDDEN
     W2 = np.zeros((d_in, hidden))
     W2[-2:] = rng.normal(size=(2, hidden))
@@ -467,13 +359,11 @@ def l3_init(k: int, d_in: int, rng, dtype=np.float32) -> dict:
 
 
 def l3_forward(theta, X, P, z_in):
-    """Batched over M models. theta: {name: (M, ...)}, X (N, E, S, k) the
-    reduced tap, P (G, S) pooling, z_in (M, N, 2). Returns (delta (M, N, 2), cache)."""
     n, e, s, k = X.shape
     m = z_in.shape[0]
     A1 = np.matmul(X.reshape(1, n * e * s, k), theta["V"]) + theta["c"][:, None, :]
     H1, G1 = _hardswish_both(A1.reshape(m, n * e, s, -1))
-    Q = np.matmul(P, H1)  # (M, N*E, G, r)
+    Q = np.matmul(P, H1)
     u = np.concatenate((Q.reshape(m, n, -1), z_in), axis=2)
     H2, G2 = _hardswish_both(np.matmul(u, theta["W2"]) + theta["b2"][:, None, :])
     delta = np.matmul(H2, theta["W3"]) + theta["b3"][:, None, :]
@@ -481,8 +371,6 @@ def l3_forward(theta, X, P, z_in):
 
 
 def l3_loss_grad(theta, theta0, X, P, z_in, target, w, decay=None, delta_h=None):
-    """Per-model loss (M,) and gradients of sum_n w_mn * smooth_l1(z_in + delta
-    - target) + decay * ||theta - theta0||^2; rows of w sum to one."""
     decay = L3_DECAY if decay is None else decay
     delta_h = HUBER_DELTA if delta_h is None else delta_h
     n, e, s, k = X.shape
@@ -510,8 +398,6 @@ def l3_loss_grad(theta, theta0, X, P, z_in, target, w, decay=None, delta_h=None)
 
 
 def l3_train(theta0, X, P, z_in, target, w, steps=None, lr=None):
-    """Full-batch Adam from theta0 (broadcast over the M models) with a cosine
-    learning rate."""
     steps, lr = steps or L3_STEPS, lr or L3_LR
     m = z_in.shape[0]
     theta = {k: np.repeat(v[None], m, 0).copy() for k, v in theta0.items()}
@@ -531,14 +417,9 @@ def l3_train(theta0, X, P, z_in, target, w, steps=None, lr=None):
 
 @dataclass
 class SpatialAdapter:
-    """``delta = MLP([pool(hardswish(conv1x1(std(tap)))), z_in])``, the tap of
-    the slot's eye(s) ``(E, C, H, W)``; clipped by the caller with L1.
-    ``d_range`` ([[low], [high]]) is what it gave on the frames it was fitted
-    on: its correction is held inside that."""
-
-    mu: np.ndarray  # (C,)
-    sd: np.ndarray  # (C,)
-    W1: np.ndarray  # (C, r)
+    mu: np.ndarray
+    sd: np.ndarray
+    W1: np.ndarray
     c: np.ndarray
     W2: np.ndarray
     b2: np.ndarray
@@ -571,8 +452,6 @@ class SpatialAdapter:
 
 
 def _reduce_taps(taps):
-    """Standardize (N, E, C, H, W) taps per channel and project onto the
-    whitened top principal channels: (X (N, E, H*W, k), mu, sd, Pw (C, k))."""
     n, e, c, h, w = taps.shape
     x = np.asarray(taps, dtype=np.float32).reshape(n, e, c, h * w).transpose(0, 1, 3, 2)
     flat = x.reshape(-1, c)
@@ -601,18 +480,12 @@ def _per_dot_error(pred, target, groups) -> float:
 
 
 def fit_spatial(z, z_target, groups, f, taps, l1_alpha):
-    """L3 on top of L1 (``l1_alpha`` None: on the model's own gaze), checked
-    on held-out dots. Returns (SpatialAdapter fitted on every dot, held-out
-    dot error without it, held-out dot error with it)."""
     z = np.asarray(z, dtype=np.float64)
     T = np.asarray(z_target, dtype=np.float64)
     R = T - z
     fold, K = _dot_folds(groups)
     kernel = None if l1_alpha is None else _L1Kernel(z, R, f)
 
-    # z_in per model: models 0..K-1 hold fold k out, model K sees every dot.
-    # Training rows read L1 fitted without their own dot, so L3 learns what L1
-    # leaves on an unseen dot, not L1's in-sample residual.
     n = len(z)
     z_in = np.repeat(z[None], K + 1, 0)
     if kernel is not None:
@@ -655,11 +528,7 @@ def fit_spatial(z, z_target, groups, f, taps, l1_alpha):
     return adapter, cv_base, cv_l3
 
 
-# ── session gaze refinement ──────────────────────────────────────────────────
-
-
 _MAGIC = b"NXR"
-# 3 added the held ranges of each adapter. A version 2 payload (none) still loads.
 _PAYLOAD_VERSION = 3
 _PAYLOAD_VERSIONS = (2, 3)
 _HEADER = struct.Struct("<3sB8sHHHHB")
@@ -667,13 +536,10 @@ _SLOT = struct.Struct("<BBB")
 
 
 def model_key(name) -> str:
-    """Opaque key of a model file name (what a stored refinement is bound to)."""
     return hashlib.sha256(str(name).encode("utf-8")).hexdigest()[:16]
 
 
 def _put(parts: list, a) -> None:
-    """One array: dtype code (0 float32, 1 float16), ndim, dims, data. Large
-    weight matrices that fit go as float16; offsets and scales stay float32."""
     a = np.asarray(a, dtype=np.float32)
     half = a.ndim == 2 and a.size >= 256 and float(np.abs(a).max(initial=0.0)) < 6e4
     data = np.ascontiguousarray(a, dtype=np.float16 if half else np.float32)
@@ -696,7 +562,6 @@ def _take(buf: bytes, at: int):
 
 
 def _range_out(r) -> np.ndarray:
-    """A held range for the payload: empty when the adapter has none."""
     return np.zeros((0, 2)) if r is None else np.asarray(r, dtype=np.float64)
 
 
@@ -710,19 +575,13 @@ def _range_in(a):
 
 @dataclass
 class GazeRefinement:
-    """Per-session gaze refinement of the fused gaze and each eye's own gaze:
-    L1 adapters (``slots``) and L3 adapters (``spatial``) per slot."""
-
-    model: str | None = None  # model_key() of the model it was fitted on
+    model: str | None = None
     feat_dim: int | None = None
-    tap_shape: tuple | None = None  # (C, H, W) of the tap output, or None
-    slots: dict = field(default_factory=dict)  # slot -> ResidualAdapter
-    spatial: dict = field(default_factory=dict)  # slot -> SpatialAdapter
+    tap_shape: tuple | None = None
+    slots: dict = field(default_factory=dict)
+    spatial: dict = field(default_factory=dict)
 
     def apply(self, vec, feat, valid_l: bool, valid_r: bool, tap=None) -> np.ndarray:
-        """Refined copy of a 12-vector (app convention, gaze +up). The fused gaze
-        is the monocular gaze of the one present eye when the other is absent
-        (the model's own routing), so it then uses that eye's adapters."""
         out = np.array(vec, dtype=np.float64)
         if out.shape[0] < 8 or feat is None:
             return out
@@ -761,7 +620,6 @@ class GazeRefinement:
         return out
 
     def to_payload(self) -> str:
-        """Compact versioned binary (base64) of the whole state."""
         c, h, w = self.tap_shape or (0, 0, 0)
         names = [k for k in GAZE_SLOTS if k in self.slots or k in self.spatial]
         parts = [
@@ -839,30 +697,19 @@ class GazeRefinement:
         return state
 
 
-# ── per-user expression refinement ───────────────────────────────────────────
-
-
 def _lid_basis(g) -> np.ndarray:
-    """Quadratic in gaze (x, y; +y up) with separate up and down slopes."""
     g = np.atleast_2d(np.asarray(g, dtype=np.float64))
     up, down = np.maximum(g[:, 1], 0.0), np.minimum(g[:, 1], 0.0)
     return np.c_[np.ones(len(g)), g[:, 0], up, down, g[:, 0] ** 2, g[:, 1] ** 2]
 
 
 def fit_open_lid(lid, gaze, ridge: float = 0.05) -> np.ndarray:
-    """o(g) weights from neutral open-eye readings at the gaze they were made
-    at. The slopes are ridged, so a capture at one gaze gives a constant."""
     X = _lid_basis(gaze)
     pen = np.diag([0.0, 1.0, 1.0, 1.0, 1.0, 1.0]) * ridge * max(len(X), 1)
     return np.linalg.solve(X.T @ X + pen + 1e-9 * np.eye(6), X.T @ np.asarray(lid, dtype=np.float64))
 
 
 def anchor_neutral(value: float, neutral, target: float) -> float:
-    """``value`` remapped so the user's resting reading ``neutral`` is
-    ``target``: piecewise-linear through (0, 0), (neutral, target) and (1, 1),
-    so both ends stay and only the resting point moves. The same remap as
-    Smart Calib's anchors (next_smartcal.next_smartcal_neutral_apply). No
-    ``neutral``: the value as it is."""
     if neutral is None or not 0.0 < float(neutral) < 1.0:
         return float(value)
     n, v = float(neutral), min(1.0, max(0.0, float(value)))
@@ -873,14 +720,8 @@ def anchor_neutral(value: float, neutral, target: float) -> float:
 
 @dataclass
 class LidSurface:
-    """One eye's lid remap. The user's relaxed open lid at the current gaze,
-    o(g), reads LID_NEUTRAL and their closed lid 0. Above o(g) the model's
-    own range up to 1 is kept, so a widen is as strong as the model reads it."""
-
-    o: np.ndarray  # 6 weights of o(g)
+    o: np.ndarray
     closed: float = 0.0
-    # (x0, x1, y0, y1): the gaze the neutral captures covered. o(g) is held at
-    # its edge beyond it: a quadratic carried on past its dots says anything.
     box: tuple | None = None
 
     def open_at(self, gaze) -> np.ndarray:
@@ -901,12 +742,10 @@ class LidSurface:
 @dataclass
 class EyeExpressionRefinement:
     surface: LidSurface | None = None
-    brow_neutral: float | None = None  # this eye's relaxed brow reading
-    pupil_range: tuple | None = None  # raw (bright, dim) readings
+    brow_neutral: float | None = None
+    pupil_range: tuple | None = None
 
     def apply(self, brow, lid, squeeze, gaze):
-        """(brow, lid, squeeze) refined for one frame of this eye. ``gaze`` is
-        the model's own fused gaze (+up)."""
         brow, lid, squeeze = float(brow), float(lid), float(squeeze)
         brow = anchor_neutral(brow, self.brow_neutral, BROW_NEUTRAL)
         if self.surface is not None:
@@ -914,9 +753,6 @@ class EyeExpressionRefinement:
         return brow, lid, squeeze
 
     def apply_pupil(self, pupil, present: bool, lid: float):
-        """The user's bright..dim range onto PUPIL_BRIGHT..DIM_TARGET, only for
-        a present eye whose lid shows the pupil; anything else passes as is (0
-        on an absent eye must stay "absent", never "constricted")."""
         if self.pupil_range is None or pupil is None or not present or lid < PUPIL_MIN_LID or not np.isfinite(pupil):
             return pupil
         bright, dim = self.pupil_range
@@ -956,7 +792,7 @@ class EyeExpressionRefinement:
 class ExpressionRefinement:
     model: str | None = None
     feat_dim: int | None = None
-    eyes: dict = field(default_factory=dict)  # "l" / "r" -> EyeExpressionRefinement
+    eyes: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -974,17 +810,9 @@ class ExpressionRefinement:
         return cls(model=d.get("model"), feat_dim=d.get("feat_dim"), eyes=eyes)
 
 
-# ── captured passes ──────────────────────────────────────────────────────────
-
-
 @dataclass
 class PassRecord:
-    """One shared-model pass as the model gave it, before any refinement:
-    the 12-vector in app convention (gaze +up), this pass's features or None,
-    which eyes were real, the raw pupil pair or None and the tap (2, C, H, W,
-    float16) or None."""
-
-    t: float  # time.monotonic()
+    t: float
     vec: np.ndarray
     feat: np.ndarray | None
     valid_l: bool
@@ -1001,8 +829,6 @@ def frames_between(frames, start: float, end: float) -> list:
 
 
 def capture_windows(events) -> dict:
-    """{key: [(start, end), ...]} from (time, "capture", key) / (time,
-    "captured", key) event pairs (Smart Calib's run events)."""
     windows, open_at = {}, {}
     for t, kind, key in events:
         if kind == "capture":
@@ -1012,13 +838,7 @@ def capture_windows(events) -> dict:
     return windows
 
 
-# ── fitting: gaze ────────────────────────────────────────────────────────────
-
-
 def invert_mapping(to_tangents, target, start, iterations: int = 30, tol: float = 1e-5):
-    """The raw model gaze (x, y) that ``to_tangents(x, y)`` maps onto
-    ``target`` (tangents), by damped Gauss-Newton from ``start``. None when it
-    does not converge inside the model's range."""
     p = np.clip(np.asarray(start, dtype=np.float64), -0.98, 0.98)
     t = np.asarray(target, dtype=np.float64)
     h = 1e-4
@@ -1044,9 +864,6 @@ def invert_mapping(to_tangents, target, start, iterations: int = 30, tol: float 
 
 
 def _slot_data(frames, slot):
-    """(z (n, 2), features (n, d), taps (n, E, C, H, W) or None, keep mask) of
-    a gaze slot over PassRecords; frames whose eye(s) are absent or closed are
-    dropped. Taps are None unless every kept frame has one."""
     cols = _SLOT_COLUMNS[slot]
     eyes = (0, 1) if slot == "fused" else ((0,) if slot == "mono_l" else (1,))
     keep, Z, Fs, Ts = [], [], [], []
@@ -1071,9 +888,6 @@ def _slot_data(frames, slot):
 
 
 def fit_gaze_slot(z, z_target, groups, f, taps=None):
-    """One gaze slot: L1 (kept by leaving one dot out), then L3 on top of it
-    when taps are given (kept by held-out dot folds). Returns (ResidualAdapter
-    or None, SpatialAdapter or None, FitReport)."""
     z, z_target = np.asarray(z, dtype=np.float64), np.asarray(z_target, dtype=np.float64)
     f, groups = np.asarray(f, dtype=np.float64), np.asarray(groups)
     keep = np.all(np.isfinite(z), 1) & np.all(np.isfinite(z_target), 1) & np.all(np.isfinite(f), 1)
@@ -1093,17 +907,10 @@ def fit_gaze_slot(z, z_target, groups, f, taps=None):
 
 
 def fit_gaze_refinement(dot_frames: dict, dot_targets: dict, slots, model=None, feat_dim=None, tap_shape=None):
-    """Fit the session gaze refinement. ``dot_frames`` {dot: [PassRecord]},
-    ``dot_targets`` {dot: (raw x, raw y)} the model-space gaze each dot should
-    read (see invert_mapping), ``slots`` the gaze slots to fit, ``model`` the
-    model file name. Returns (GazeRefinement or None, {slot: FitReport}); the
-    state returned is the stored one, read back from its payload."""
     refinement = GazeRefinement(
         model=model_key(model), feat_dim=feat_dim, tap_shape=None if tap_shape is None else tuple(tap_shape)
     )
     reports = {}
-    # Dots shown at the same place (the layout repeats the centre) are one
-    # target: a held-out target is then never also a training one.
     places = {}
     for dot, target in dot_targets.items():
         if target is not None:
@@ -1139,27 +946,18 @@ def fit_gaze_refinement(dot_frames: dict, dot_targets: dict, slots, model=None, 
     return GazeRefinement.from_payload(refinement.to_payload()), reports
 
 
-# ── fitting: expressions ─────────────────────────────────────────────────────
-
-
 def _median(values):
     values = [float(v) for v in values if np.isfinite(v)]
     return float(np.median(values)) if values else None
 
 
 def closed_end(closed_reading, open_reading: float) -> float | None:
-    """Where the lid surface's closed end goes for a closed capture that read
-    ``closed_reading`` on an eye whose relaxed open lid reads
-    ``open_reading``. None when that was not a closed eye (see CLOSED_MAX)."""
     if closed_reading is None or closed_reading > min(CLOSED_MAX, open_reading - CLOSED_MIN_GAP):
         return None
     return max(0.0, float(closed_reading)) + CLOSED_MARGIN
 
 
 def fit_expression_eye(step_frames: dict, eye: int):
-    """One eye's EyeExpressionRefinement from {step: [PassRecord]}: where
-    this user's relaxed lid (by gaze) and brow read, and where their closed
-    lid reads. None when there is no usable neutral capture of this eye."""
     base = 3 * eye
     name = "lr"[eye]
 
@@ -1171,7 +969,6 @@ def fit_expression_eye(step_frames: dict, eye: int):
     neutral = neutral[np.isfinite(neutral).all(1)]
     if len(neutral) < NEUTRAL_MIN_FRAMES:
         return None
-    # A blink during the neutral captures is not the relaxed open lid.
     neutral = neutral[neutral[:, 1] >= NEUTRAL_BLINK_FRACTION * np.median(neutral[:, 1])]
     if len(neutral) < NEUTRAL_MIN_FRAMES:
         return None
@@ -1201,7 +998,6 @@ def fit_expression_eye(step_frames: dict, eye: int):
     if BROW_NEUTRAL_MIN <= relaxed_brow <= BROW_NEUTRAL_MAX:
         result.brow_neutral = relaxed_brow
 
-    # Pupil range, present open eyes only.
     def pupils(step):
         return [
             float(fr.pupil[eye])
@@ -1216,7 +1012,6 @@ def fit_expression_eye(step_frames: dict, eye: int):
 
 
 def fit_expression_refinement(step_frames: dict, model=None, feat_dim=None):
-    """Both eyes' expression refinement from {step: [PassRecord]}, or None."""
     out = ExpressionRefinement(model=model, feat_dim=feat_dim)
     for key, eye in (("l", 0), ("r", 1)):
         fitted = fit_expression_eye(step_frames, eye)
@@ -1225,14 +1020,7 @@ def fit_expression_refinement(step_frames: dict, model=None, feat_dim=None):
     return out if out.eyes else None
 
 
-# ── the live state a shared NEXT model applies ───────────────────────────────
-
-
 class NextRefinement:
-    """What one shared NEXT session applies to each raw pass, plus the pass
-    recorder the calibration runs read. Built by the stereo coordinator; the
-    eye threads sync it from the settings, the runner calls process()."""
-
     def __init__(self, model: str | None = None, feat_dim: int | None = None, tap_shape=None):
         self.model = model
         self.feat_dim = feat_dim
@@ -1264,9 +1052,7 @@ class NextRefinement:
     def expression(self, state) -> None:
         self._expr_entry = (state, state is not None and self.matches(state))
 
-    # settings -> state
     def sync(self, settings) -> None:
-        """Pick up the stored refinements when the settings objects changed."""
         gaze_src = getattr(settings, "next_refine_gaze", None)
         expr_src = getattr(settings, "next_refine_expression", None)
         if (gaze_src, expr_src) == self._sources:
@@ -1283,18 +1069,16 @@ class NextRefinement:
             return None
         try:
             state = load(src)
-        except Exception as exc:  # a damaged entry never stops tracking
+        except Exception as exc:
             logger.warning("NEXT refinement: ignoring the stored %s refinement (%s).", what, exc)
             return None
         return state
 
     def matches(self, state) -> bool:
-        """A refinement only applies on the model (and output shapes) it was fitted on."""
         if isinstance(state, GazeRefinement):
             same = state.model == self._model_key and (state.feat_dim or None) == (self.feat_dim or None)
             same = same and (not state.spatial or state.tap_shape == self.tap_shape)
         else:
-            # Lid and brow readings are the model's; nothing in it reads the features.
             same = state.model == self.model
         if not same:
             key = (type(state).__name__, state.model, state.feat_dim)
@@ -1313,7 +1097,6 @@ class NextRefinement:
                 )
         return same
 
-    # recording
     def start_recording(self) -> None:
         with self._lock:
             self._recording = []
@@ -1329,8 +1112,6 @@ class NextRefinement:
 
     @contextmanager
     def capturing(self, gaze: bool = True, expression: bool = False):
-        """Record passes and bypass the named refinements meanwhile, so the
-        recording is what the model itself read."""
         self.suspend_gaze, self.suspend_expression = gaze, expression
         self.start_recording()
         try:
@@ -1340,16 +1121,10 @@ class NextRefinement:
             if self._recording is not None:
                 self.stop_recording()
 
-    # per pass
     def process(self, raw, gaze_y_sign: float, feat, valid: dict, pupil, eye_ids=(None, None), tap=None):
-        """Refine one raw pass in the model's own convention (gaze Y as the
-        export gives it); returns (raw, pupil). Records the unrefined pass first
-        while a recording is on. ``tap`` (2, C, H, W) is read only while
-        recording or when a spatial adapter applies."""
         raw = np.asarray(raw, dtype=np.float32)
         gaze_state, gaze_ok = self._gaze_entry
         expr_state, expr_ok = self._expr_entry
-        # The gaze refinement reads the features; the expression one does not.
         gaze_on = gaze_ok and not self.suspend_gaze and feat is not None
         expr_on = expr_ok and not self.suspend_expression
         if self._recording is None and not (gaze_on or expr_on):
@@ -1358,7 +1133,7 @@ class NextRefinement:
         valid_r = bool(valid.get(eye_ids[1], True))
         vec = raw.astype(np.float64).copy()
         ys = [7, 9, 11] if vec.shape[0] >= 12 else [7]
-        vec[ys] *= gaze_y_sign  # app convention: +up
+        vec[ys] *= gaze_y_sign
         if feat is not None:
             feat = np.asarray(feat, dtype=np.float64)
             if feat.ndim != 2 or feat.shape[0] != 2:
@@ -1401,32 +1176,24 @@ class NextRefinement:
         return out.astype(np.float32), result_pupil
 
     def expression_active(self, eye: int) -> bool:
-        """Whether this eye's lid surface and brow anchor replace Smart Calib's."""
         state, ok = self._expr_entry
         eye_state = None if state is None else state.eyes.get("l" if eye == 0 else "r")
         return eye_state is not None and eye_state.surface is not None and not self.suspend_expression and ok
 
 
-# ── expression capture sequence ──────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class CaptureStep:
     name: str
-    text_key: str  # lang key shown and spoken in the headset
+    text_key: str
     dot: tuple = (0.0, 0.0)
-    # From the moment the prompt has been shown and spoken (and its dot is up).
     settle_s: float = 1.5
     capture_s: float = 1.5
 
 
-# Neutral at several gaze points so o(g) can follow the gaze.
 NEUTRAL_DOTS = ((0.0, 0.0), (-0.5, 0.0), (0.5, 0.0), (0.0, 0.5), (0.0, -0.5))
 
 
 def expression_steps(pupil: bool = False) -> tuple:
-    """A relaxed face at each neutral dot, then closed eyes: the two ends the
-    refinement anchors. Every step keeps the same beat (settle, capture)."""
     steps = [CaptureStep(STEP_NEUTRAL, "refine.neutral", dot, settle_s=1.0) for dot in NEUTRAL_DOTS]
     steps.append(CaptureStep(STEP_CLOSED, "refine.closed"))
     if pupil:
@@ -1438,15 +1205,6 @@ def expression_steps(pupil: bool = False) -> tuple:
 
 
 class ExpressionCaptureController:
-    """The expression capture as a state machine over time: each step shows
-    its prompt and dot, waits ``settle_s`` for the face to get there, then
-    captures for ``capture_s``. tick(now) returns the actions due (for the
-    overlay) and the capture windows build up in ``windows``.
-
-    A prompt's actions are returned alone. The settle starts at the next
-    tick, which the caller makes once it has shown and spoken the prompt, so
-    a long sentence or a slow voice never eats into the time to act on it."""
-
     PROMPT, SETTLE, CAPTURE, DONE = "prompt", "settle", "capture", "done"
 
     def __init__(self, steps):
@@ -1491,7 +1249,6 @@ class ExpressionCaptureController:
         return actions
 
     def step_frames(self, frames) -> dict:
-        """{step name: [PassRecord]} of the recorded frames inside each window."""
         out = {}
         for name, windows in self.windows.items():
             for start, end in windows:

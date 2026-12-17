@@ -23,13 +23,12 @@ from ui_theme import color
 logger = logging.getLogger(__name__)
 
 
-# Selectable headsets: NEXT uses the headset's NEXT family for ETVR/BSB/PSVR at
-# the chosen model size.
+# Selectable headsets: NEXT uses the headset's NEXT family for ETVR/BSB/PSVR at the chosen model size
 _MODEL_VARIANTS = HMD_TYPES
-# Dropdown text per stored headset. PSVR and Tobii share one model family.
+# Dropdown text per stored headset
 _HEADSET_LABELS = {"ETVR": "ETVR", "BSB": "BSB", "PSVR": "PSVR/TOBII"}
 
-# Left/right eyelid and eyebrow sync sliders: 0 = off .. SYNC_MAX = strongest.
+# Left/right eyelid and eyebrow sync sliders: 0 = off .
 SyncStrength = Annotated[int, Field(ge=0, le=SYNC_MAX)]
 
 
@@ -55,7 +54,7 @@ class TrackingAlgorithmValidationModel(BaseValidationModel):
     @field_validator("gui_gaze_scale_x", "gui_gaze_scale_y", mode="before")
     @classmethod
     def _snap_gaze_scale(cls, v):
-        # The slider reports long fractions while dragged.
+        # The slider reports long fractions while dragged
         return round(min(max(finite_float(v), 0.0), 2.0), 2)
 
 
@@ -66,9 +65,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
     def __init__(self, config, widget_id, **kwargs):
         super().__init__(config=config, widget_id=widget_id, **kwargs)
         self.validation_model = TrackingAlgorithmValidationModel
-        # Full EyeTrackConfig: needed to persist the manual-override flag and to
-        # register a listener that keeps the model combobox synced with the
-        # auto-shift performed when the setup mode changes.
+        # Full EyeTrackConfig: needed to persist the manual-override flag
         self._main_config = kwargs.get("settings")
         self.gui_DADDY = f"-DADDY{widget_id}-"
         self.gui_LEAP = f"-LEAP{widget_id}-"
@@ -107,7 +104,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         for _label, name, key, config_field in self._algo_entries:
             self.tk_vars[key] = tk.BooleanVar(value=bool(getattr(self.config, config_field, False)))
 
-        # Keep the speed controls together regardless of the width of the NEXT options.
+        # Keep the speed controls together regardless of the width of the NEXT options
         speed_frame = ttk.Frame(parent)
         speed_frame.grid(row=0, column=0, sticky="w", pady=4)
         speed_var = tk.IntVar(value=int(getattr(self.config, "gui_max_tracking_speed", 60)))
@@ -122,7 +119,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             tip=tr("algo_tracking.max_tracking_speed_tip"),
         )
 
-        # Share label and control columns across the two NEXT-only rows.
+        # Share label and control columns across the two NEXT-only rows
         self._next_options = ttk.Frame(parent)
         self._next_options.grid(row=1, column=0, sticky="w", padx=8, pady=(0, 4))
         self._build_gaze_mode(self._next_options)
@@ -130,9 +127,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         self.selected_algo.trace_add("write", self._update_next_only_visibility)
         self._update_next_only_visibility()
 
-        # Keep the combobox in sync when the setup-mode auto-shift changes the
-        # variant in config while this page is hidden (otherwise the stale tk var
-        # would be saved back and revert the auto-shift on the next render tick).
+        # Keep the combobox in sync when the setup-mode auto-shift changes the variant in config
         if self._main_config is not None:
             self._main_config.register_listener_callback(self._on_model_variant_synced)
 
@@ -153,7 +148,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             lbl = ttk.Label(frame, text=tr(f"algo_tracking.{label}"))
             lbl.grid(row=0, column=column, sticky="w", padx=(0 if column == 0 else 24, 10), pady=(0, 8))
             attach_tooltip(lbl, tr(f"algo_tracking.{label}_tip"))
-            # The combobox shows labels; var keeps the stored key.
+            # The combobox shows labels; var keeps the stored key
             labels = {key: tr(f"algo_tracking.{label}_{key}") for key in keys}
             label_var = tk.StringVar(value=labels[var.get()])
             combo = ttk.Combobox(
@@ -163,7 +158,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             attach_tooltip(combo, tr(f"algo_tracking.{label}_tip"))
             by_label = {text: key for key, text in labels.items()}
             combo.bind("<<ComboboxSelected>>", lambda _e, v=var, lv=label_var, m=by_label: v.set(m[lv.get()]))
-            # Reset to defaults writes the key; keep the shown label in step.
+            # Reset to defaults writes the key; keep the shown label in step
             var.trace_add("write", lambda *_a, v=var, lv=label_var, t=labels, d=default: lv.set(t.get(v.get(), t[d])))
 
     def _build_model_selector(self, parent):
@@ -181,7 +176,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         hmd_lbl = ttk.Label(parent, text=tr("algo_tracking.headset"))
         hmd_lbl.grid(row=1, column=0, sticky="w", padx=(0, 10))
         attach_tooltip(hmd_lbl, tr("algo_tracking.headset_tip"))
-        # The combobox shows labels; model_var keeps the stored headset key.
+        # The combobox shows labels; model_var keeps the stored headset key
         label_var = tk.StringVar(value=_HEADSET_LABELS[hmd])
         combo = ttk.Combobox(
             parent,
@@ -194,18 +189,16 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         attach_tooltip(combo, tr("algo_tracking.headset_tip"))
         self._model_combo = combo
 
-        # A manual selection sticks: it stops the setup-mode auto-shift from
-        # overriding the choice on future mode switches. <<ComboboxSelected>>
-        # only fires on user interaction, not on programmatic .set() from the
-        # sync listener below.
+        # A manual selection sticks: it stops the setup-mode auto-shift from overriding the choice on future mode
+        # switches. <<ComboboxSelected>> only fires on user interaction, not on programmatic .set from the sync
+        # listener below
         def on_selected(event=None):
             model_var.set(split_variant(label_var.get())[0])
             self._on_model_user_selected(event)
 
         combo.bind("<<ComboboxSelected>>", on_selected)
 
-        # Model size: one notch per MODEL_SIZES entry, lightest on the left and
-        # the best (most compute) on the right.
+        # Model size: one notch per MODEL_SIZES entry, lightest on the left and the best (most compute) on the right
         size_lbl = ttk.Label(parent, text=tr("algo_tracking.model_size"))
         size_lbl.grid(row=1, column=2, sticky="w", padx=(24, 10))
         attach_tooltip(size_lbl, tr("algo_tracking.model_size_tip"))
@@ -237,7 +230,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             if value not in MODEL_SIZES:
                 value = DEFAULT_MODEL_SIZE
             idx = MODEL_SIZES.index(value)
-            # Snap the slider to its notch (drags report fractional positions).
+            # Snap the slider to its notch (drags report fractional positions)
             if index_var.get() != idx:
                 index_var.set(idx)
             value_lbl.configure(text=tr(f"algo_tracking.model_size_{value.lower()}"))
@@ -250,7 +243,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         refresh()
 
     def _on_model_user_selected(self, _event=None):
-        """Mark the variant as user-chosen so setup-mode changes stop overriding it."""
+        # Mark the variant as user-chosen so setup-mode changes stop overriding it
         if self._main_config is None:
             return
         if not getattr(self._main_config.settings, "gui_model_variant_user_set", False):
@@ -261,8 +254,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 logger.warning("Could not save the headset choice", exc_info=True)
 
     def _on_model_variant_synced(self, data: dict):
-        """Reflect an externally-applied variant change (setup-mode auto-shift)
-        back into the combobox so it doesn't get clobbered on the next save."""
+        # Reflect an externally-applied variant change back into the combobox
         if "gui_model_variant" not in data:
             return
         var = getattr(self, "_model_var", None)
@@ -312,7 +304,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 step=0.01,
                 decimals=2,
             )
-        # NEXT left/right eyelid and eyebrow sync, in the gaze scale grid.
+        # NEXT left/right eyelid and eyebrow sync, in the gaze scale grid
         for scale_row, field, label in (
             (2, "gui_NEXT_lid_sync", "next_lid_sync"),
             (3, "gui_NEXT_brow_sync", "next_brow_sync"),
@@ -331,12 +323,10 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 zero_text=tr("algo_tracking.next_sync_off"),
             )
 
-        # NEXT options few people need, on one line. Built here eagerly like
-        # everything under Advanced, so their tk vars exist for validation and saving.
+        # NEXT options few people need, on one line
         next_row = ttk.Frame(parent)
         next_row.grid(row=2, column=0, sticky="w", pady=(8, 2))
-        # On by default: opt out of having NEXT Smart Calib anchor this user's
-        # neutral eyelid / eyebrow readings.
+        # On by default: opt out of having NEXT Smart Calib anchor this user's neutral eyelid / eyebrow readings
         lids_brows_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_calib_lids_brows", True)))
         self.tk_vars[self.gui_NEXT_calib_lids_brows] = lids_brows_var
         lids_brows_cb = ttk.Checkbutton(
@@ -347,7 +337,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         lids_brows_cb.pack(side="left", padx=8)
         attach_tooltip(lids_brows_cb, tr("algo_tracking.next_calib_lids_brows_tip"))
 
-        # Off by default: only for users whose vertical gaze breaks when squinting.
+        # Off by default: only for users whose vertical gaze breaks when squinting
         squint_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_squint_y_hold", False)))
         self.tk_vars[self.gui_NEXT_squint_y_hold] = squint_var
         squint_cb = ttk.Checkbutton(next_row, text=tr("algo_tracking.next_squint_y_hold"), variable=squint_var)
@@ -355,8 +345,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         attach_tooltip(squint_cb, tr("algo_tracking.next_squint_y_hold_tip"))
 
     def build_advanced_footer(self, parent):
-        """Bottom of the Advanced page, beside Open Logs: Smart Calib runs are
-        kept in the log folder (next_smartcal.save_recording). On by default."""
+        # Bottom of the Advanced page, beside Open Logs: Smart Calib runs are kept in the log folder
         recording_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_smartcal_recording", True)))
         self.tk_vars[self.gui_NEXT_smartcal_recording] = recording_var
         recording_cb = ttk.Checkbutton(

@@ -1,7 +1,3 @@
-"""NEXT user refinement (next_refinement): the closed-form adapters, the lid
-surface, the pupil range, their storage, and how the shared runner, Smart
-Calib and the expression transform use them."""
-
 import base64
 import dataclasses
 import struct
@@ -29,8 +25,6 @@ from next_smartcal import (
 from next_stereo_model import NEXT_Stereo_cls
 from tests.next_stubs import next_processor, stereo_runner
 
-# ── ridge ─────────────────────────────────────────────────────────────────────
-
 
 @pytest.mark.parametrize("n, d", [(12, 40), (60, 8)])
 def test_ridge_matches_the_normal_equations_in_both_forms(n, d):
@@ -47,18 +41,11 @@ def test_ridge_leaves_the_affine_block_unpenalized():
     B_true = np.array([[0.4, -0.2], [0.1, 0.3], [0.5, -0.5]])
     F = rng.normal(size=(30, 50))
     B, U = nr.ridge_solve(X0, F, X0 @ B_true, lam=1e6)
-    # Infinite-ish penalty on U: the affine block alone still fits exactly.
     np.testing.assert_allclose(B, B_true, atol=1e-4)
     assert np.abs(U).max() < 1e-4
 
 
-# ── session gaze adapter ─────────────────────────────────────────────────────
-
-
 def _gaze_frames(targets, per_target, rng, d=40, bias=0.35, noise=0.01, mix=None):
-    """Pre-tanh model gaze that misses each target by an amount the features
-    carry (a per-frame nuisance s, e.g. the headset slipping), plus noise.
-    ``mix`` maps (target, s) to features; pass a fit's own to its held-out frames."""
     mix = rng.normal(size=(3, d)) if mix is None else mix
     z, zt, f, g = [], [], [], []
     for i, t in enumerate(targets):
@@ -75,14 +62,13 @@ def _grid(step=0.4):
     return [(x, y) for x in (-step, 0.0, step) for y in (-step, 0.0, step)]
 
 
-@pytest.mark.parametrize("per_target", [3, 12])  # 27 frames < 40 features (dual), 108 > 40 (primal)
+@pytest.mark.parametrize("per_target", [3, 12])
 def test_gaze_adapter_corrects_frames_between_the_calibration_dots(per_target):
     rng = np.random.default_rng(2)
     z, zt, f, g, mix = _gaze_frames(_grid(), per_target, rng)
     adapter, report = nr.fit_gaze_adapter(z, zt, g, f)
     assert adapter is not None and report.kind == "l1"
     assert report.loto_l1 < 0.5 * report.loto_none
-    # New positions the calibration never showed, new nuisance draws.
     between = [(0.2, 0.2), (-0.2, 0.1), (0.1, -0.3)]
     rng2 = np.random.default_rng(3)
     z2, zt2, f2, _, _ = _gaze_frames(between, 20, rng2, mix=mix)
@@ -107,9 +93,6 @@ def test_gaze_corrections_are_bounded():
 
 
 def _noisy_model_frames(targets, per_target, rng, mix=None, d=40, noise=0.25):
-    """A model whose own gaze jumps about from frame to frame while its features carry
-    the true gaze, but only about as far as the calibration dots reach: past them the
-    features level off."""
     mix = rng.normal(size=(2, d)) if mix is None else mix
     z, zt, f, g = [], [], [], []
     for i, t in enumerate(targets):
@@ -126,9 +109,7 @@ def test_gaze_keeps_moving_past_the_calibration_dots():
     z, zt, f, g, mix = _noisy_model_frames(_grid(), 30, np.random.default_rng(11))
     adapter, report = nr.fit_gaze_adapter(z, zt, g, f)
     assert adapter is not None and report.kind == "l1"
-    # The fit reads the gaze off the features and cancels the model's own.
     assert adapter.A[0, 0] < -0.5 and adapter.A[1, 1] < -0.5
-    # Held to the model's middle reading of the outer dots (+-0.4) and a tenth of the span beyond.
     np.testing.assert_allclose(adapter.x_range, [[-0.48, -0.48], [0.48, 0.48]], atol=0.12)
     unheld = dataclasses.replace(adapter, x_range=None, f_range=None)
 
@@ -136,14 +117,9 @@ def test_gaze_keeps_moving_past_the_calibration_dots():
         z2, _, f2, _, _ = _noisy_model_frames([(true_x, 0.0)], 300, np.random.default_rng(99), mix=mix)
         return float((z2 + a.delta(z2, f2))[:, 0].mean())
 
-    # The eye turns from the outer dot to well past it (0.4 -> 1.0). Unheld, the
-    # correction keeps cancelling the model while the features have stopped
-    # following: the gaze stalls in a ring just outside the dots.
     assert read(unheld, 1.0) - read(unheld, 0.4) < 0.3
-    # Held at the edge of what the calibration covered, it follows the eye.
     assert read(adapter, 1.0) - read(adapter, 0.4) == pytest.approx(0.6, abs=0.08)
     assert read(adapter, 2.0) == pytest.approx(2.0, abs=0.1)
-    # Inside the dots a steady reading is corrected exactly as before.
     z3, _, f3, _, _ = _noisy_model_frames(
         [(0.2, -0.2), (-0.3, 0.1)], 40, np.random.default_rng(13), mix=mix, noise=0.02
     )
@@ -162,9 +138,6 @@ def test_held_ranges_survive_the_json_form_and_a_bad_one_is_refused():
         nr.ResidualAdapter.from_dict(stored)
 
 
-# ── applying the gaze state ──────────────────────────────────────────────────
-
-
 def _offset(dx, dy, d):
     return nr.ResidualAdapter(b=np.array([dx, dy]), U=np.zeros((d, 2)), mu=np.zeros(d), sd=np.ones(d))
 
@@ -181,7 +154,6 @@ def test_an_absent_eye_routes_the_fused_gaze_to_the_present_eyes_adapter():
     np.testing.assert_allclose(both[6:8], np.tanh([0.3, 0.0]))
     np.testing.assert_allclose(left_only[6:8], np.tanh([0.0, 0.2]))
     np.testing.assert_allclose(left_only[8:10], np.tanh([0.0, 0.2]))
-    # The absent right eye's channels are left as the model gated them.
     np.testing.assert_array_equal(left_only[10:12], [0.0, 0.0])
 
 
@@ -194,7 +166,6 @@ def test_gaze_slots_never_fit_on_absent_or_closed_eyes():
             nr.PassRecord(0.0, np.r_[0.5, 0.8, 0, 0.5, 0.8, 0, x, y, x, y, x, y], rng.normal(size=(2, d)), True, True)
             for _ in range(4)
         ]
-        # A right-absent pass reading garbage gaze; its right channels are zero.
         absent = nr.PassRecord(
             0.0,
             np.r_[0.5, 0.8, 0, 0, 0, 0, 0.9, -0.9, 0.9, -0.9, 0, 0],
@@ -202,7 +173,6 @@ def test_gaze_slots_never_fit_on_absent_or_closed_eyes():
             True,
             False,
         )
-        # Both present, the right lid nearly shut (below GAZE_MIN_LID): its gaze is a guess.
         shut = nr.PassRecord(
             0.0, np.r_[0.5, 0.8, 0, 0.5, 0.1, 0, 0.9, -0.9, 0.9, -0.9, 0.9, -0.9], rng.normal(size=(2, d)), True, True
         )
@@ -222,7 +192,6 @@ def test_process_works_in_float64_from_float16_inputs_and_keeps_the_export_y_axi
     feat = np.random.default_rng(6).normal(size=(2, d)).astype(np.float16)
     out, _ = refinement.process(raw, -1.0, feat, {EyeId.LEFT: True, EyeId.RIGHT: True}, None, (EyeId.LEFT, EyeId.RIGHT))
     assert out.dtype == np.float32
-    # Exported +down Y: refined in +up space, then handed back as +down.
     up = np.arctanh(-float(raw[7]))
     assert out[6] == pytest.approx(np.tanh(np.arctanh(float(raw[6])) + 0.1), abs=1e-6)
     assert out[7] == pytest.approx(-np.tanh(up + 0.2), abs=1e-6)
@@ -241,9 +210,6 @@ def test_refinement_from_another_model_is_ignored(stored_model, applies):
     assert (not np.array_equal(out, raw)) == applies
 
 
-# ── the shared runner ────────────────────────────────────────────────────────
-
-
 def test_runner_applies_the_refinement_before_filtering_and_records_the_model_pass(monkeypatch):
     runner = stereo_runner(monkeypatch, clock=[0.0], gaze_y_sign=-1.0)
     d = 4
@@ -259,8 +225,8 @@ def test_runner_applies_the_refinement_before_filtering_and_records_the_model_pa
     runner.postprocess(raw.copy(), valid, 0.0004, 0.9)
     (record,) = runner.refinement.stop_recording()
     assert runner.last_raw_gaze[0] == pytest.approx(np.tanh(np.arctanh(0.1) + 0.2), abs=1e-6)
-    assert runner.last_raw_gaze[1] == pytest.approx(0.2, abs=1e-6)  # +up in the app
-    np.testing.assert_allclose(record.vec[6:8], [0.1, 0.2], atol=1e-6)  # the model's own pass
+    assert runner.last_raw_gaze[1] == pytest.approx(0.2, abs=1e-6)
+    np.testing.assert_allclose(record.vec[6:8], [0.1, 0.2], atol=1e-6)
 
     runner.refinement.suspend_gaze = True
     runner.last_raw_feat = np.zeros((2, d), dtype=np.float32)
@@ -299,23 +265,19 @@ def test_runner_reads_the_feat_output_by_name():
     np.testing.assert_array_equal(runner.last_raw_feat, feat[0])
 
 
-# ── lid surface, expression anchors, pupil ───────────────────────────────────
-
-
 def test_lid_surface_keeps_neutral_at_075_and_the_models_own_range_above_it():
     o = nr.fit_open_lid([0.6, 0.6, 0.6], [[0, 0], [0.3, 0], [-0.3, 0]])
     surface = nr.LidSurface(o=o, closed=0.1)
     assert surface.apply(0.6, [0.0, 0.0]) == pytest.approx(nr.LID_NEUTRAL, abs=1e-3)
     assert surface.apply(0.1, [0.0, 0.0]) == 0.0
     assert surface.apply(0.35, [0.0, 0.0]) == pytest.approx(0.375, abs=1e-3)
-    # Above neutral there is no taught widen end: 1 stays 1, halfway is halfway.
     assert surface.apply(0.8, [0.0, 0.0]) == pytest.approx(0.75 + 0.25 * 0.5, abs=1e-3)
     assert surface.apply(1.0, [0.0, 0.0]) == pytest.approx(1.0)
 
 
 def test_lid_surface_follows_the_users_open_lid_with_gaze():
     gaze = [[0, 0], [0, 0.5], [0, -0.5], [0.4, 0], [-0.4, 0]]
-    lids = [0.7, 0.72, 0.5, 0.7, 0.7]  # looking down narrows this user's lid
+    lids = [0.7, 0.72, 0.5, 0.7, 0.7]
     surface = nr.LidSurface(o=nr.fit_open_lid(lids, gaze, ridge=1e-4), closed=0.05)
     assert surface.apply(0.5, [0, -0.5]) == pytest.approx(0.75, abs=0.02)
     assert surface.apply(0.7, [0, 0]) == pytest.approx(0.75, abs=0.02)
@@ -327,21 +289,14 @@ def test_lid_surface_holds_its_edge_beyond_the_gaze_it_was_shown():
     o = nr.fit_open_lid(lids, gaze, ridge=1e-4)
     free = nr.LidSurface(o=o)
     boxed = nr.LidSurface(o=o, box=(-0.4, 0.4, -0.5, 0.5))
-    # Inside the captures the two agree.
     assert boxed.apply(0.6, [0.1, -0.2]) == pytest.approx(free.apply(0.6, [0.1, -0.2]))
-    # Twice as far down as any capture, the fitted curve carries on by itself;
-    # the surface stays where its last capture was.
     edge = float(boxed.open_at([0.0, -0.5])[0])
     assert float(boxed.open_at([0.0, -1.0])[0]) == pytest.approx(edge)
     assert abs(float(free.open_at([0.0, -1.0])[0]) - edge) > 0.05
-    # A gaze that is not a number reads as the centre, not as nothing.
     assert boxed.apply(0.7, [np.nan, np.nan]) == pytest.approx(boxed.apply(0.7, [0.0, 0.0]))
 
 
 def _expression_capture(rng, d=24, neutral=(0.62, 0.7), closed=(0.06, 0.09), brow=(0.42, 0.58), n=40):
-    """Passes of a user whose relaxed lids read ``neutral`` (left, right), a
-    little lower when they look down, whose closed lids read ``closed`` and
-    whose relaxed brows read ``brow``."""
     out = {nr.STEP_NEUTRAL: [], nr.STEP_CLOSED: []}
     for step, frames in out.items():
         for _ in range(n):
@@ -365,34 +320,27 @@ def test_expression_refinement_anchors_the_relaxed_and_the_closed_face_and_nothi
             return np.asarray([eye.apply(*fr.vec[3 * e : 3 * e + 3], fr.vec[6:8]) for fr in test[step]])
 
         relaxed, shut = out(nr.STEP_NEUTRAL), out(nr.STEP_CLOSED)
-        # Both eyes read the relaxed face as neutral, though the model reads
-        # them differently, and the closed eyes as closed, their noise included.
         assert relaxed[:, 1].mean() == pytest.approx(nr.LID_NEUTRAL, abs=0.02)
         assert np.abs(relaxed[:, 1] - nr.LID_NEUTRAL).max() < 0.08
         assert relaxed[:, 0].mean() == pytest.approx(nr.BROW_NEUTRAL, abs=0.02)
         assert shut[:, 1].max() < 0.03
-    # Nothing is taught beyond those ends. The model's own brow and widen go
-    # through in even steps: no snapping to a taught pose, no widen end just
-    # above neutral that every twitch reaches.
     eye = state.eyes["l"]
     brows = np.asarray([eye.apply(b, 0.62, 0.0, [0.0, 0.0])[0] for b in np.linspace(0.0, 1.0, 21)])
     assert brows[0] == 0.0 and brows[-1] == pytest.approx(1.0)
     assert np.diff(brows).min() > 0.03 and np.diff(brows).max() < 0.07
     lids = np.asarray([eye.apply(0.42, lid, 0.0, [0.0, 0.0])[1] for lid in np.linspace(0.64, 1.0, 19)])
     assert lids[-1] == pytest.approx(1.0) and np.diff(lids).min() > 0.0 and np.diff(lids).max() < 0.02
-    assert eye.apply(0.42, 0.62, 0.3, [0.0, 0.0])[2] == 0.3  # squeeze is the model's
+    assert eye.apply(0.42, 0.62, 0.3, [0.0, 0.0])[2] == 0.3
 
 
 def test_a_blink_or_a_closed_capture_that_was_not_closed_does_not_bend_the_fit():
     capture = _expression_capture(np.random.default_rng(11), closed=(0.06, 0.5))
-    for fr in capture[nr.STEP_NEUTRAL][::4]:  # a blink through the neutral captures
+    for fr in capture[nr.STEP_NEUTRAL][::4]:
         fr.vec[[1, 4]] = 0.05
     state = nr.fit_expression_refinement(capture, "m.onnx", 24)
     left, right = state.eyes["l"].surface, state.eyes["r"].surface
     assert float(left.open_at([0.0, 0.0])[0]) == pytest.approx(0.62, abs=0.03)
     assert left.closed == pytest.approx(0.06 + nr.CLOSED_MARGIN, abs=0.01)
-    # The right eye's "closed" capture read half open. Taking it as the closed
-    # end would shut that eye at half mast and pull the eyes apart.
     assert right.closed == 0.0
     assert nr.closed_end(0.3, 0.5) is None and nr.closed_end(None, 0.8) is None
     assert nr.closed_end(0.3, 0.8) == pytest.approx(0.3 + nr.CLOSED_MARGIN)
@@ -409,7 +357,6 @@ def test_the_expression_refinement_needs_no_features_and_an_old_one_is_ignored()
     assert out[:2] == pytest.approx([0.5, 0.75]) and out[3:5] == pytest.approx([0.4, 0.6])
     assert live.expression_active(0) and not live.expression_active(1)
 
-    # Format 1 held the feature adapter and a widen end.
     old = {
         "format": 1,
         "model": "m.onnx",
@@ -424,8 +371,8 @@ def test_pupil_range_maps_bright_and_dim_and_never_reads_an_absent_eye():
     eye = nr.EyeExpressionRefinement(pupil_range=(0.3, 0.6))
     assert eye.apply_pupil(0.3, True, 0.8) == pytest.approx(nr.PUPIL_BRIGHT_TARGET)
     assert eye.apply_pupil(0.6, True, 0.8) == pytest.approx(nr.PUPIL_DIM_TARGET)
-    assert eye.apply_pupil(0.0, False, 0.0) == 0.0  # absent: still "absent", not "constricted"
-    assert eye.apply_pupil(0.45, True, 0.1) == 0.45  # lid down: untouched
+    assert eye.apply_pupil(0.0, False, 0.0) == 0.0
+    assert eye.apply_pupil(0.45, True, 0.1) == 0.45
 
 
 def test_pupil_range_is_fitted_from_present_open_eyes_only():
@@ -443,14 +390,10 @@ def test_pupil_range_is_fitted_from_present_open_eyes_only():
     assert state.eyes["l"].pupil_range == pytest.approx((0.3, 0.7))
 
 
-# ── storage and separation ───────────────────────────────────────────────────
-
-
 def test_both_refinements_survive_the_settings_file_and_apply_identically():
     rng = np.random.default_rng(10)
     z, zt, f, g, _ = _gaze_frames(_grid(), 6, rng)
     adapter, _ = nr.fit_gaze_adapter(z, zt, g, f)
-    # The fit's 40 features are the two eyes' 20 each, concatenated: the fused slot.
     gaze = nr.GazeRefinement(model=nr.model_key("m.onnx"), feat_dim=20, slots={"fused": adapter})
     capture = _expression_capture(rng, d=20)
     expression = nr.fit_expression_refinement(capture, "m.onnx", 20)
@@ -483,7 +426,6 @@ def _calibration(eye_ids=(EyeId.LEFT, EyeId.RIGHT)):
     eps = []
     for eye in eye_ids:
         ep = SimpleNamespace(eye_id=eye, config=SimpleNamespace())
-        # An angle fit: raw gaze 1.0 reads as tan 0.8 sideways and 0.5 vertically.
         ep._next_smartcal_w, ep._next_smartcal_b = [0.8, 0.0, 0.0, 0.5, 0.0, 0.5], [0.02, -0.01]
         ep._next_smartcal_warp = SMARTCAL_SPACE_ANGLE
         eps.append(ep)
@@ -491,12 +433,10 @@ def _calibration(eye_ids=(EyeId.LEFT, EyeId.RIGHT)):
 
 
 _LAYOUT = [(0, 0), (-0.5, 0), (0.5, 0), (0, 0.5), (0, -0.5), (0.5, 0.5), (-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)]
-_SESSION_D = 16  # both eyes' features together
+_SESSION_D = 16
 
 
 def _session_frames(eps, settings, raw_target, n, t0, rng, mix):
-    """Passes looking at ``raw_target``; the model misses in its pre-tanh space
-    by a nuisance its features carry."""
     out = []
     for k in range(n):
         s = rng.normal()
@@ -514,7 +454,6 @@ def _raw_for(ep, settings, tangent):
 
 
 def _session_capture(eps, settings, rng=None, mix=None):
-    """A Smart Calib run's recorded passes and capture events over _LAYOUT."""
     rng = np.random.default_rng(11) if rng is None else rng
     mix = np.random.default_rng(12).normal(size=(3, _SESSION_D)) if mix is None else mix
     passes, events = [], []
@@ -536,7 +475,6 @@ def test_smart_calib_refits_the_session_gaze_against_its_own_mapping():
     assert settings.next_refine_gaze == state.to_payload()
     assert settings.next_refine_expression == {"kept": True}
 
-    # Held-out frames at a position no dot was shown at.
     target = (0.15, -0.12)
     test = _session_frames(eps, settings, _raw_for(eps[0], settings, target), 30, 0.0, rng, mix)
     err_raw = np.mean(
@@ -584,8 +522,6 @@ def test_without_a_smart_calib_mapping_there_is_nothing_to_refine_against(mapped
     assert (settings.next_refine_gaze is not None) == mapped
 
 
-# ── spatial gaze adapter (L3) ────────────────────────────────────────────────
-
 _SMARTCAL_DOTS = np.array(
     [
         (0, 0),
@@ -603,10 +539,6 @@ _SMARTCAL_DOTS = np.array(
 
 
 def _spatial_capture(rng, dots, per, mix, d=64, C=96, H=6, W=6, tap_signal=True, feat_signal=True):
-    """Frames at ``dots`` (pre-tanh targets). The model's gaze bends smoothly
-    away from the target and, frame by frame, droops with the lid, which only
-    the tap shows (a band down from the top of the map); the pupil is a blob at
-    the gaze position. Returns z, targets, dot ids, features, taps (n, 2, C, H, W)."""
     proj, chan = mix
     n = len(dots) * per
     t = np.repeat(np.asarray(dots, dtype=np.float64), per, 0) + rng.normal(0, 0.02, (n, 2))
@@ -648,7 +580,6 @@ def test_l3_gradients_match_finite_differences():
     X = rng.normal(size=(n, e, 9, k))
     P = nr.pool_matrix(3, 3, 2)
     theta0 = nr.l3_init(k, e * P.shape[0] * nr.L3_WIDTH + 2, rng, np.float64)
-    # Every parameter away from its zero start, so no gradient is trivially zero.
     theta = {name: np.stack([v + rng.normal(0, 0.5, v.shape) for _ in range(models)]) for name, v in theta0.items()}
     anchor = {name: v[None] + rng.normal(0, 0.3, (1,) + v.shape) for name, v in theta0.items()}
     z_in, target = rng.normal(0, 0.5, (models, n, 2)), rng.normal(0, 0.5, (n, 2))
@@ -656,7 +587,6 @@ def test_l3_gradients_match_finite_differences():
     w /= w.sum(1, keepdims=True)
     delta, _ = nr.l3_forward(theta, X, P, z_in)
     err = np.abs(z_in + delta - target)
-    # Huber's kink at the median error: both of its pieces are exercised.
     decay, huber = 0.01, float(np.median(err))
     A1 = np.matmul(X.reshape(1, -1, k), theta["V"]) + theta["c"][:, None]
     assert ((np.abs(A1) < 3).mean() > 0.5) and np.abs(np.abs(A1) - 3).min() > 1e-4 and np.abs(err - huber).min() > 1e-4
@@ -693,7 +623,6 @@ def test_l3_beats_l1_between_the_dots_on_a_spatial_gaze_effect(seed):
 def test_l3_is_not_kept_when_the_tap_shows_nothing_and_l1_stays():
     rng = np.random.default_rng(3)
     z, zt, g, f, taps = _spatial_capture(rng, _SMARTCAL_DOTS, 12, _mix(103), tap_signal=False)
-    # The features carry a slip the model misses by; L1 can fix that, L3 adds nothing.
     slip = rng.normal(size=len(z))
     z, f = z + np.c_[0.3 * slip, -0.2 * slip], f + np.outer(slip, rng.normal(size=f.shape[1]))
     l1, l3, report = nr.fit_gaze_slot(z, zt, g, f, taps)
@@ -713,8 +642,6 @@ def test_nothing_is_kept_when_neither_refinement_helps():
 
 
 def _spatial_state(d=4, C=6, H=3, W=3, shift=0.2):
-    """A state whose L3 adapters add ``shift`` to gaze x whatever the tap is."""
-
     def l3(eyes):
         cells = nr.pool_matrix(H, W, nr.L3_GRID).shape[0]
         d_in = eyes * cells * nr.L3_WIDTH + 2
@@ -743,14 +670,11 @@ def test_l3_applies_on_top_of_l1_routes_absent_eyes_and_is_clipped_with_it():
     state = _spatial_state(d, C, H, W)
     vec, feat, tap = np.zeros(12), np.zeros((2, d)), np.ones((2, C, H, W), np.float32)
     both = state.apply(vec, feat, True, True, tap)
-    np.testing.assert_allclose(both[6:8], np.tanh([0.3, 0.0]), atol=1e-6)  # L1 0.1 + L3 0.2
-    # Right eye absent: the fused gaze is the left eye's, refined by mono_l's L3 on the left tap alone.
+    np.testing.assert_allclose(both[6:8], np.tanh([0.3, 0.0]), atol=1e-6)
     left = state.apply(vec, feat, True, False, tap * np.array([1, 0], np.float32)[:, None, None, None])
     np.testing.assert_allclose(left[6:8], np.tanh([0.2, 0.0]), atol=1e-6)
     np.testing.assert_array_equal(left[10:12], [0.0, 0.0])
-    # No tap: L1 alone.
     np.testing.assert_allclose(state.apply(vec, feat, True, True)[6:8], np.tanh([0.1, 0.0]), atol=1e-6)
-    # L1 and L3 together never move the gaze more than MAX_GAZE_DZ.
     big = _spatial_state(d, C, H, W, shift=5.0)
     np.testing.assert_allclose(big.apply(vec, feat, True, True, tap)[6:8], np.tanh([nr.MAX_GAZE_DZ, 0.0]), atol=1e-6)
 
@@ -768,7 +692,6 @@ def test_spatial_slots_drop_absent_or_closed_eyes_and_their_taps():
         _, _, taps, keep = nr._slot_data(frames, slot)
         assert int(keep.sum()) == kept and taps.shape == (kept, eyes, 4, 2, 2) and taps.dtype == np.float32
     np.testing.assert_array_equal(nr._slot_data(frames, "mono_r")[2][0, 0], tap[1].astype(np.float32))
-    # A frame without a tap leaves the slot to L1 alone.
     frames.append(nr.PassRecord(0.0, vec, rng.normal(size=(2, d)), True, True))
     assert nr._slot_data(frames, "fused")[2] is None
 
@@ -790,7 +713,6 @@ def test_process_reads_float16_taps_and_records_them_compactly():
     assert out16.dtype == np.float32 and record.tap.dtype == np.float16 and record.tap.shape == (2, C, H, W)
     np.testing.assert_allclose(out16, out32, atol=1e-6)
     assert out16[6] == pytest.approx(np.tanh(np.arctanh(float(raw[6])) + 0.3), abs=1e-6)
-    # Another tap shape (another model): the state is off.
     other = nr.NextRefinement("m.onnx", d, (C, H + 1, W))
     other.gaze = refinement.gaze
     out, _ = other.process(raw, -1.0, feat, valid, None, (EyeId.LEFT, EyeId.RIGHT), tap)
@@ -835,14 +757,12 @@ def test_the_gaze_payload_is_compact_opaque_and_round_trips_exactly():
     assert b"alpha" not in raw and b"m.onnx" not in raw and raw[:3] == b"NXR"
     loaded = nr.GazeRefinement.from_payload(payload)
     assert loaded.model == nr.model_key("m.onnx") and loaded.tap_shape == (24, 4, 4) and loaded.feat_dim == 40
-    # The edges each part is held at are part of the state.
     np.testing.assert_allclose(loaded.spatial["fused"].d_range, state.spatial["fused"].d_range)
     assert loaded.spatial["fused"].d_range.shape == (2, 2)
     for name, adapter in state.slots.items():
         np.testing.assert_allclose(loaded.slots[name].x_range, adapter.x_range)
         np.testing.assert_allclose(loaded.slots[name].f_range, adapter.f_range)
     frame = dot_frames[3][0]
-    # The fit hands back the stored state, so what runs is what was saved.
     np.testing.assert_array_equal(
         loaded.apply(frame.vec, frame.feat, True, True, frame.tap.astype(np.float32)),
         state.apply(frame.vec, frame.feat, True, True, frame.tap.astype(np.float32)),
@@ -851,7 +771,6 @@ def test_the_gaze_payload_is_compact_opaque_and_round_trips_exactly():
     live = nr.NextRefinement("m.onnx", 40, (24, 4, 4))
     live.sync(EyeTrackSettingsConfig.model_validate_json(settings.model_dump_json()))
     assert live.gaze is not None and live.matches(live.gaze)
-    # A damaged payload is ignored, never applied.
     broken = base64.b64encode(raw[:-5] + bytes([raw[-5] ^ 1]) + raw[-4:]).decode()
     live.sync(SimpleNamespace(next_refine_gaze=broken, next_refine_expression=None))
     assert live.gaze is None
@@ -877,22 +796,17 @@ def test_a_gaze_payload_saved_before_the_held_ranges_still_loads():
     old = base64.b64encode(body + struct.pack("<I", zlib.crc32(body))).decode("ascii")
     loaded = nr.GazeRefinement.from_payload(old)
     adapter = loaded.slots["fused"]
-    assert adapter.x_range is None and adapter.f_range is None  # applied as it always was
+    assert adapter.x_range is None and adapter.f_range is None
     np.testing.assert_allclose(adapter.delta(np.array([1.0, 0.0]), np.zeros(4)), [-0.4, -0.2], atol=1e-6)
-    # Saved again it is in today's form, still with nothing held.
     again = nr.GazeRefinement.from_payload(loaded.to_payload())
     assert again.slots["fused"].x_range is None and again.slots["fused"].f_range is None
 
-
-# ── a real sanitized export ──────────────────────────────────────────────────
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(scope="module")
 def export_ref():
-    # Made by Claude-Track's export_onnx.export (tiny_nano, random weights,
-    # sanitized names); the .npz holds an input and the torch outputs for it.
     data = np.load(_FIXTURES / "NEXT_TAP_FIXTURE_ref.npz")
     return {k: data[k] for k in data.files}
 
@@ -921,7 +835,6 @@ def test_a_sanitized_export_loads_with_its_feat_and_tap(name, tol, rel, export_r
             want = export_ref[key][row]
             assert got.dtype == np.float32 and got.shape == want.shape
             assert np.abs(got - want).max() <= rel * np.abs(want).max()
-    # Row 1 has its right eye blacked out: that eye's feat and tap are exactly zero.
     assert not np.any(runner.last_raw_feat[1]) and not np.any(runner.last_raw_tap[1])
     assert np.any(runner.last_raw_tap[0])
 
@@ -935,7 +848,7 @@ def test_the_mono_runner_reads_the_tap_of_a_sanitized_export(monkeypatch):
     frame[40:80, 50:90] = 30
     algo.run(frame)
     assert algo.last_tap.shape == (2, 48, 3, 3) and algo.last_feat.shape == (2, 216)
-    assert np.any(algo.last_tap[0]) and not np.any(algo.last_tap[1])  # the right slot gets a black frame
+    assert np.any(algo.last_tap[0]) and not np.any(algo.last_tap[1])
 
 
 def test_smart_calib_refinement_fits_and_applies_on_a_real_export(export_ref):
@@ -952,11 +865,9 @@ def test_smart_calib_refinement_fits_and_applies_on_a_real_export(export_ref):
         for _ in range(8):
             shifted = np.roll(base, (round(-ty * 20), round(tx * 20)), axis=(1, 2))
             raw = runner.forward((shifted + rng.normal(0, 4, shifted.shape)).clip(0, 255)[None].astype(np.float32))
-            raw[[1, 4]] = 0.8  # open lids, so every pass counts for gaze
+            raw[[1, 4]] = 0.8
             runner.postprocess(raw, valid, 0.0004, 0.9)
         dot_frames[dot] = refinement._recording[start:]
-        # Where the user really looked: the model's own reading, shifted (and
-        # a little apart per dot: a random-weight model reads every dot alike).
         seen = np.median([nr.pre_tanh(p.vec[6:8]) for p in dot_frames[dot]], axis=0)
         targets[dot] = np.tanh(seen + offset + 0.02 * np.array([tx, ty]))
     passes = refinement.stop_recording()
@@ -979,11 +890,8 @@ def test_smart_calib_refinement_fits_and_applies_on_a_real_export(export_ref):
     )
     flip = np.array([1.0, runner.gaze_y_sign])
     shift = nr.pre_tanh(refined[6:8] * flip) - nr.pre_tanh(raw[6:8] * flip)
-    np.testing.assert_allclose(shift, offset, atol=0.05)  # the base image is the centre dot's
+    np.testing.assert_allclose(shift, offset, atol=0.05)
     assert np.all(np.abs(shift) <= nr.MAX_GAZE_DZ + 1e-5)
-
-
-# ── the expression transform and the capture sequence ────────────────────────
 
 
 def test_an_active_expression_refinement_replaces_the_smart_calib_anchors():
@@ -999,7 +907,6 @@ def test_an_active_expression_refinement_replaces_the_smart_calib_anchors():
     )
     processor._next_refinement = refinement
     assert processor._next_expression_transform() == NextExpressionTransform()
-    # The other eye has no refinement and keeps its anchors.
     right = next_processor(EyeId.RIGHT)
     right._next_smartcal_lid_neutral = 0.5
     right._next_refinement = refinement
@@ -1008,7 +915,6 @@ def test_an_active_expression_refinement_replaces_the_smart_calib_anchors():
 
 def test_capture_controller_prompts_settles_and_captures_each_step_in_order():
     steps = nr.expression_steps(pupil=False)
-    # A relaxed face at each dot, then closed eyes: no poses.
     assert [step.name for step in steps] == [nr.STEP_NEUTRAL] * len(nr.NEUTRAL_DOTS) + [nr.STEP_CLOSED]
     controller = nr.ExpressionCaptureController(steps)
     actions, now = [], 0.0
@@ -1028,14 +934,13 @@ def test_capture_controller_prompts_settles_and_captures_each_step_in_order():
     assert all(
         start <= fr.t <= end for fr in by_step[nr.STEP_CLOSED] for start, end in controller.windows[nr.STEP_CLOSED]
     )
-    assert len(by_step[nr.STEP_NEUTRAL]) > len(by_step[nr.STEP_CLOSED])  # neutral is held at five dots
+    assert len(by_step[nr.STEP_NEUTRAL]) > len(by_step[nr.STEP_CLOSED])
 
 
 def test_a_steps_settle_starts_once_its_prompt_was_shown_and_spoken():
     step = nr.CaptureStep("closed", "refine.closed", settle_s=1.0, capture_s=1.0)
     controller = nr.ExpressionCaptureController([step])
     assert controller.tick(0.0) == [("text", "refine.closed"), ("dot", (0.0, 0.0))]
-    # The voice took five seconds. The time to act on it counts from the next tick.
     assert controller.tick(5.0) == [] and controller.tick(5.9) == []
     assert controller.tick(6.0) == [("capture", "closed")]
     assert controller.tick(6.9) == []
@@ -1044,8 +949,6 @@ def test_a_steps_settle_starts_once_its_prompt_was_shown_and_spoken():
 
 
 class _ScriptedOverlay:
-    """An overlay session whose waits take scripted time on a clock of its own."""
-
     DOT_S = 0.65
 
     def __init__(self):
@@ -1074,7 +977,6 @@ def test_the_capture_run_speaks_every_prompt_once_and_keeps_one_beat(monkeypatch
     monkeypatch.setattr(next_refine_overlay, "PlaySound", lambda path, _flags: chimes.append((overlay.now, path)))
 
     def speak(key):
-        # A voice that takes three seconds, on the overlay's clock.
         spoken.append((overlay.now, key))
         done = SimpleNamespace(is_set=lambda started=overlay.now: overlay.now - started >= 3.0)
         return done, 3.0
@@ -1082,25 +984,20 @@ def test_the_capture_run_speaks_every_prompt_once_and_keeps_one_beat(monkeypatch
     controller = nr.ExpressionCaptureController(nr.expression_steps())
     next_refine_overlay.run_capture(overlay, controller, lambda: True, lambda: overlay.now, speak)
 
-    # The five neutral dots share one prompt: it is said once, not five times.
     assert [key for _, key in spoken] == ["refine.intro", "refine.neutral", "refine.closed"]
     texts = [entry[2] for entry in overlay.sent if entry[1] == next_refine_overlay.CMD_TEXT]
     assert texts == [localization.tr(key) for _, key in spoken]
     dots = [entry for entry in overlay.sent if entry[1] == next_refine_overlay.CMD_DOT]
     assert [entry[2:] for entry in dots] == [*nr.NEUTRAL_DOTS, (0.0, 0.0)]
-    # Nothing is asked of the user while a prompt is still being spoken: each
-    # capture starts its step's settle time after the voice and its pause.
     gap = next_refine_overlay.PROMPT_GAP_S
     (closed_window,) = controller.windows[nr.STEP_CLOSED]
     said_closed = spoken[-1][0]
     assert closed_window[0] == pytest.approx(said_closed + 3.0 + gap + 1.5, abs=0.15)
-    # Every neutral dot after the first takes the same time.
     starts = [start for start, _ in controller.windows[nr.STEP_NEUTRAL]]
     assert np.diff(starts) == pytest.approx(np.diff(starts)[0], abs=0.11)
     assert all(
         end - start == pytest.approx(1.5, abs=0.11) for windows in controller.windows.values() for start, end in windows
     )
-    # The chime ends the step done with the eyes shut, and only that one.
     assert len(chimes) == 1 and chimes[0][0] == pytest.approx(closed_window[1], abs=0.11)
     codes = [entry[1] for entry in overlay.sent]
     assert codes.index(next_refine_overlay.CMD_START_PASS) < codes.index(next_refine_overlay.CMD_DOT)
@@ -1109,7 +1006,7 @@ def test_the_capture_run_speaks_every_prompt_once_and_keeps_one_beat(monkeypatch
 
 def test_a_prompt_that_could_not_be_spoken_stays_up_for_as_long_as_it_takes_to_read():
     overlay = _ScriptedOverlay()
-    unspoken = SimpleNamespace(is_set=lambda: True)  # the voice ended at once
+    unspoken = SimpleNamespace(is_set=lambda: True)
     next_refine_overlay.wait_spoken(overlay, (unspoken, 4.0), lambda: True, lambda: overlay.now)
     assert overlay.now == pytest.approx(4.0 + next_refine_overlay.PROMPT_GAP_S, abs=0.05)
     assert next_refine_overlay._sentences("Close your eyes gently\nOpen them at the chime.") == (

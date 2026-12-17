@@ -1,6 +1,4 @@
-"""What a bug report's logs lose before they are encrypted (contributions/bundles.redact):
-home folders, credentials, addresses and keys go; timestamps, ratios and the rest of
-the line stay."""
+# What a bug report's logs lose before they are encrypted: home folders, credentials, addresses and keys go
 
 from pathlib import Path
 import sys

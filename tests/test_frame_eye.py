@@ -1,4 +1,4 @@
-"""Steam Frame built-in eye cameras (eyetrackapp/frame_eye.py)."""
+# Steam Frame built-in eye cameras (eyetrackapp/frame_eye.py)
 
 import logging
 import os
@@ -18,7 +18,7 @@ LAYOUT = fe.Layout(ctrl_base=0x234000)
 
 
 def control_block(fps=15.0, idx=(1, 2), enables=(0, 0)):
-    """A 16 MB region holding a plausible control block at LAYOUT.ctrl_base."""
+    # A 16 MB region holding a plausible control block at LAYOUT.ctrl_base
     buf = bytearray(fe.REGION_BYTES)
     base = LAYOUT.ctrl_base
 
@@ -74,7 +74,7 @@ def test_frame_sources():
 
 
 class FakeClient:
-    """Stands in for DspClient: frames whose pixels encode (eye, slot)."""
+    # Stands in for DspClient: frames whose pixels encode (eye, slot)
 
     instances = []
     start_idx = {"left": fe.NOT_READY, "right": fe.NOT_READY}
@@ -102,9 +102,7 @@ class FakeClient:
         return self.idx[eye]
 
     def copy_frame(self, eye, idx):
-        # Like the DSP: a 400x400 image at (64, 0), zero-filled around it, with
-        # metadata bytes at the start of row 0. The image's top-left pixel is 1
-        # and the rest is (eye, slot), so a rotation shows.
+        # Like the DSP: a 400x400 image at (64, 0), zero-filled around it, with metadata bytes at the start of row 0
         frame = np.zeros((512, 512), dtype=np.uint8)
         frame[0:400, 64:464] = (100 if eye == "left" else 200) + idx
         frame[0, 64] = 1
@@ -146,10 +144,10 @@ def test_service_publishes_cropped_upright_frames(service):
     client = started_client()
     client.idx["left"] = 3
     img, seq, _ts = service.latest("left", 0, timeout=1.0)
-    # Cropped to the camera image, and the left camera's image turned 180 degrees.
+    # Cropped to the camera image, and the left camera's image turned 180 degrees
     assert img.shape == (400, 400) and img.flags.c_contiguous and seq == 1
     assert int(img[399, 399]) == 1 and int(img[0, 0]) == 103
-    # Nothing new for the left eye until its index moves again.
+    # Nothing new for the left eye until its index moves again
     assert service.latest("left", seq, timeout=0.05) is None
     client.idx["left"] = 4
     client.idx["right"] = 0
@@ -196,7 +194,7 @@ def test_a_gap_in_frames_waits_instead_of_reconnecting(service, monkeypatch, cap
     assert wait_for(lambda: service.waiting)
     assert wait_for(lambda: "headset not worn" in caplog.text)
     assert len(FakeClient.instances) == 1 and not client.closed and service.streaming
-    # Frames coming back clear the waiting state on the same connection.
+    # Frames coming back clear the waiting state on the same connection
     client.idx["right"] = 1
     assert service.latest("right", 0, timeout=1.0) is not None
     assert wait_for(lambda: not service.waiting)
@@ -287,7 +285,7 @@ def test_not_ready_retries_quickly_then_streams(monkeypatch):
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="abstract unix sockets and memfd are Linux-only")
 def test_dsp_client_against_a_fake_service():
-    """End to end over a real abstract socket and shared memfd, like dsp_service."""
+    # End to end over a real abstract socket and shared memfd, like dsp_service
     name = f"etvr-test-{uuid.uuid4().hex}".encode()
     mem = os.memfd_create("dsp")
     os.ftruncate(mem, fe.REGION_BYTES)
@@ -326,7 +324,7 @@ def test_dsp_client_against_a_fake_service():
     finally:
         client.close()
     assert requests == [struct.pack("<I", 0)]
-    # The control block is untouched: SteamVR's tracker owns the slots.
+    # The control block is untouched: SteamVR's tracker owns the slots
     ctrl_words = LAYOUT.locks_r + 4 * LAYOUT.slots
     assert os.pread(mem, ctrl_words, LAYOUT.ctrl_base) == block[LAYOUT.ctrl_base : LAYOUT.ctrl_base + ctrl_words]
     t.join(timeout=2)
@@ -345,6 +343,6 @@ def test_both_eyes_of_a_pair_share_a_capture_time(monkeypatch):
     now[0] += 0.02
     first = svc._capture_ts("right")
     assert first > left and svc._capture_ts("left") == first
-    # A late other half is a new pair, not part of an old one.
+    # A late other half is a new pair, not part of an old one
     now[0] += svc.PAIR_WINDOW * 2
     assert svc._capture_ts("right") == now[0]

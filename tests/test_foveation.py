@@ -1,6 +1,4 @@
-"""Foveation gaze output: VRChat-style LeftRightPitchYaw to UDP 9020 for
-PimaxMagic4All (plus the gaze shared memory block), sent alongside whichever
-VRChat output mode is active."""
+# Foveation gaze output: VRChat-style LeftRightPitchYaw to UDP 9020 for PimaxMagic4All
 
 import math
 import socket
@@ -36,7 +34,7 @@ def _eye_msg(eye_id=EyeId.RIGHT, **kw):
 
 
 def _run(config, messages):
-    """Feed messages through a mocked-UDP OSCManager; return (manager, foveation sends)."""
+    # Feed messages through a mocked-UDP OSCManager; return (manager, foveation sends)
     manager = run_messages(config, messages)
     client = manager.osc_sender.foveation_client
     sent = [v for a, v in client.messages if a == ADDRESS] if client is not None else None
@@ -44,7 +42,7 @@ def _run(config, messages):
 
 
 def _expected(x, y, s):
-    """Degrees for normalized gaze, using the configured FOV caps."""
+    # Degrees for normalized gaze, using the configured FOV caps
     yaw = math.degrees(math.atan(x * math.tan(math.radians(s.gui_gaze_yaw_max_deg))))
     cap = s.gui_gaze_pitch_up_deg if y >= 0 else s.gui_gaze_pitch_down_deg
     pitch = -math.degrees(math.atan(y * math.tan(math.radians(cap))))
@@ -63,7 +61,7 @@ def test_on_by_default_and_off_sends_nothing(main_config_v2_params):
     main_config_v2_params.settings.gui_foveation_gaze = False
     manager, sent = _run(main_config_v2_params, [_eye_msg(x=0.5)])
     assert sent is None
-    # VRChat output is untouched.
+    # VRChat output is untouched
     assert ("/avatar/parameters/v2/EyeX", 0.5) in manager.osc_sender.vrc_client.messages
 
 
@@ -75,7 +73,7 @@ def test_sends_to_localhost_9020_alongside_vrchat(main_config_v2_params, monkeyp
     assert (client.osc_address, client.port) == ("127.0.0.1", 9020)
     p, y = _expected(0.5, 0.5, main_config_v2_params.settings)
     assert sent == [pytest.approx(WIRE(p, y, p, y))]
-    # Looking up and right: pitch negative (VRChat: positive is down), yaw positive.
+    # Looking up and right: pitch negative (VRChat: positive is down), yaw positive
     assert p < 0 < y
     assert ("/avatar/parameters/v2/EyeX", 0.5) in manager.osc_sender.vrc_client.messages
 
@@ -100,7 +98,7 @@ def test_two_eyes_tracked_separately(two_eye_config):
     )
     lp, ly = _expected(-0.2, 0.1, s)
     rp, ry = _expected(0.3, -0.4, s)
-    # Before the right eye's first sample it borrows the left eye's gaze.
+    # Before the right eye's first sample it borrows the left eye's gaze
     assert sent == [pytest.approx(WIRE(lp, ly, lp, ly)), pytest.approx(WIRE(lp, ly, rp, ry))]
 
 
@@ -143,7 +141,7 @@ def test_foveation_failure_does_not_cost_vrchat_output(main_config_v2_params):
 
 
 def test_real_udp_packet_matches_pimax_parser(main_config_v2_params, monkeypatch):
-    """On the wire: one message, four float32 args, as vrchat_osc.cpp reads them."""
+    # On the wire: one message, four float32 args, as vrchat_osc.cpp reads them
     main_config_v2_params.settings.gui_foveation_gaze = True
     use_free_ports(main_config_v2_params.settings)  # the real VRChat client sends too
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as pimax:
@@ -185,7 +183,7 @@ def test_mutex_held_only_while_running(main_config_v2_params):
 
 def test_wire_angles_give_pimaxmagic4all_the_true_tangents():
     def pimaxmagic4all(lp, ly, rp, ry):
-        """What its VRChat OSC tracker hands on as "tangents": x and y of the mean direction."""
+        # What its VRChat OSC tracker hands on as "tangents": x and y of the mean direction
         vectors = []
         for pitch, yaw in ((lp, ly), (rp, ry)):
             p, w = math.radians(-pitch), math.radians(yaw)
@@ -202,8 +200,7 @@ def test_wire_angles_give_pimaxmagic4all_the_true_tangents():
 
 
 def test_wire_angles_clamp_radially_instead_of_collapsing_horizontal():
-    """When headset vertical bias + upward gaze exceeds the unit disk, scaling
-    (tan_x, tan_y) radially keeps the diagonal direction instead of crushing x."""
+    # When headset vertical bias + upward gaze exceeds the unit disk, scaling radially keeps the diagonal direction
     lp, ly = -25.0, -30.0  # 25 deg up, 30 deg left
     bias_x, bias_y = -0.12233, 0.40630  # Bigscreen Beyond projection shifts
     pitch, yaw, *_ = WIRE(lp, ly, lp, ly, yaw_bias_tan=bias_x, up_bias_tan=bias_y)
@@ -228,12 +225,7 @@ def test_headset_with_wider_outward_view_shifts_the_gaze_left(monkeypatch):
 
 
 def _region_below_the_gaze(game_is_upside_down: bool, up: float, down: float, gaze_up_tan: float = 0.0) -> float:
-    """How far below the true gaze (as a tangent) PimaxMagic4All 1.0 puts the sharp region,
-    for a headset whose view reaches ``up`` above and ``down`` below straight ahead.
-
-    Its foveation code takes the row, counted from the top of the picture it is drawing
-    into, as (down - gaze). Measured on a Quest 3 in a game drawn the usual way up: the
-    region sat 0.46 below the gaze marker, and a further 0.5 below with invert_y_axis on."""
+    # How far below the true gaze PimaxMagic4All 1.0 puts the sharp region
     pitch, _yaw, *_ = WIRE(-math.degrees(math.atan(gaze_up_tan)), 0.0, -math.degrees(math.atan(gaze_up_tan)), 0.0)
     received = math.sin(math.radians(-pitch))  # its OSC tracker: the direction's y, read as a tangent
     if game_is_upside_down:  # the setting the app turns on for such a game
@@ -270,7 +262,7 @@ def test_flipped_game_gets_the_tools_own_offset_undone(monkeypatch):
 
 
 def test_gaze_pointing_sideways_is_passed_through_unconverted():
-    # The mean direction is not ahead of the viewer: no tangent exists to convert to.
+    # The mean direction is not ahead of the viewer: no tangent exists to convert to
     assert WIRE(0.0, 90.0, 0.0, 90.0, yaw_bias_tan=0.0) == [0.0, 90.0, 0.0, 90.0]
 
 

@@ -1,32 +1,6 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-Adaptive Haar Surround Feature: Summer
-Algorithm App Implementations and Tweaks By: Prohurtz
-
-Copyright (c) 2026 EyeTrackVR <3
-
-LICENSE: Summer Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Adaptive Haar Surround Feature: Summer Algorithm App Implementations and Tweaks By: Prohurtz
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Summer Software Distribution License 1.0
 
 from __future__ import annotations
 import cv2
@@ -186,32 +160,12 @@ class PupilDetectorHaar:
         self._init_rect_down = (0, 0, 0, 0)
 
     def detect_etvr(self, img_gray) -> Tuple[np.ndarray, np.ndarray, float, float, float]:
-        """
-        Runs the full detection and returns a visualized image and ETVR-specific data.
+        # Runs the full detection and returns a visualized image and ETVR-specific data
 
-        Args:
-            img_gray: The input grayscale image (uint8).
-
-        Returns:
-            A tuple containing:
-            - vis_img (np.ndarray): The original image with visualizations drawn on it (BGR).
-            - resize_img (np.ndarray): The downscaled image used for processing.
-            - rawx (float): The final X coordinate of the pupil center.
-            - rawy (float): The final Y coordinate of the pupil center.
-            - radius (float): The calculated average radius of the final pupil rectangle.
-        """
-
-        # 1. Run the main detection.
-        # This populates all internal class attributes:
-        # self.pupil_rect_fine, self.center_fine,
-        # self.pupil_rect_coarse, self.outer_rect_coarse,
-        # and self._ratio_down. It also increments self.frame_num.
+        # 1. Run the main detection
         self.detect(img_gray)
 
-        # 2. Get the downscaled image.
-        # We call _preprocess again. This is slightly inefficient but
-        # avoids refactoring detect(). It will correctly use the
-        # self.frame_num that detect() just set.
+        # 2. Get the downscaled image
         resize_img = img_gray
 
         # 3. Get the final data from class attributes
@@ -378,9 +332,7 @@ class PupilDetectorHaar:
         areas = stats[1:, cv2.CC_STAT_AREA]
         mask = areas > 0.04 * bw.size
         if not np.any(mask):
-            # Keep a boolean mask (indexed by label - 1 below), with only the
-            # largest blob selected. An index array here made the background
-            # component (stats[0]) the pupil.
+            # Keep a boolean mask (indexed by label - 1 below), with only the largest blob selected
             mask = np.zeros_like(mask)
             mask[areas.argmax()] = True
 

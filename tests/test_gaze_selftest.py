@@ -1,5 +1,4 @@
-"""The "Check VR eye gaze" self-test (ovr/gaze_selftest.py): each check's verdict with faked
-probes, dependency skipping, vrserver.txt parsing and the "what to do next" text."""
+# The "Check VR eye gaze" self-test
 
 import ctypes
 import json
@@ -22,7 +21,7 @@ from ovr.gaze_selftest import FAIL, PASS, SKIP, WARN
 DRIVER_SRC = Path(__file__).resolve().parents[1] / "native" / "steamvr_driver" / "src"
 NOW = 50_000_000_000
 
-# Format strings exactly as native/steamvr_driver/src/*.cpp pass them to Log() (checked below).
+# Format strings exactly as native/steamvr_driver/src/*.cpp pass them to Log() (checked below)
 FMT_START = "EyeTrackVR gaze driver starting"
 FMT_WATCHING = "Watching for the HMD"
 FMT_NO_SHIM = "HMD shim unavailable; relying on direct attach"
@@ -50,12 +49,12 @@ def _ts() -> str:
 
 
 def steamvr(msg: str, level: str = "Info") -> str:
-    """A line as SteamVR writes vrserver.txt (format copied from a real 2.18 log)."""
+    # A line as SteamVR writes vrserver.txt (format copied from a real 2.18 log)
     return f"{_ts()} [{level}] - {msg}"
 
 
 def driver(fmt: str, *args) -> str:
-    """One of our driver's Log() calls, which SteamVR prefixes with the driver name."""
+    # One of our driver's Log() calls, which SteamVR prefixes with the driver name
     return steamvr("eyetrackvr: " + (fmt.replace("%u", "%d") % args if args else fmt))
 
 
@@ -206,7 +205,7 @@ class Calls:
 
 @pytest.fixture
 def probes(tmp_path):
-    """Every link working; tests break one at a time."""
+    # Every link working; tests break one at a time
     calls = Calls()
 
     def openvr_probe():
@@ -277,7 +276,7 @@ def test_setting_off_skips_what_depends_on_it(probes):
     for cid in ("publisher", "mutex", "driver", "openxr_layer"):
         assert checks[cid].status == SKIP and checks[cid].message == "skipped: Setting failed"
     assert checks["vrserver_log"].status == SKIP and "SteamVR driver was skipped" in checks["vrserver_log"].message
-    # SteamVR is checked regardless.
+    # SteamVR is checked regardless
     assert checks["steamvr"].status == PASS and checks["openvr_hmd"].status == PASS
     assert st.next_steps(list(checks.values())).startswith(
         'First failure: Setting. Turn on "Foveated rendering support"'
@@ -296,7 +295,7 @@ def test_steamvr_not_running_skips_openvr_and_never_starts_the_probe(probes):
     assert checks["openvr_hmd"].status == SKIP and checks["openvr_foveation"].status == SKIP
     assert "SteamVR running failed" in checks["openvr_hmd"].message
     assert probes.calls.openvr == 0
-    # The log check still runs, on the previous session.
+    # The log check still runs, on the previous session
     assert checks["vrserver_log"].status == PASS and "SteamVR is not running now" in checks["vrserver_log"].message
     steps = st.next_steps(list(checks.values()))
     assert steps.startswith("First failure: SteamVR running. Start SteamVR with the headset connected")
@@ -716,7 +715,7 @@ def _no_steamvr(probes, tmp_path):
 
 
 def test_without_steamvr_the_openxr_layer_is_the_whole_path(probes, tmp_path):
-    # VDXR on a PC that never ran SteamVR: nothing about SteamVR is a failure.
+    # VDXR on a PC that never ran SteamVR: nothing about SteamVR is a failure
     _no_steamvr(probes, tmp_path)
     checks = st.run_checks(ON, probes)
     by_id = _by_id(checks)
@@ -729,7 +728,7 @@ def test_without_steamvr_the_openxr_layer_is_the_whole_path(probes, tmp_path):
     probes.xr_apps = lambda: []
     assert "Start an OpenXR game" in st.next_steps(st.run_checks(ON, probes))
 
-    # There the layer is no longer "a warning only".
+    # There the layer is no longer "a warning only"
     probes.layer_state = lambda: st.LayerState(tmp_path, True, False)
     checks = st.run_checks(ON, probes)
     assert _by_id(checks)["openxr_layer"].status == FAIL

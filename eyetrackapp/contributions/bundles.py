@@ -1,9 +1,4 @@
-"""Allowlisted packaging, untrusted-archive validation and best-effort log redaction.
-
-Shared byte-for-byte by EyeTrackVR (producer) and ETVR-Dataset-Sync (consumer).
-Anyone can encrypt to the public recipient, so maintainers run inspect_bundle on
-every decrypted archive; the app's own packaging is never trusted. No auto log discovery.
-"""
+# Allowlisted packaging, untrusted-archive validation and best-effort log redaction
 
 import json
 import re
@@ -28,7 +23,7 @@ PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def clean_hmd(text):
-    """One visible line: control/separator characters become spaces; bidi, format and private-use go."""
+    # One visible line: control/separator characters become spaces; bidi, format and private-use go
     if not isinstance(text, str):
         raise ValueError("Enter your HMD")
     kept = []
@@ -45,7 +40,7 @@ def clean_hmd(text):
 
 
 def check_submission(value):
-    """The encrypted binding between a bundle, its submission ID and the consent it was made under."""
+    # The encrypted binding between a bundle, its submission ID and the consent it was made under
     if not isinstance(value, dict) or value.get("kind") not in {"dataset", "issue"}:
         raise ValueError("Invalid submission record")
     keys = {"schema", "id", "kind", "terms_version", "terms_sha256"} | (
@@ -121,9 +116,7 @@ def check_manifest(value):
             or not 1 <= dilation["frames_per_phase"] <= 1000
         ):
             raise ValueError("Invalid dilation metadata")
-    # Where the overlay drew the dots on this headset: the sideways half-range
-    # and the elevations of the top, bottom and centre dots. NaN and Infinity
-    # fail the comparisons.
+    # Where the overlay drew the dots on this headset
     gaze = value.get("gaze_range_degrees")
     if gaze is not None:
         if (
@@ -177,7 +170,7 @@ def small_json(archive, entry, maximum=65536, budget=None):
 
 
 def dataset_bundle(source, destination, submission=None):
-    """Flatten a capture ZIP to allowlisted members. submission is the encrypted binding record."""
+    # Flatten a capture ZIP to allowlisted members. submission is the encrypted binding record
     with zipfile.ZipFile(source) as archive:
         entries = [entry for entry in archive.infolist() if not entry.is_dir()]
         if not entries or len(entries) > MAX_MEMBERS or sum(e.file_size for e in entries) > MAX_UNPACKED:
@@ -196,7 +189,7 @@ def dataset_bundle(source, destination, submission=None):
                 if (entry.external_attr >> 16) & 0o170000 == 0o120000:
                     raise ValueError("Archive symlinks are not accepted")
                 name = path.name
-                # Flatten known capture files; never preserve workstation paths or arbitrary attachments.
+                # Flatten known capture files; never preserve workstation paths or arbitrary attachments
                 if name in names:
                     raise ValueError("Duplicate archive member")
                 names.add(name)
@@ -213,7 +206,7 @@ def dataset_bundle(source, destination, submission=None):
                         line for line in text.splitlines() if not line.startswith("# Recorded on:")
                     ).encode()
                 else:
-                    # Stream recordings: a capture can be far larger than comfortable memory.
+                    # Stream recordings: a capture can be far larger than comfortable memory
                     with archive.open(entry) as reader, target.open(member_info(name, entry.file_size), "w") as writer:
                         while chunk := reader.read(1024 * 1024):
                             budget.take(len(chunk))
@@ -231,7 +224,7 @@ def check_text(archive, entry, maximum, budget=None):
 
 
 def check_capture(archive, entry, match, eyes, budget=None):
-    """Stream one recording member; zipfile verifies its declared size and CRC at EOF."""
+    # Stream one recording member; zipfile verifies its declared size and CRC at EOF
     name = entry.filename.lower()
     eye = eyes.setdefault(
         (match["video_eye"] or match["eye"]).capitalize(),
@@ -319,31 +312,27 @@ def _inspect(path, kind):
 
 
 def inspect_bundle(path, kind="dataset"):
-    """Validate a decrypted archive as hostile input and summarize it without extracting files."""
+    # Validate a decrypted archive as hostile input and summarize it without extracting files
     try:
         return _inspect(path, kind)
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, struct.error) as error:
         raise ValueError("Corrupt or unsupported archive") from error
 
 
-# Anything shaped like an IPv6 address (with an optional zone, and a v4-mapped
-# tail); _redact_ipv6 lets clock times and ratios through.
+# Anything shaped like an IPv6 address; _redact_ipv6 lets clock times and ratios through
 _IPV6_CANDIDATE = re.compile(r"(?<!\w)(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F:.]{0,45}(?:%[\w.-]+)?(?!\w)")
 
 
 def _redact_ipv6(match):
     groups = match.group(0).split("%", 1)[0].split(":")
-    # 15:56:01(.123) or 4:3:2: all-decimal groups, no "::", fewer than eight.
-    # Every IPv6 address has a "::", eight groups or a hex letter.
+    # 15:56:01(.123) or 4:3:2: all-decimal groups, no "::", fewer than eight
     if "::" not in match.group(0) and len(groups) < 8 and all(re.fullmatch(r"[\d.]*", g) for g in groups):
         return match.group(0)
     return "<IP>"
 
 
 def redact(text):
-    # Deliberately conservative; always inspect the prepared archive before submitting.
-    # A Windows user name may hold spaces: up to the next separator when one
-    # follows. Otherwise (and for POSIX paths) whitespace ends the name.
+    # Deliberately conservative; always inspect the prepared archive before submitting
     text = re.sub(
         r"(?i)(?:[A-Z]:[\\/]+Users[\\/]+(?:[^\\/\r\n:*?\"<>|]+(?=[\\/])|[^\\/\s]+)|(?:/home/|/Users/)[^\\/\s]+)",
         "<HOME>",
@@ -353,7 +342,7 @@ def redact(text):
     text = re.sub(
         r"(?i)\b(password|passwd|token|secret|api[_-]?key|authorization)\s*[:=]\s*\S+", r"\1=<REDACTED>", text
     )
-    # Before IPv4, so a v4-mapped address goes as a whole.
+    # Before IPv4, so a v4-mapped address goes as a whole
     text = _IPV6_CANDIDATE.sub(_redact_ipv6, text)
     text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<IP>", text)
     text = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", "<EMAIL>", text)

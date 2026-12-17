@@ -1,12 +1,3 @@
-"""Writes app/src/test/resources/golden.json: what the desktop app's Python
-gives for fixed inputs, which the Quest app's unit tests (app/src/test) must
-reproduce. Run from the repo root after changing next_smartcal.py,
-gaze_capture.py, next_refinement.py, next_smooth.py, quest_link.py or
-quest_stream.py:
-
-    python native/quest_app/tools/make_golden.py
-"""
-
 import base64
 import json
 import math
@@ -51,14 +42,10 @@ NARROW_LINE = (
 
 
 def num(value):
-    """JSON has no NaN or infinity."""
     if value is None:
         return None
     value = float(value)
     return value if math.isfinite(value) else None
-
-
-# ── Smart Calib fits ─────────────────────────────────────────────────────────
 
 
 def linear(gain=(1.3, 1.4, 0.8), offset=(0.02, -0.03), roll=0.0):
@@ -189,7 +176,6 @@ def smartcal_cases():
     add("upside down", samples_for(camera((1.0, -1.0)), rng))
     add("huge gain", samples_for(linear((6.0, 6.0, 6.0)), rng))
     add("big offset", samples_for(linear(offset=(0.45, -0.4)), rng))
-    # A calibration in use: a noisier run does not replace it, a different face does.
     add("noisier than current", samples_for(linear(), rng, noise=0.05), current=clean)
     replaced = add("replaced", samples_for(linear((0.9, 1.0, 1.1), (-0.05, 0.08)), rng), current=clean)
     add(
@@ -201,7 +187,6 @@ def smartcal_cases():
     add("vertical gain past the clamp", samples_for(camera((1.0, 0.15)), rng, noise=0.0))
     add("compressed rolled noisy", samples_for(camera((0.4, 0.2), 0.3), rng, noise=0.1))
     add("frozen tracking", samples_for(lambda tx, ty: (0.3, -0.3), rng, noise=0.05))
-    # Two real runs (Quest 3, one person) on the overlay's old dot table.
     for name, capture in (("real fused", real.FUSED_CAPTURE), ("real monocular", real.MONOCULAR_CAPTURE)):
         held = {dot: [[x, y, 0.75, 0.5]] * 8 for dot, (x, y) in enumerate(capture)}
         add(name, held, layout=real.FINETUNE_DOTS)
@@ -279,14 +264,9 @@ def smartcal_functions(clean):
     }
 
 
-# ── Gaze refinement ────────────────────────────────────────────────────────────
-
-
 def refine_passes(rng, fits, d, per_dot=(5, 8), already_right=False, blind=False, right_eye=True, dots=None):
-    """A Smart Calib run's passes of a model whose gaze is pulled about by
-    something its features carry: ({dot: [PassRecord]}, events, probe passes)."""
     tangents = sc.next_smartcal_dot_tangents(None)
-    mix = [rng.normal(size=(5, d)) for _ in (0, 1)]  # true gaze, the pull and a constant, as features
+    mix = [rng.normal(size=(5, d)) for _ in (0, 1)]
     bend = rng.normal(0, 0.35, (2, 2))
 
     def one(t, z_true, hidden, blink=False, absent=None):
@@ -300,11 +280,11 @@ def refine_passes(rng, fits, d, per_dot=(5, 8), already_right=False, blind=False
         vec[8:10] = np.tanh(z_true + off + (0.05, -0.04) + rng.normal(0, 0.015, 2))
         vec[10:12] = np.tanh(z_true + 1.2 * off + (-0.04, 0.05) + rng.normal(0, 0.015, 2))
         feat = np.stack([np.r_[z_true, pull, 1.0] @ mix[eye] + rng.normal(0, 0.05, d) for eye in (0, 1)])
-        if blind:  # features that say nothing about the gaze
+        if blind:
             feat = rng.normal(0, 1, (2, d))
         valid = [absent != 0, absent != 1 and right_eye]
         for eye in (0, 1):
-            if not valid[eye]:  # what a black picture reads
+            if not valid[eye]:
                 vec[3 * eye : 3 * eye + 3] = 0.0
                 feat[eye] = rng.normal(0, 0.02, d)
         feat = np.round(feat, 4).astype(np.float32).astype(np.float64)
@@ -336,19 +316,17 @@ def refine_passes(rng, fits, d, per_dot=(5, 8), already_right=False, blind=False
         t = round(t + 0.4, 4)
     probes = []
     for i in range(16):
-        # Some well past the dots, where the correction is held to what the run covered.
         z_true = rng.uniform(-0.5, 0.5, 2) * (4.0 if i % 4 == 3 else 1.0)
         probe = one(
             0.0, z_true, rng.normal(0, 3.0 if i % 5 == 4 else 1.0, 2), absent=(None, 0, 1)[i % 3] if i % 2 else None
         )
         if i == 7:
-            probe.vec[6:8] = (0.99995, -1.0)  # a saturated model gaze
+            probe.vec[6:8] = (0.99995, -1.0)
         probes.append(probe)
     return frames, events, probes
 
 
 def pass_json(fr):
-    # The features were rounded before they became float32, so 4 places name them exactly.
     return [
         fr.t,
         bool(fr.valid_l),
@@ -433,7 +411,6 @@ def refine_case(name, rng, fits, d, **kw):
 def refine_cases(clean, other):
     rng = np.random.default_rng(20261210)
     return [
-        # 128 features for the pair, more than there are passes; 64 for one eye, fewer.
         refine_case("both eyes", rng, (clean, other), 64),
         refine_case("one calibrated eye", rng, (clean, None), 20, per_dot=(9, 14)),
         refine_case("already right", rng, (clean, other), 20, already_right=True),
@@ -441,9 +418,6 @@ def refine_cases(clean, other):
         refine_case("one camera", rng, (clean, None), 20, right_eye=False),
         refine_case("few dots", rng, (clean, other), 20, dots=(0, 3, 9, 11)),
     ]
-
-
-# ── Gaze capture ─────────────────────────────────────────────────────────────
 
 
 class FakeTime:
@@ -490,7 +464,7 @@ def capture_cases():
                 return (0.0, 0.0) if t < 0.6 else (0.4, 0.3)
             if kind == "pursuit":
                 return 0.5 * t, 0.3 * t
-            return 0.2, -0.1  # "noisy"
+            return 0.2, -0.1
 
         return at
 
@@ -542,9 +516,6 @@ def capture_cases():
     }
 
 
-# ── Gaze smoothing ───────────────────────────────────────────────────────────
-
-
 def smooth_case():
     rng = np.random.default_rng(3)
     smoother = Smoother()
@@ -554,15 +525,15 @@ def smooth_case():
     for i in range(760):
         t += float(rng.choice([1 / 90, 1 / 90, 1 / 60, 1 / 45, 0.3 if i == 500 else 1 / 90]))
         if rng.random() < 0.02:
-            gaze = rng.uniform(-0.7, 0.7, 2)  # a saccade
-        gaze = gaze + (0.002 if 300 < i < 380 else 0.0)  # a pursuit
+            gaze = rng.uniform(-0.7, 0.7, 2)
+        gaze = gaze + (0.002 if 300 < i < 380 else 0.0)
         lid = [0.85, 0.85]
         if 100 <= i < 108 or 600 <= i < 606:
-            lid = [0.05, 0.05]  # blinks
+            lid = [0.05, 0.05]
         if 200 <= i < 260:
-            lid[1] = 0.05  # a wink
+            lid[1] = 0.05
         if 700 <= i < 720:
-            lid = [0.4, 0.4]  # a squint
+            lid = [0.4, 0.4]
         valid = [not 400 <= i < 440, not (450 <= i < 470 or i % 97 == 0)]
         if 480 <= i < 490:
             valid = [False, False]
@@ -575,7 +546,6 @@ def smooth_case():
         raw = np.round(raw, 5)
         out = smoother(t, raw, valid[0], valid[1], gaze_only=True)[6:8]
         steps.append([round(t, 6), raw.tolist(), valid, [float(out[0]), float(out[1])]])
-    # round(t, 6) is what the test feeds, so replay it for the expected values.
     smoother = Smoother()
     for step in steps:
         out = smoother(step[0], np.array(step[1]), step[2][0], step[2][1], gaze_only=True)[6:8]
@@ -583,11 +553,7 @@ def smooth_case():
     return steps
 
 
-# ── The whole chain after the model ───────────────────────────────────────────
-
-
 def post_case():
-    """NEXT_Stereo_cls.postprocess at the default smoothing, on the clock the test replays."""
     from _pytest.monkeypatch import MonkeyPatch
 
     from tests.next_stubs import stereo_runner
@@ -607,22 +573,22 @@ def post_case():
                 gaze = rng.uniform(-0.7, 0.7, 2)
             lid = np.array([0.85, 0.8]) + rng.normal(0, 0.01, 2)
             if 60 <= i < 68 or 350 <= i < 356:
-                lid = np.array([0.05, 0.04])  # blinks
+                lid = np.array([0.05, 0.04])
             if 120 <= i < 170:
-                lid[1] = 0.05  # a wink
+                lid[1] = 0.05
             valid = [not 200 <= i < 230, not (240 <= i < 255 or i % 53 == 0)]
             if 270 <= i < 276:
                 valid = [False, False]
             raw = np.zeros(12)
-            raw[[0, 3]] = 0.5 + rng.normal(0, 0.01, 2) + (0.4 if i % 41 == 0 else 0.0)  # brow spikes
+            raw[[0, 3]] = 0.5 + rng.normal(0, 0.01, 2) + (0.4 if i % 41 == 0 else 0.0)
             raw[[1, 4]] = lid
-            raw[[2, 5]] = np.abs(rng.normal(0.05, 0.02, 2)) + (0.5 if 400 <= i < 430 else 0.0)  # a squeeze
+            raw[[2, 5]] = np.abs(rng.normal(0.05, 0.02, 2)) + (0.5 if 400 <= i < 430 else 0.0)
             raw[6:8] = gaze + rng.normal(0, 0.006, 2)
             raw[8:10] = gaze + (0.03, -0.02) + rng.normal(0, 0.01, 2)
             raw[10:12] = gaze + (-0.02, 0.03) + rng.normal(0, 0.01, 2)
             for side in (0, 1):
                 if not valid[side]:
-                    raw[3 * side : 3 * side + 3] = 0.0  # what a black picture reads
+                    raw[3 * side : 3 * side + 3] = 0.0
             raw = np.round(raw, 5).astype(np.float32)
             pupil = np.round(np.clip(0.4 + 0.1 * math.sin(i / 30) + rng.normal(0, 0.02, 2), -0.1, 1.1), 5).astype(
                 np.float32
@@ -632,7 +598,6 @@ def post_case():
             out = model.postprocess(raw.copy(), valid_by_eye, 0.003162, 1.525)
             steps.append(
                 {
-                    # The inputs were rounded before they became float32, so 5 places name them exactly.
                     "t": t,
                     "raw": [round(float(v), 5) for v in raw],
                     "pupil": [round(float(v), 5) for v in pupil],
@@ -647,11 +612,7 @@ def post_case():
     return steps
 
 
-# ── Model input ──────────────────────────────────────────────────────────────
-
-
 def pattern(width, height):
-    """The same picture AreaResizerTest draws."""
     y, x = np.mgrid[0:height, 0:width].astype(np.int64)
     return ((x * x * 3 + y * 7 + ((x * y) % 97) * 5) & 255).astype(np.uint8)
 
@@ -672,7 +633,6 @@ def resize_cases():
         (240, 240, 192, 0),
         (320, 240, 192, 90),
     ]:
-        # The desktop turns the camera picture (quarter turns counter-clockwise), then the model input is an area resize.
         turned = np.ascontiguousarray(np.rot90(pattern(width, height), rotation // 90))
         expected = cv2.resize(turned, (size, size), interpolation=cv2.INTER_AREA)
         cases.append(
@@ -685,9 +645,6 @@ def resize_cases():
             }
         )
     return cases
-
-
-# ── The pass message ─────────────────────────────────────────────────────────
 
 
 def pass_case():

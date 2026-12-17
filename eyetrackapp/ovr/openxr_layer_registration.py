@@ -1,18 +1,4 @@
-"""
-Install EyeTrackVR's OpenXR API layer (native/openxr_layer/) as an implicit layer, or remove it.
-
-The layer gives OpenXR runtimes without eye tracking (Monado, WiVRn, VDXR, WMR, ...)
-XR_EXT_eye_gaze_interaction, fed by EyeTrackVR's gaze shared memory, including runtimes that
-list the extension without a tracker behind it (VDXR on headsets without eye tracking). It steps
-aside when the runtime reports working eye gaze (SteamVR with EyeTrackVR's driver, a Quest Pro on
-VDXR), so it is safe to have installed. It is installed only while "Foveated rendering support" is on; games pick it
-up the next time they start.
-
-Per user, no admin rights:
-  Windows: HKCU\\SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit, value = manifest path, 0 = enabled.
-           (The loader ignores HKCU for elevated processes; games normally aren't.)
-  Linux:   $XDG_DATA_HOME/openxr/1/api_layers/implicit.d/<manifest>, with an absolute library path.
-"""
+# Install EyeTrackVR's OpenXR API layer (native/openxr_layer/) as an implicit layer, or remove it
 
 import json
 import logging
@@ -40,15 +26,15 @@ def _library_name() -> str:
 
 
 def expected_layer_dir() -> Path:
-    """Where this install's layer folder lives (or would, once built)."""
+    # Where this install's layer folder lives (or would, once built)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / "openxr_layer"
-    # From source: native/openxr_layer/CMakeLists.txt built into <repo>/build/openxr_layer.
+    # From source: native/openxr_layer/CMakeLists.txt built into <repo>/build/openxr_layer
     return Path(__file__).resolve().parents[2] / "build" / "openxr_layer" / "eyetrackvr_openxr_layer"
 
 
 def bundled_layer_dir() -> Path | None:
-    """The layer folder shipped with this install (or built from source), if complete."""
+    # The layer folder shipped with this install (or built from source), if complete
     candidate = expected_layer_dir()
     if (candidate / MANIFEST).is_file() and (candidate / _library_name()).is_file():
         return candidate
@@ -61,12 +47,12 @@ def _xdg_implicit_layer_dir() -> Path:
 
 
 def implicit_layer_dir() -> Path:
-    """Linux: where the loader looks for per-user implicit layers."""
+    # Linux: where the loader looks for per-user implicit layers
     return _xdg_implicit_layer_dir()
 
 
 class WindowsRegistry:
-    """The few winreg operations the Windows registration needs, so tests can swap it out."""
+    # The few winreg operations the Windows registration needs, so tests can swap it out
 
     def values(self) -> dict[str, int]:
         import winreg
@@ -103,7 +89,7 @@ _WinregRegistry = WindowsRegistry  # tests replace WindowsRegistry; this keeps t
 
 
 def _is_ours(manifest_path: str) -> bool:
-    # Registry entries are Windows paths; ntpath splits on both \ and /.
+    # Registry entries are Windows paths; ntpath splits on both \ and /
     return ntpath.basename(manifest_path).lower() == MANIFEST.lower()
 
 
@@ -130,7 +116,7 @@ def _sync_windows(enabled: bool, layer_dir: Path | None, registry) -> str:
 
 
 def _manifest_for(layer_dir: Path) -> str:
-    """The bundled manifest with an absolute library path, for an install outside the layer folder."""
+    # The bundled manifest with an absolute library path, for an install outside the layer folder
     data = json.loads((layer_dir / MANIFEST).read_text(encoding="utf-8"))
     data["api_layer"]["library_path"] = str(layer_dir / _library_name())
     return json.dumps(data, indent=4) + "\n"
@@ -165,8 +151,7 @@ def _sync_linux(enabled: bool, layer_dir: Path | None, implicit_dir: Path) -> st
 
 
 def installed_entries(*, registry=None, implicit_dir: Path | None = None) -> list[str]:
-    """EyeTrackVR layer registrations as the loader sees them, enabled ones only. Read-only.
-    Windows: manifest paths with value 0 under HKCU. Linux: our manifest in implicit.d."""
+    # EyeTrackVR layer registrations as the loader sees them, enabled ones only
     if sys.platform == "win32" or registry is not None:
         values = (registry or WindowsRegistry()).values()
         return [name for name, value in values.items() if _is_ours(name) and value == 0]
@@ -175,7 +160,7 @@ def installed_entries(*, registry=None, implicit_dir: Path | None = None) -> lis
 
 
 def is_installed(layer_dir: Path, *, registry=None, implicit_dir: Path | None = None) -> bool:
-    """Whether sync(True, layer_dir) would find nothing to change. Read-only."""
+    # Whether sync(True, layer_dir) would find nothing to change
     if sys.platform == "win32" or registry is not None:
         values = (registry or WindowsRegistry()).values()
         wanted = str(layer_dir / MANIFEST)
@@ -189,7 +174,7 @@ def is_installed(layer_dir: Path, *, registry=None, implicit_dir: Path | None = 
 
 
 def sync(enabled: bool, layer_dir: Path | None = None, *, registry=None, implicit_dir: Path | None = None) -> str:
-    """Install (enabled) or remove the implicit layer; returns one of the status strings."""
+    # Install (enabled) or remove the implicit layer; returns one of the status strings
     if enabled:
         layer_dir = layer_dir or bundled_layer_dir()
         if layer_dir is None:
@@ -204,7 +189,7 @@ def sync(enabled: bool, layer_dir: Path | None = None, *, registry=None, implici
 
 
 def sync_quietly(enabled: bool) -> str | None:
-    """sync() for app code paths: never raises."""
+    # sync() for app code paths: never raises
     try:
         status = sync(enabled)
     except Exception:  # an OpenXR config problem must never break the app

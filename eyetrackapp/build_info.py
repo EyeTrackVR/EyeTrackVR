@@ -1,10 +1,4 @@
-"""
-What kind of build is running.
-
-packaging/build_release.bat sets ETVR_RELEASE_BUILD=1 for PyInstaller, and the Windows
-spec then bundles an empty ``release_build`` file. Runs from source, and builds made
-without the release script, have no marker and keep the developer-only options.
-"""
+# What kind of build is running
 
 import sys
 from pathlib import Path

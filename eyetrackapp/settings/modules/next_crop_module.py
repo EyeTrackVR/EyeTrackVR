@@ -1,8 +1,4 @@
-"""The "Camera crop (NEXT)" box on the Algorithm page's Advanced page: an
-optional crop, flips and quarter turns of each camera's picture for NEXT.
-
-One checkbox, off by default; the pictures and buttons show only while it is on.
-"""
+# The "Camera crop" box on the Algorithm page's Advanced page
 
 import logging
 import time
@@ -32,12 +28,10 @@ class NextCropValidationModel(BaseValidationModel):
 
 
 def drag_box(box, start, now, grip_x: float, grip_y: float):
-    """The crop box after a drag from ``start`` to ``now``, all in fractions of the
-    picture: near an edge or a corner moves that, inside moves the box, and
-    outside (or inside the whole picture, with no crop yet) draws a new one."""
+    # The crop box after a drag from start to now, all in fractions of the picture
     (sx, sy), (nx, ny) = start, (min(1.0, max(0.0, v)) for v in now)
     x, y, w, h = box
-    # Leave the centre grabbable even at the minimum size on a short picture.
+    # Leave the centre grabbable even at the minimum size on a short picture
     grip_x, grip_y = min(grip_x, w / 3), min(grip_y, h / 3)
     right, bottom = x + w, y + h
     near = x - grip_x <= sx <= right + grip_x and y - grip_y <= sy <= bottom + grip_y
@@ -61,7 +55,7 @@ def drag_box(box, start, now, grip_x: float, grip_y: float):
 
 
 class _EyeCrop:
-    """One eye's picture with its crop box, and the buttons beside it."""
+    # One eye's picture with its crop box, and the buttons beside it
 
     def __init__(self, module, parent, eye, scale):
         self.module, self.eye, self.scale = module, eye, scale
@@ -117,7 +111,11 @@ class _EyeCrop:
             image = (image, "selected", selected)
             var = self._flips[flip] = tk.BooleanVar(parent, value=getattr(self.eye.config, flip) is True)
             button = ttk.Checkbutton(
-                parent, image=image, text=label, style="Toggle.TButton", variable=var,
+                parent,
+                image=image,
+                text=label,
+                style="Toggle.TButton",
+                variable=var,
                 command=lambda: self._set_flip(flip),
             )
         button.image = image  # Tk keeps no reference of its own
@@ -131,19 +129,19 @@ class _EyeCrop:
         return quarter_turn(config.rotation_angle), config.next_flip_h is True, config.next_flip_v is True
 
     def seen_box(self):
-        """The crop box on the picture as shown."""
+        # The crop box on the picture as shown
         return self._box or crop_to_seen(clean_crop(self.eye.config.next_crop) or WHOLE, *self._pose())
 
     def _turn(self, clockwise):
         from setup_wizard import next_rotation
 
         config = self.eye.config
-        # The flips come after the turn, so one flip mirrors the way it goes.
+        # The flips come after the turn, so one flip mirrors the way it goes
         turn, flip_h, flip_v = self._pose()
         if flip_h != flip_v:
             clockwise = not clockwise
         config.rotation_angle = next_rotation(turn, clockwise)
-        # The eye's own Rotation slider writes its value back into the config.
+        # The eye's own Rotation slider writes its value back into the config
         rotation_var = getattr(self.eye, "rotation_var", None)
         if rotation_var is not None:
             rotation_var.set(config.rotation_angle)
@@ -165,7 +163,7 @@ class _EyeCrop:
     # -- dragging ------------------------------------------------------------
 
     def _area(self):
-        """Where the picture is on the canvas: x, y, width, height."""
+        # Where the picture is on the canvas: x, y, width, height
         if self._picture is None:
             return 0, 0, self.size, self.size
         height, width = self._picture.shape[:2]
@@ -173,7 +171,7 @@ class _EyeCrop:
 
     def _at(self, event):
         x, y, width, height = self._area()
-        # The last visible pixel must be able to restore the full extent.
+        # The last visible pixel must be able to restore the full extent
         dx, dy = event.x - x, event.y - y
         return (1.0 if dx == width - 1 else dx / width), (1.0 if dy == height - 1 else dy / height)
 
@@ -197,7 +195,7 @@ class _EyeCrop:
             self.draw()
 
     def _release(self, event):
-        # Stored once, at the end: NEXT starts its frame history again after a change.
+        # Stored once, at the end: NEXT starts its frame history again after a change
         if self._box is None:
             self._start = None
             return
@@ -210,7 +208,7 @@ class _EyeCrop:
     # -- the picture ---------------------------------------------------------
 
     def refresh(self):
-        """Take the camera's latest picture."""
+        # Take the camera's latest picture
         config = self.eye.config
         for field, var in self._flips.items():
             value = getattr(config, field) is True
@@ -239,7 +237,7 @@ class _EyeCrop:
         if geometry != self._geometry:
             self._start = self._box = None  # the pointer was on a different picture
             self._geometry = geometry
-        # Split first, then turn and flip only the thumbnail.
+        # Split first, then turn and flip only the thumbnail
         frame = eye_frame(raw, mode, self.eye.eye_id == EyeId.LEFT, 0)
         scale = self.size / max(frame.shape[:2])
         size = (max(1, round(frame.shape[1] * scale)), max(1, round(frame.shape[0] * scale)))
@@ -273,7 +271,7 @@ class _EyeCrop:
         knob = max(1, min(round(3 * self.scale), (x1 - x0) // 4, (y1 - y0) // 4))
         for corner_x in (x0, x1):
             for corner_y in (y0, y1):
-                # Kept on the canvas, where the box reaches its edge.
+                # Kept on the canvas, where the box reaches its edge
                 cx, cy = (min(self.size - knob - 1, max(knob, v)) for v in (corner_x, corner_y))
                 canvas.create_rectangle(cx - knob, cy - knob, cx + knob, cy + knob, fill=color("accent"), outline="")
 
@@ -295,8 +293,7 @@ class NextCropModule(BaseSettingsModule):
         self.tk_vars[self.gui_next_crop_enabled] = enabled
 
         def toggle():
-            # Apply immediately like the eye controls. A quick on/off must not
-            # leave an earlier "on" queued in the settings page's debounce timer.
+            # Apply immediately like the eye controls
             if self.main_config is not None:
                 self.main_config.update({"gui_next_crop_enabled": enabled.get()}, save=True)
 
@@ -330,7 +327,7 @@ class NextCropModule(BaseSettingsModule):
             self.main_config.save()
 
     def render_tick(self):
-        """New pictures, only while they can be seen."""
+        # New pictures, only while they can be seen
         now = time.monotonic()
         if now < self._next_frame_at or self._body is None or not self._body.winfo_viewable():
             return

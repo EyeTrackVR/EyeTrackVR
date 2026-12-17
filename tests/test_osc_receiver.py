@@ -1,6 +1,4 @@
-"""OSC receiver: binds where VRChat can reach it (OSCQuery-advertised free port on
-this PC, the fixed port otherwise), delivers to listeners, and follows edits to
-the recenter / recalibrate addresses without an app restart."""
+# OSC receiver: binds where VRChat can reach it, delivers to listeners
 
 import logging
 import socket
@@ -43,7 +41,7 @@ def receiver_config(main_config):
 
 @pytest.fixture
 def running_receiver():
-    """Start an OSCReceiver's run loop; always stopped and joined afterwards."""
+    # Start an OSCReceiver's run loop; always stopped and joined afterwards
     started = []
 
     def start(config, listeners):
@@ -140,8 +138,7 @@ def test_auto_port_turned_off_uses_the_fixed_port(receiver_config):
 
 
 def test_vrchat_on_another_pc_uses_the_fixed_port_on_every_interface(receiver_config):
-    # OSCQuery listens on this PC only, which a remote VRChat can't reach; binding
-    # the remote IP itself fails and silently ends in-VR recenter.
+    # OSCQuery listens on this PC only, which a remote VRChat can't reach
     settings = receiver_config.settings
     settings.gui_osc_address = "192.0.2.10"  # TEST-NET-1: never this machine
     receiver = OSCReceiver(threading.Event(), receiver_config, {})
@@ -237,9 +234,8 @@ def test_edited_address_is_readvertised_over_oscquery(main_config, monkeypatch):
 
 
 def test_receiving_does_not_log_a_line_per_message(receiver_config, running_receiver, caplog):
-    """python-osc's default handler logs "No handler matched but default handler present,
-    added it." at DEBUG on the root logger for every message. VRChat sends every avatar
-    parameter change, so that line was ~1 MB of app log every few minutes."""
+    # python-osc's default handler logs "No handler matched but default handler present, added it." at DEBUG on the
+    # root logger for every message
     receiver_config.settings.gui_osc_oscquery = False
     received = []
     listeners = {"/avatar/parameters/etvr_recenter": [received.append]}
@@ -264,6 +260,8 @@ def test_messages_with_any_argument_count_reach_listeners(args, data):
 
 
 def test_receiving_is_on_for_new_configs_only():
+    from config import EyeTrackSettingsConfig
+
     assert EyeTrackSettingsConfig().gui_ROSC is True
     assert EyeTrackSettingsConfig(**{"gui_ROSC": False}).gui_ROSC is False  # saved before
 
@@ -275,7 +273,6 @@ def test_toggles_saved_in_an_avatar_do_not_press_anything(receiver_config, monke
     monkeypatch.setattr(osc.time, "monotonic", lambda: now[0])
     got = []
     receiver = OSCReceiver.__new__(OSCReceiver)
-    receiver._avatar_changed_at = -float("inf")
     receiver.listeners = {
         address: [lambda message, address=address: got.append((address, message.data))]
         for address in ("/recalibrate", osc.AVATAR_CHANGE_ADDRESS, osc.FULL_FACE_ADDRESS)

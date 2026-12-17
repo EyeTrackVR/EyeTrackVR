@@ -1,8 +1,4 @@
-"""Icons for buttons and dialogs.
-
-Windows ships an icon font: Segoe Fluent Icons on 11, Segoe MDL2 Assets on 10, with
-the same code points. Other systems have none, so the same icons are drawn there.
-"""
+# Icons for buttons and dialogs
 
 from __future__ import annotations
 
@@ -22,12 +18,12 @@ GLYPHS = {
 _FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 _FILES = ("SegoeIcons.ttf", "segmdl2.ttf")  # the same two fonts, as files for Pillow
 _UNKNOWN = object()
-_family = _UNKNOWN  # the installed fonts are the system's, so one lookup serves every window
+_family = _UNKNOWN  # the installed fonts are the system's
 _file = _UNKNOWN
 
 
 def family(widget) -> str | None:
-    """The icon font installed on this system, or None."""
+    # The icon font installed on this system, or None
     global _family
     if _family is _UNKNOWN:
         installed = set(tkfont.families(widget))
@@ -45,7 +41,7 @@ def _font_file() -> str | None:
 
 
 def label(parent, name: str, size: int, **options) -> tk.Label:
-    """A label showing the icon ``name`` at ``size`` points."""
+    # A label showing the icon name at size points
     font = family(parent)
     if font is None:
         made = tk.Label(parent, bd=0, **options)
@@ -56,9 +52,7 @@ def label(parent, name: str, size: int, **options) -> tk.Label:
 
 
 def photo(master, name: str, size: int, color: str, gap: int = 0):
-    """The icon ``name`` as a ``size`` pixel square image in ``color`` on a clear
-    background, then ``gap`` clear pixels on its right to space it from a label's
-    text, for a ttk widget's ``image`` option."""
+    # The icon name as a size pixel square image in color on a clear background
     path = _font_file()
     if path is not None:
         from PIL import Image, ImageDraw, ImageFont
@@ -69,7 +63,7 @@ def photo(master, name: str, size: int, color: str, gap: int = 0):
             pass
         else:
             image = Image.new("RGBA", (size + gap, size), (0, 0, 0, 0))
-            # Icon fonts draw each glyph in an em square, so the font size is the box size.
+            # Icon fonts draw each glyph in an em square, so the font size is the box size
             ImageDraw.Draw(image).text(
                 (size / 2, size / 2), GLYPHS[name], font=font, fill=_rgb(master, color), anchor="mm"
             )
@@ -78,27 +72,24 @@ def photo(master, name: str, size: int, color: str, gap: int = 0):
 
 
 def _rgb(master, color) -> tuple:
-    # Through Tk, so any Tk colour works (a style lookup gives a Tcl object, not a string).
+    # Through Tk, so any Tk colour works (a style lookup gives a Tcl object, not a string)
     return tuple(c >> 8 for c in master.winfo_rgb(str(color)))
 
 
 def _tk_image(master, image) -> tk.PhotoImage:
-    """As PNG data, which Tk reads itself: Pillow's Tk bridge is missing from some
-    Linux builds (see utils.img_utils.tk_photo_from_rgb)."""
+    # As PNG data, which Tk reads itself: Pillow's Tk bridge is missing from some Linux builds
     data = io.BytesIO()
     image.save(data, "PNG")
     return tk.PhotoImage(master=master, data=data.getvalue(), format="png")
 
 
 def drawn(master, name: str, size: int, color, gap: int = 0):
-    """The icon ``name`` like ``photo``, but always drawn: one of GLYPHS, or one for
-    turning or flipping a picture ("turn_left", "turn_right", "flip_h", "flip_v").
-    Drawn with Pillow (4x, scaled down)."""
+    # The icon name like photo, but always drawn: one of GLYPHS, or one for turning or flipping a picture
     from PIL import Image, ImageDraw
 
     fill = _rgb(master, color)
     side = size * 4
-    # Clear, in the icon's own colour: scaling down then leaves no dark fringe.
+    # Clear, in the icon's own colour: scaling down then leaves no dark fringe
     image = Image.new("RGBA", (side, side), fill + (0,))
     draw = ImageDraw.Draw(image)
     ink = fill + (255,)
@@ -106,7 +97,7 @@ def drawn(master, name: str, size: int, color, gap: int = 0):
     if name in GLYPHS:
         _draw_glyph(draw, name, side, ink, fill + (0,))
     elif name.startswith("turn"):
-        # Clockwise from the right to just past the top, then the arrow's head.
+        # Clockwise from the right to just past the top, then the arrow's head
         radius, end, head = side * 0.33, math.radians(285), side * 0.2
         outer = radius + stroke / 2
         draw.arc((centre - outer, centre - outer, centre + outer, centre + outer), 0, 285, fill=ink, width=stroke)
@@ -119,7 +110,7 @@ def drawn(master, name: str, size: int, color, gap: int = 0):
         if name == "turn_left":
             image = image.transpose(Image.FLIP_LEFT_RIGHT)
     else:
-        # A mirror line between a filled triangle and its outlined image.
+        # A mirror line between a filled triangle and its outlined image
         thin = max(1, stroke * 2 // 3)
         draw.line((centre, side * 0.08, centre, side * 0.92), fill=ink, width=thin)
         near, far, top, bottom = side * 0.14, side * 0.44, side * 0.22, side * 0.78
@@ -134,7 +125,7 @@ def drawn(master, name: str, size: int, color, gap: int = 0):
 
 
 def _draw_glyph(draw, name: str, side: int, ink, clear) -> None:
-    """One of GLYPHS in outline, like the icon fonts' own, on a ``side`` pixel square."""
+    # One of GLYPHS in outline, like the icon fonts' own, on a side pixel square
     stroke = max(1, round(side * 0.075))
 
     def at(*points):

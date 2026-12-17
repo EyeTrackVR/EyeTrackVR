@@ -6,13 +6,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/**
- * The gaze half of eyetrackapp/next_smooth.py (Snap, BlinkGate and Smoother
- * called with gaze_only=True, which is how next_stereo_model.py uses it): a
- * slow low-pass inside the noise band, following at once on a real move, and
- * holding through blinks. No Android in here; app/src/test compares it with
- * the Python.
- */
 class Snap(
     private val tau: Double, private val d0: Double, private val d1: Double,
     private val lead: Double = 0.0,
@@ -31,7 +24,6 @@ class Snap(
             return x.copyOf().also { s = it }
         }
         if (trust <= 0) {
-            // Frozen: keep the state, forget pending samples and the drift rate.
             hist.clear()
             v = DoubleArray(2)
             return state
@@ -49,7 +41,7 @@ class Snap(
                 m = if (px * ex + py * ey > 0) min(m, sqrt(px * px + py * py)) else 0.0
             }
         }
-        if (!seen) m = min(m, d0) // nothing to confirm against yet
+        if (!seen) m = min(m, d0)
         push(t, x)
         var u = min(max((m - d0) / (d1 - d0), 0.0), 1.0)
         u = u * u * (3 - 2 * u)
@@ -61,7 +53,6 @@ class Snap(
         val next = DoubleArray(2)
         val av = 1 - exp(-dt / 0.15)
         for (i in 0..1) {
-            // Slow drift (pursuit) is led by its own rate so the low-pass does not trail it.
             val led = lead * v[i] * dt * (1 - u)
             next[i] = state[i] + led + a * (x[i] - state[i] - led)
             v[i] = (1 - u) * (v[i] + av * ((next[i] - state[i]) / max(dt, 1e-4) - v[i]))
@@ -82,7 +73,6 @@ class Snap(
     }
 }
 
-/** 1 while an eye's gaze can be trusted, 0 through a blink or a closed eye. */
 class BlinkGate {
     private var lid = Double.NaN
     private var ref = 0.0
@@ -102,11 +92,10 @@ class BlinkGate {
                 held = true
                 tStill = Double.NaN
             } else {
-                ref += (1 - exp(-dt / 0.5)) * (lidNow - ref) // the open level drifts slowly
+                ref += (1 - exp(-dt / 0.5)) * (lidNow - ref)
                 return 1.0
             }
         }
-        // Held: wait for a lid that is open and no longer moving.
         if (abs(rate) > STILL_RATE || lidNow < CLOSED) {
             tStill = Double.NaN
             return 0.0
@@ -114,7 +103,6 @@ class BlinkGate {
         if (tStill.isNaN()) tStill = t
         val back = lidNow >= max(CLOSED + 0.15, BACK * ref)
         if ((back && t - tStill >= RELEASE_S) || t - tStill >= SETTLE_S) {
-            // Second case: the lid settled somewhere new (a squint), not a blink.
             held = false
             ref = lidNow
             return 1.0
@@ -132,16 +120,12 @@ class BlinkGate {
     }
 }
 
-/**
- * Smoother(...)(t, raw12, valid_l, valid_r, gaze_only=True)[6:8]. [raw] is the
- * model's 12 outputs in its own order, gaze Y already in the app's sign.
- */
 class GazeSmoother {
-    private val both = Snap(0.08, 0.02, 0.05, lead = 0.8) // GAZE_BAND, GAZE_LEAD
+    private val both = Snap(0.08, 0.02, 0.05, lead = 0.8)
     private val gates = arrayOf(BlinkGate(), BlinkGate())
     private var t = Double.NaN
     private var out = DoubleArray(2)
-    private val off = arrayOf(DoubleArray(2), DoubleArray(2)) // left, right
+    private val off = arrayOf(DoubleArray(2), DoubleArray(2))
     private var bump = DoubleArray(2)
     private var src = UNSET
     private var tSrc = 0.0
@@ -154,9 +138,6 @@ class GazeSmoother {
         val valid = booleanArrayOf(validLeft, validRight)
         val trust = doubleArrayOf(1.0, 1.0)
         for (e in 0..1) if (valid[e]) trust[e] = gates[e].step(now, raw[1 + 3 * e], dt)
-        // Fused gaze reads both eyes while both are open, and holds through a
-        // blink. An eye that stays shut while the other is open is a wink: after
-        // WINK_S it counts as absent and gaze follows the open eye.
         val open = BooleanArray(2) { valid[it] && trust[it] > 0 }
         for (e in 0..1) {
             if (open[e] || !valid[e]) tShut[e] = Double.NaN else if (tShut[e].isNaN()) tShut[e] = now
@@ -180,8 +161,6 @@ class GazeSmoother {
         } else {
             x = doubleArrayOf(raw[8 + 2 * source] + off[source][0], raw[9 + 2 * source] + off[source][1])
         }
-        // A short gap is bridged by the remaining eye's changes alone; a long
-        // one slides onto that eye's own reading. Two eyes win back fast.
         if (source == BOTH) {
             val f = exp(-dt / 0.08)
             bump = doubleArrayOf(bump[0] * f, bump[1] * f)

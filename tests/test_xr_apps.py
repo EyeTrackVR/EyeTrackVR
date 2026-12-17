@@ -1,5 +1,4 @@
-"""The OpenXR layer's reports (native/openxr_layer/src/status.cpp) as the app reads them
-(ovr/xr_apps.py), and the active runtime as the loader finds it (ovr/xr_runtime.py)."""
+# The OpenXR layer's reports as the app reads them, and the active runtime as the loader finds it
 
 import json
 import os
@@ -9,7 +8,7 @@ import pytest
 
 from ovr import xr_apps, xr_runtime
 
-# One report exactly as status.cpp's toJson writes it (field order, null, escapes, newline).
+# One report exactly as status.cpp's toJson writes it (field order, null, escapes, newline)
 LAYER_REPORT = (
     '{"version":1,"pid":4242,"exe":"C:\\\\Games\\\\DCS World\\\\bin\\\\DCS.exe","app":"DCS \\"World\\"",'
     '"engine":"","runtime":"VirtualDesktopXR","system":"Quest 3","graphics":"d3d11","eye_gaze_enabled":true,'
@@ -106,7 +105,7 @@ def test_missing_runtime_manifest(tmp_path):
 
 
 def test_linux_keeps_reports_it_cannot_place_until_a_day_old(tmp_path, monkeypatch):
-    # A game in another PID namespace (Flatpak Steam) has a pid that means nothing here.
+    # A game in another PID namespace (Flatpak Steam) has a pid that means nothing here
     monkeypatch.setattr(xr_apps.sys, "platform", "linux")
     _write(tmp_path, "7-1", pid=7, exe="/games/a")
     _write(tmp_path, "8-1", pid=8, exe="/games/b")

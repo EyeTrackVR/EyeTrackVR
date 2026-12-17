@@ -1,7 +1,4 @@
-"""Foveated rendering gets calibrated but unfiltered gaze (EyeInfo.dfr_x / dfr_y);
-VRChat keeps the smoothed gaze (EyeInfo.x / y). Covers both NEXT runners, NEXT's
-calibration step, Smart Calib capture, the classic cal_osc path, and the
-foveation sender."""
+# Foveated rendering gets calibrated but unfiltered gaze; VRChat keeps the smoothed gaze
 
 import time
 from queue import Queue
@@ -23,7 +20,7 @@ from utils.calibration_elipse import CalibrationEllipse
 
 
 class _HalvingFilter:
-    """Stands in for the One-Euro filter: obviously different from its input."""
+    # Stands in for the One-Euro filter: obviously different from its input
 
     def __init__(self, size):
         self.min_cutoff = np.zeros(size, dtype=np.float32)
@@ -69,8 +66,7 @@ def test_mono_runner_exposes_gaze_before_median_and_one_euro():
         model.ort_session.values = [0.0, 1.0, 0.0, gx, -0.3]
         outputs.append(runner.run(frame))
         assert runner.raw_gaze == pytest.approx((gx, -0.3))
-    # The filtered output (OSC) still shows the old gaze (median 0.1, halved);
-    # the raw tap already has the new one.
+    # The filtered output (OSC) still shows the old gaze (median 0.1, halved); the raw tap already has the new one
     assert outputs[2][0] == pytest.approx(0.05)
     assert outputs[2][1] == pytest.approx(-0.15)
     assert runner.raw_gaze[0] == pytest.approx(0.9)
@@ -87,7 +83,7 @@ def test_stereo_coordinator_exposes_raw_and_dfr_gaze():
     raw = coord.raw_gaze()
     gx, gy = coord.dfr_gaze()
     assert raw is not None
-    # First sample: the median is the value itself, so filtered == raw * 0.5 exactly.
+    # First sample: the median is the value itself, so filtered == raw * 0.5 exactly
     assert (gx, gy) == pytest.approx((raw[0] * 0.5, raw[1] * 0.5), abs=1e-6)
 
 
@@ -126,7 +122,7 @@ def _next_processor(**settings):
 
 def test_next_dfr_gaze_is_the_raw_gaze_through_the_same_calibration():
     p = _next_processor(gui_flip_x_axis_left=True, gui_flip_y_axis=True)
-    # A Smart Calib affine (no warp): x' = 2x + 0.1, y' = y - 0.2.
+    # A Smart Calib affine (no warp): x' = 2x + 0.1, y' = y - 0.2
     p._next_smartcal_w = [2.0, 0.0, 0.0, 1.0]
     p._next_smartcal_b = [0.1, -0.2]
     p._next_recenter_offset_x, p._next_recenter_offset_y = 0.05, -0.05
@@ -140,8 +136,7 @@ def test_next_dfr_gaze_is_the_raw_gaze_through_the_same_calibration():
 
 
 def test_smart_calib_captures_the_unfiltered_gaze():
-    # The filtered gaze still lags behind on the previous dot; calibration
-    # must sample what the model sees now, not the smoothed output.
+    # The filtered gaze still lags behind on the previous dot
     p = _next_processor()
     p._next_smartcal_trace = []
 
@@ -168,7 +163,7 @@ def test_next_dfr_gaze_goes_past_the_avatar_range_but_stays_bounded():
     p = _next_processor()
     p._next_smartcal_w = [3.0, 0.0, 0.0, 3.0]
     p._next_smartcal_b = [0.0, 0.0]
-    # Looking past the avatar's eye range: the sharp region has to follow the real eye.
+    # Looking past the avatar's eye range: the sharp region has to follow the real eye
     p._next_apply(0.1, 0.1, 0.5, 0.9, 0.0, raw_gaze=(0.5, -0.5))
     assert (p.dfr_x, p.dfr_y) == pytest.approx((1.5, -1.5))
     p._next_apply(0.1, 0.1, 0.5, 0.9, 0.0, raw_gaze=(0.9, -0.9))  # a runaway transform
@@ -233,7 +228,7 @@ def test_classic_dfr_gaze_skips_the_one_euro_filter(monkeypatch, eyetrack_settin
 
     expected = processor.cal.normalize((106.0, 103.0), (100.0, 100.0), clip=False)
     assert (processor.dfr_x, processor.dfr_y) == pytest.approx((expected[0], -expected[1]))
-    # VRChat's value went through the (halving) filter; the DFR value did not.
+    # VRChat's value went through the (halving) filter; the DFR value did not
     assert (out_x, out_y) == pytest.approx((processor.dfr_x * 0.5, processor.dfr_y * 0.5))
 
 

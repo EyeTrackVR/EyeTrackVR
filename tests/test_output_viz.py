@@ -1,5 +1,4 @@
-"""The output visualizer places its static geometry once and moves only the
-gaze dot, ring and bars per frame."""
+# The output visualizer places its static geometry once and moves only the gaze dot, ring and bars per frame
 
 import pytest
 
@@ -26,7 +25,7 @@ def test_static_items_are_placed_once(root):
     ids = viz._item_ids
     pad, G = viz.pad, viz.gaze
     assert viz.canvas.coords(ids["panel"]) == [0, pad, G, pad + G]
-    # As wide as the camera picture: the eyebrow bar's outline is on the last pixel.
+    # As wide as the camera picture: the eyebrow bar's outline is on the last pixel
     assert viz.canvas.coords(ids["brow_track"])[2] == viz.width - 1
     assert abs(viz.blink_w - viz.brow_w) <= 1
     assert viz.canvas.coords(ids["bg"]) == [0, 0, viz.width, viz.height]
@@ -57,7 +56,6 @@ def test_next_gaze_fills_the_panel_at_the_gaze_limit(root):
     viz.draw(_info(x=0.0, y=0.0, origin=EyeInfoOrigin.NEXT))
     assert _dot_centre(viz) == pytest.approx((centre, middle), abs=1.5)
     # Half of the gaze limit sits about halfway to the edge, not on it
-    # (the classic trackers' 2.75 magnification pinned 0.36 to the edge).
     viz.draw(_info(x=0.5, y=0.0, origin=EyeInfoOrigin.NEXT))
     half_way = centre - _dot_centre(viz)[0]
     viz.draw(_info(x=1.0, y=0.0, origin=EyeInfoOrigin.NEXT))

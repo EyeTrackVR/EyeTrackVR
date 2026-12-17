@@ -1,4 +1,4 @@
-"""The gaze preview streams the app's output gaze to the overlay's preview mode."""
+# The gaze preview streams the app's output gaze to the overlay's preview mode
 
 import math
 import socket
@@ -125,7 +125,7 @@ with open({record!r}, "w") as out:
 
 @pytest.fixture
 def fake_overlay(monkeypatch, tmp_path):
-    """Launch a stand-in for the overlay; returns the file its commands go to."""
+    # Launch a stand-in for the overlay; returns the file its commands go to
     record = tmp_path / "commands.txt"
     script = tmp_path / "fake_overlay.py"
     script.write_text(

@@ -1,31 +1,6 @@
-"""
-------------------------------------------------------------------------------------------------------
-
-                                               ,@@@@@@
-                                            @@@@@@@@@@@            @@@
-                                          @@@@@@@@@@@@      @@@@@@@@@@@
-                                        @@@@@@@@@@@@@   @@@@@@@@@@@@@@
-                                      @@@@@@@/         ,@@@@@@@@@@@@@
-                                         /@@@@@@@@@@@@@@@  @@@@@@@@
-                                    @@@@@@@@@@@@@@@@@@@@@@@@ @@@@@
-                                @@@@@@@@                @@@@@
-                              ,@@@                        @@@@&
-                                             @@@@@@.       @@@@
-                                   @@@     @@@@@@@@@/      @@@@@
-                                   ,@@@.     @@@@@@((@     @@@@(
-                                   //@@@        ,,  @@@@  @@@@@
-                                   @@@(                @@@@@@@
-                                   @@@  @          @@@@@@@@#
-                                       @@@@@@@@@@@@@@@@@
-                                      @@@@@@@@@@@@@(
-
-RANSAC 3D By: Summer#2406 (Main Algorithm Engineer), Pupil Labs (pye3d), PallasNeko (Optimization)
-Algorithm App Implementations By: Prohurtz, qdot (Initial App Creator)
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Summer Software Distribution License 1.0
-------------------------------------------------------------------------------------------------------
-"""
+# Algorithm App Implementations By: Prohurtz, qdot (Initial App Creator)
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Summer Software Distribution License 1.0
 
 import logging
 import time
@@ -39,15 +14,8 @@ logger = logging.getLogger(__name__)
 
 
 def ellipse_model(data, y, f):
-    """
-    There is no need to make this process a function, since making the process a function will slow it down a little by calling it.
-    The results may be slightly different from the lambda version due to calculation errors derived from float types, but the calculation results are virtually the same.
-    a = 1.0,b = P[0],c = P[1],d = P[2],e = P[3],f = P[4]
-    :param data:
-    :param y: np.c_[d, e, a, c, b]
-    :param f: f == P[4, 0]
-    :return: this_return == np.array([ellipse_model(x, y) for (x, y) in data ])
-    """
+    # There is no need to make this process a function
+    # The results may be slightly different from the lambda version due to calculation errors derived from float types
     return data.dot(y) + f
 
 
@@ -61,8 +29,7 @@ def fit_rotated_ellipse_ransac(
 ):  # before changing these values, please read up on the ransac algorithm
     # However if you want to change any value just know that higher iterations will make processing frames slower
 
-    # The array contents do not change during the loop, so only one call is needed.
-    # They say len is faster than shape.
+    # The array contents do not change during the loop, so only one call is needed
     # Reference url: https://stackoverflow.com/questions/35547853/what-is-faster-python3s-len-or-numpys-shape
     len_data = len(data)
 
@@ -72,15 +39,10 @@ def fit_rotated_ellipse_ransac(
     # Type of calculation result
     ret_dtype = np.float64
 
-    # Sorts a random number array of size (iter,len_data). After sorting, returns the index of sample_num random numbers before sorting.
-    # If the array size is less than about 100, this is faster than rng.choice.
+    # Sorts a random number array of size (iter,len_data)
     rng_sample = rng.random((iter, len_data)).argsort()[:, :sample_num]
-    # or
-    # I don't see any advantage to doing this.
-    # rng_sample = np.asarray(rng.random((iter, len_data)).argsort()[:, :sample_num], dtype=np.int32)
 
-    # I don't think it looks beautiful.
-    # x,y,x**2,y**2,x*y,1,-1*x**2
+    # I don't think it looks beautiful. x,y,x2,y2,x*y,1,-1*x2
     datamod = np.concatenate(
         [
             data,
@@ -106,7 +68,7 @@ def fit_rotated_ellipse_ransac(
 
     datamod_rng_p = np.matmul(datamod_rng_p5smp, datamod_rng6[:, :, np.newaxis]).reshape((-1, 5))
 
-    # I don't think it looks beautiful.
+    # I don't think it looks beautiful
     ellipse_y_arr = np.asarray(
         [
             datamod_rng_p[:, 2],
@@ -135,7 +97,7 @@ def fit_rotated_ellipse(data, P):
     d = P[2]
     e = P[3]
     f = P[4]
-    # The cost of trigonometric functions is high.
+    # The cost of trigonometric functions is high
     cxy = b**2 - 4 * a * c
     if not np.isfinite(cxy) or cxy >= 0:
         return None
@@ -193,8 +155,7 @@ def get_center_noclamp(center_xy, radius):
 def RANSAC3D(self, hsrac_en):
     ranf = False
     angle = 0
-    # Initialize fit outputs so a failed ellipse fit below can't raise NameError
-    # later when the contour-draw / return path references them.
+    # Initialize fit outputs so a failed ellipse fit below can't raise NameError later
     cx = cy = 0
     w = h = 0
     theta = 0.0
@@ -235,16 +196,9 @@ def RANSAC3D(self, hsrac_en):
         rng = np.random.default_rng()
         self._ransac_rng = rng
     newFrame2 = self.current_image_gray.copy()
-    # Convert the image to grayscale, and set up thresholding. Thresholds here are basically a
-    # low-pass filter that will set any pixel < the threshold value to 0. Thresholding is user
-    # configurable in this utility as we're dealing with variable lighting amounts/placement, as
-    # well as camera positioning and lensing. Therefore, everyone's cutoff may be different.
-    #
-    # The goal of thresholding settings is to make sure we can ONLY see the pupil. This is why we
-    # crop the image earlier; it gives us less possible dark area to get confused about in the
-    # next step.
+    # Convert the image to grayscale, and set up thresholding
 
-    # Crop first to reduce the amount of data to process.
+    # Crop first to reduce the amount of data to process
 
     # frame = self.current_image_gray
     if frame is None or frame.size == 0:
@@ -254,7 +208,7 @@ def RANSAC3D(self, hsrac_en):
     else:
         frame_gray = cv2.GaussianBlur(frame, (9, 9), 10)
 
-    # This threshold depends on hardware, IR brightness, camera position, and lensing.
+    # This threshold depends on hardware, IR brightness, camera position, and lensing
     min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(frame_gray)
 
     threshold_value = min_val + self.settings.gui_thresh_add
@@ -295,13 +249,9 @@ def RANSAC3D(self, hsrac_en):
 
     self.current_image_gray = frame
 
-    # However eyes are annoyingly three dimensional, so we need to take this ellipse and turn it
-    # into a curve patch on the surface of a sphere (the eye itself). If it's not a sphere, see your
-    # ophthalmologist about possible issues with astigmatism.
+    # However eyes are annoyingly three dimensional
     try:
-        # Get axis and angle of the ellipse, using pupil labs 2d algos. The next bit of code ranges
-        # from somewhat to completely magic, as most of it happens in native libraries (hence passing
-        # via dicts).
+        # Get axis and angle of the ellipse, using pupil labs 2d algos
         result_2d = {}
         result_2d_final = {}
         result_2d["center"] = (cx, cy)
@@ -312,12 +262,10 @@ def RANSAC3D(self, hsrac_en):
         result_2d_final["diameter"] = w
         result_2d_final["location"] = (cx, cy)
         result_2d_final["confidence"] = 0.99
-        # pye3d needs monotonic seconds. frame_number / fps was neither (fps is a
-        # moving average) and divided by zero on the first frame.
+        # pye3d needs monotonic seconds. frame_number / fps was neither and divided by zero on the first frame
         capture_ts = getattr(self, "current_capture_ts", None)
         result_2d_final["timestamp"] = capture_ts if capture_ts is not None else time.perf_counter()
-        # Black magic happens here, but after this we have our reprojected pupil/eye, and all we had
-        # to do was sell our soul to satan and/or C++.
+        # Black magic happens here, but after this we have our reprojected pupil/eye
 
         result_3d = self.detector_3d.update_and_detect(result_2d_final, self.current_image_gray)
 
@@ -344,9 +292,7 @@ def RANSAC3D(self, hsrac_en):
             cx = int(clamp(cx + ransac_lower_x, 0, csx))
             cy = int(clamp(cy + ransac_lower_y, 0, csy))
 
-    # Only newFrame2 is shown. Contours / pupil dot / sphere line used to be drawn
-    # onto `frame` here, which is discarded below (and in whole-frame mode is
-    # current_image_gray_clean itself, so the drawing also dirtied that image).
+    # Only newFrame2 is shown
     try:
         cv2.ellipse(
             newFrame2,
@@ -364,9 +310,7 @@ def RANSAC3D(self, hsrac_en):
     y, x = self.current_image_gray.shape
     thresh = cv2.resize(thresh, (x, y))
     if ranf and not hsrac_en:
-        # No fit and no AHSF estimate to fall back on: (0, 0) would become a
-        # corner gaze. Repeat the previous point and let the next tracker slot
-        # run (see EyeProcessor.ALGOSELECT).
+        # No fit and no AHSF estimate to fall back on: (0, 0) would become a corner gaze
         self.failed = self.failed + 1
         return self.rawx, self.rawy, angle, thresh, w, h
     self.failed = 0  # we have succeded, continue with this

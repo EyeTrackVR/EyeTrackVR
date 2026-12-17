@@ -1,6 +1,4 @@
-"""One EyeTrackVR per user (utils/single_instance.py): a second copy is refused while the
-first runs, the OS frees the lock when the first exits, and a lock that can't be taken
-never stops the app from starting."""
+# One EyeTrackVR per user: a second copy is refused while the first runs, the OS frees the lock when the first exits
 
 import os
 from pathlib import Path
@@ -46,7 +44,7 @@ def test_second_instance_is_refused_until_the_first_exits(tmp_path):
     finally:
         first.kill()
         first.communicate()
-    # The OS releases the lock with the process, even one that was killed.
+    # The OS releases the lock with the process, even one that was killed
     third = _start(lock)
     assert third.communicate(timeout=30)[0].strip() == "True"
 

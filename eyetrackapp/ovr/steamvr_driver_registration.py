@@ -1,15 +1,4 @@
-"""
-Register EyeTrackVR's SteamVR driver (native/steamvr_driver/) with SteamVR, or remove it.
-
-The driver feeds EyeTrackVR's gaze into SteamVR's eye tracking input on any headset, so
-SteamVR's OpenXR runtime offers XR_EXT_eye_gaze_interaction. It is registered only while
-"Foveated rendering support" is on, and SteamVR loads drivers at startup, so a change takes
-effect the next time SteamVR starts.
-
-Registration is an entry in openvrpaths.vrpath's "external_drivers" list, which is all
-`vrpathreg adddriver` writes. Editing it directly works the same on Windows and Linux
-without locating vrpathreg (which on Linux also needs SteamVR's library path).
-"""
+# Register EyeTrackVR's SteamVR driver (native/steamvr_driver/) with SteamVR, or remove it
 
 import json
 import logging
@@ -41,7 +30,7 @@ def _binary_relpath() -> str:
 
 
 def openvrpaths_file() -> Path | None:
-    """SteamVR's openvrpaths.vrpath for this user, or None if SteamVR has never run."""
+    # SteamVR's openvrpaths.vrpath for this user, or None if SteamVR has never run
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA")
         candidates = [Path(base) / "openvr" / "openvrpaths.vrpath"] if base else []
@@ -49,22 +38,22 @@ def openvrpaths_file() -> Path | None:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         candidates = [
             config / "openvr" / "openvrpaths.vrpath",
-            # Flatpak Steam keeps its own config tree.
+            # Flatpak Steam keeps its own config tree
             Path.home() / ".var/app/com.valvesoftware.Steam/.config/openvr/openvrpaths.vrpath",
         ]
     return next((p for p in candidates if p.is_file()), None)
 
 
 def expected_driver_dir() -> Path:
-    """Where this install's driver folder lives (or would, once built)."""
+    # Where this install's driver folder lives (or would, once built)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / "steamvr_driver" / DRIVER_NAME
-    # From source: native/steamvr_driver/CMakeLists.txt built into <repo>/build/steamvr_driver.
+    # From source: native/steamvr_driver/CMakeLists.txt built into <repo>/build/steamvr_driver
     return Path(__file__).resolve().parents[2] / "build" / "steamvr_driver" / DRIVER_NAME
 
 
 def bundled_driver_dir() -> Path | None:
-    """The driver folder shipped with this install (or built from source), if complete."""
+    # The driver folder shipped with this install (or built from source), if complete
     candidate = expected_driver_dir()
     if (candidate / MANIFEST).is_file() and (candidate / _binary_relpath()).is_file():
         return candidate
@@ -72,7 +61,7 @@ def bundled_driver_dir() -> Path | None:
 
 
 def read_openvrpaths(paths_file: Path) -> dict | None:
-    """openvrpaths.vrpath as a dict, or None if it can't be read. Read-only."""
+    # openvrpaths.vrpath as a dict, or None if it can't be read
     try:
         data = json.loads(paths_file.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
@@ -82,8 +71,7 @@ def read_openvrpaths(paths_file: Path) -> dict | None:
 
 
 def registered_entries(paths_file: Path | None = None) -> list[str] | None:
-    """EyeTrackVR entries in SteamVR's driver list (this or any install), or None if there
-    is no readable openvrpaths.vrpath. Read-only."""
+    # EyeTrackVR entries in SteamVR's driver list, or None if there is no readable openvrpaths.vrpath
     paths_file = paths_file or openvrpaths_file()
     data = read_openvrpaths(paths_file) if paths_file else None
     if data is None:
@@ -99,11 +87,11 @@ def _manifest_name(driver_dir: Path) -> str | None:
 
 
 def _is_ours(entry: str) -> bool:
-    """An EyeTrackVR driver entry: this install's, another install's, or a removed one's."""
+    # An EyeTrackVR driver entry: this install's, another install's, or a removed one's
     path = Path(entry)
     if path.is_dir():
         return _manifest_name(path) == DRIVER_NAME
-    # Gone (uninstalled / moved install): only our own folder layout counts as ours.
+    # Gone (uninstalled / moved install): only our own folder layout counts as ours
     return path.name == DRIVER_NAME and path.parent.name == "steamvr_driver"
 
 
@@ -127,12 +115,7 @@ def _write_atomic(path: Path, data: dict) -> None:
 
 
 def sync(enabled: bool, paths_file: Path | None = None, driver_dir: Path | None = None) -> str:
-    """Make SteamVR's driver list match ``enabled``; returns one of the status strings.
-
-    Enabling keeps exactly one EyeTrackVR entry, this install's, replacing entries left by
-    other or removed installs. Disabling removes every EyeTrackVR entry. Other drivers and
-    keys are left alone, and nothing is written when nothing changes.
-    """
+    # Make SteamVR's driver list match enabled; returns one of the status strings
     paths_file = paths_file or openvrpaths_file()
     if paths_file is None:
         return NO_STEAMVR
@@ -160,7 +143,7 @@ def sync(enabled: bool, paths_file: Path | None = None, driver_dir: Path | None 
 
 
 def sync_quietly(enabled: bool) -> str | None:
-    """sync() for app code paths: never raises."""
+    # sync() for app code paths: never raises
     try:
         status = sync(enabled)
     except Exception:  # a SteamVR config problem must never break the app

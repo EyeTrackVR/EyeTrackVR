@@ -1,8 +1,3 @@
-"""Lid and brow coupling between the eyes (next_eye_coupling): small
-differences collapse to the pair's mean, winks and one-sided brow raises pass
-through, a missing eye is released, the blend has no jumps, and the slider
-sets how strongly the eyes are synced."""
-
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,7 +17,6 @@ from next_stereo_model import SharedPass
 from tests.next_stubs import next_processor
 
 STEP_S = 1.0 / 60.0
-# (sync_below, separate_above) gap ranges at the default slider position
 LID = lid_sync_range(DEFAULT_SYNC)
 BROW = brow_sync_range(DEFAULT_SYNC)
 
@@ -32,8 +26,6 @@ def _result(lid_l, lid_r, brow_l=0.5, brow_r=0.5, sq_l=0.0, sq_r=0.0):
 
 
 class _Passes:
-    """Feeds a coupler one shared pass per call, STEP_S apart."""
-
     def __init__(self, left=None, right=None):
         self.coupler = NextExpressionCoupler()
         self.coupler.publish(EyeId.LEFT, left or NextExpressionTransform())
@@ -60,7 +52,6 @@ def test_neutral_jitter_collapses_to_the_mean():
         lid_l, lid_r = 0.75 + rng.uniform(-0.04, 0.04), 0.72 + rng.uniform(-0.04, 0.04)
         brow_l, brow_r = 0.5 + rng.uniform(-0.03, 0.03), 0.47 + rng.uniform(-0.03, 0.03)
         (left, right) = passes(_result(lid_l, lid_r, brow_l, brow_r))
-    # Both eyes read the same value: the mean of the two raw readings.
     assert left == pytest.approx(right, abs=1e-4)
     assert left[0] == pytest.approx((lid_l + lid_r) / 2, abs=1e-4)
     assert left[1] == pytest.approx((brow_l + brow_r) / 2, abs=1e-4)
@@ -69,7 +60,7 @@ def test_neutral_jitter_collapses_to_the_mean():
 def test_coupling_engages_gradually_instead_of_snapping():
     passes = _Passes()
     first, _ = passes(_result(0.75, 0.70))
-    assert first[0] == pytest.approx(0.75)  # first pass: no history, weight 0
+    assert first[0] == pytest.approx(0.75)
     left, _ = passes(_result(0.75, 0.70))
     assert 0.725 < left[0] < 0.75
 
@@ -91,7 +82,6 @@ def test_one_sided_brow_raise_passes_through(raised):
         passes(_result(0.75, 0.75, 0.5, 0.5))
     left, right = passes(_result(0.75, 0.75, 0.5, raised))
     assert (left[1], right[1]) == pytest.approx((0.5, raised))
-    # The lids are still coupled while the brows are not.
     assert left[0] == pytest.approx(right[0])
 
 
@@ -106,8 +96,6 @@ def test_missing_eye_releases_the_present_eye():
     passes = _Passes()
     for _ in range(60):
         passes(_result(0.75, 0.70))
-    # The right camera drops out: its held 0.70 must not keep dragging the
-    # left eye, which follows its own reading again within a few frames.
     outputs = [passes(_result(0.80, 0.70), both=False)[0][0] for _ in range(60)]
     assert outputs[-1] == pytest.approx(0.80, abs=1e-4)
     assert all(abs(b - a) < 0.02 for a, b in zip(outputs, outputs[1:]))
@@ -120,14 +108,13 @@ def test_blend_is_continuous_in_the_gap():
     gaps = np.linspace(0.0, 0.5, 501)
     lefts = []
     for gap in gaps:
-        # A long step lets the weight settle on its target every pass.
         left, right = passes(_result(0.75, 0.75 - gap), dt=10.0)
         lefts.append(left[0])
         assert left[0] - right[0] == pytest.approx(gap * (1.0 - coupling_weight(gap, *LID)), abs=1e-6)
     steps = np.abs(np.diff(lefts))
     assert steps.max() < 3 * (gaps[1] - gaps[0])
     assert lefts[0] == pytest.approx(0.75)
-    assert lefts[-1] == pytest.approx(0.75)  # past release: own value
+    assert lefts[-1] == pytest.approx(0.75)
     assert coupling_weight(LID[0], *LID) == 1.0
     assert coupling_weight(LID[1], *LID) == 0.0
 
@@ -136,16 +123,13 @@ def test_wink_onset_never_snaps():
     passes = _Passes()
     for _ in range(60):
         passes(_result(0.75, 0.75))
-    # The largest shift coupling ever applies: weight x half the gap.
     gaps = np.linspace(0.0, LID[1], 1001)
     max_shift = max(coupling_weight(g, *LID) * g / 2 for g in gaps)
-    assert max_shift < 0.08  # ~10% of the open range at the default slider
+    assert max_shift < 0.08
     previous = (0.75, 0.75)
     step = 0.75 / 8
-    for lid in np.linspace(0.75, 0.0, 9):  # a ~150 ms wink
+    for lid in np.linspace(0.75, 0.0, 9):
         left, right = passes(_result(float(lid), 0.75))
-        # The weight releases at once, so the closing eye catches up with its
-        # input by at most that shift on top of the input's own step.
         assert abs(left[0] - previous[0]) <= step + max_shift
         assert abs(right[0] - previous[1]) <= max_shift
         previous = (left[0], right[0])
@@ -161,7 +145,7 @@ def test_an_eye_served_a_pass_late_gets_the_same_answer():
 
     shared = late.shared(_result(0.74, 0.71))
     right = late.coupler.couple(EyeId.RIGHT, shared, LID, BROW)
-    late(_result(0.60, 0.70))  # the peer already moved on to a newer pass
+    late(_result(0.60, 0.70))
     left = late.coupler.couple(EyeId.LEFT, shared, LID, BROW)
     assert (left, right) == expected
 
@@ -216,9 +200,6 @@ def test_settings_default_on_and_reject_out_of_range():
 
 
 def test_coupling_compares_calibrated_values():
-    # Different resting raw readings per eye, which Smart Calib anchors both to
-    # 0.75 / 0.5: compared raw they'd be released (0.2 apart), calibrated they
-    # are equal and stay that way.
     passes = _Passes(
         NextExpressionTransform(lid_neutral=0.6, brow_neutral=0.4),
         NextExpressionTransform(lid_neutral=0.8, brow_neutral=0.6),
@@ -267,8 +248,6 @@ def test_processor_wink_still_snaps_closed():
 
 
 def test_processor_near_closed_pair_snaps_together():
-    # Coupled before the closed snap: a blink reads closed on both eyes or
-    # neither, instead of one eye snapping and the other hovering.
     coupler = NextExpressionCoupler()
     processors = {eye: _processor(eye) for eye in (EyeId.LEFT, EyeId.RIGHT)}
     for k in range(60):

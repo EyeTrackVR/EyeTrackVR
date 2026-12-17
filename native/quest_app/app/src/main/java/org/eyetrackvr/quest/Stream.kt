@@ -10,25 +10,22 @@ import java.util.Collections
 
 const val STREAM_PORT = 28351
 
-/** What the stream needs of a camera picture, and of where the pictures come from. */
+// What the stream needs of a camera picture, and of where the pictures come from
 interface StreamFrame {
     val timeNs: Long
 
-    /** The picture as JPEG; [quality] is ignored when the camera made the JPEG itself. */
+    // The picture as JPEG; [quality] is ignored when the camera made the JPEG itself
     fun jpeg(quality: Int): ByteArray?
 }
 
 interface StreamFrames {
-    /** Blocks until either eye has a new picture, or the timeout passes. Returns the new total. */
+    // Blocks until either eye has a new picture, or the timeout passes
     fun awaitAny(after: Long, timeoutMs: Long): Long
     fun latest(side: Int): StreamFrame?
     fun count(side: Int): Long
 }
 
-/**
- * JPEG quality, led by the link: every picture that had to be skipped lowers
- * it (a smaller picture gets through sooner), a calm spell raises it again.
- */
+// JPEG quality, led by the link: every picture that had to be skipped lowers it, a calm spell raises it again
 class StreamQuality {
     var current = MAX
         private set
@@ -59,11 +56,7 @@ class StreamQuality {
     }
 }
 
-/**
- * The frames the PC has not acknowledged yet. An eye is sent only while fewer
- * than [WINDOW] of its frames are on the way, so a slow link makes the Quest
- * skip pictures instead of queueing them behind each other.
- */
+// The frames the PC has not acknowledged yet
 class StreamWindow {
     private val unacked = Array(2) { ArrayDeque<Pair<Int, Long>>() } // seq, when it was sent
 
@@ -73,12 +66,12 @@ class StreamWindow {
         unacked[side].addLast(Pair(seq, nowNs))
     }
 
-    /** The PC has everything up to [seq]. */
+    // The PC has everything up to [seq]
     @Synchronized fun acked(seq: Int) {
         for (queue in unacked) while (queue.isNotEmpty() && queue.first().first - seq <= 0) queue.removeFirst()
     }
 
-    /** True when the PC has stopped answering. */
+    // True when the PC has stopped answering
     @Synchronized fun stalled(nowNs: Long) = unacked.any { it.isNotEmpty() && nowNs - it.first().second > STALL_NS }
 
     companion object {
@@ -87,11 +80,7 @@ class StreamWindow {
     }
 }
 
-/**
- * One frame on the wire (quest_stream.py): u8 1, u8 eye, u8 codec (1 = JPEG),
- * u8 0, u32 seq, u64 capture time, u64 send time (microseconds), u32 length,
- * the picture. Big-endian.
- */
+// One frame on the wire: u8 1, u8 eye, u8 codec, u8 0, u32 seq, u64 capture time, u64 send time, u32 length, the picture
 fun streamFrame(side: Int, seq: Int, captureNs: Long, sendNs: Long, jpeg: ByteArray): ByteArray =
     ByteBuffer.allocate(STREAM_HEADER + jpeg.size)
         .put(1).put(side.toByte()).put(1).put(0)
@@ -100,22 +89,18 @@ fun streamFrame(side: Int, seq: Int, captureNs: Long, sendNs: Long, jpeg: ByteAr
 
 const val STREAM_HEADER = 28
 
-/**
- * The cameras for the PC, both eyes on one TCP connection that the PC opens.
- * Built for a live picture: the newest frame of an eye goes out the moment it
- * is there, encoded only then, and older ones are never sent late.
- */
+// The cameras for the PC, both eyes on one TCP connection that the PC opens
 class StreamServer(
     private val frames: StreamFrames,
     private val port: Int = STREAM_PORT,
     private val clock: () -> Long = System::nanoTime,
-    /** The address to listen on; null is every network. */
+    // The address to listen on; null is every network
     private val address: InetAddress? = null,
 ) {
     @Volatile private var server: ServerSocket? = null
     private val clients = Collections.synchronizedSet(HashSet<Socket>())
 
-    /** The port in use (for a [port] of 0, the one the system chose). */
+    // The port in use (for a [port] of 0, the one the system chose)
     val boundPort: Int get() = server?.localPort ?: 0
 
     fun start() {
@@ -148,7 +133,7 @@ class StreamServer(
         clients.add(client)
         try {
             client.tcpNoDelay = true
-            // A backstop only: the window below keeps far less than this on the way.
+            // A backstop only: the window below keeps far less than this on the way
             client.sendBufferSize = 64 * 1024
             client.soTimeout = 3000
             val input = DataInputStream(client.getInputStream())
@@ -168,7 +153,7 @@ class StreamServer(
             }, "EtvrStreamAcks").start()
             send(client, eyes, window)
         } catch (e: Exception) {
-            // The PC closed the stream.
+            // The PC closed the stream
         } finally {
             runCatching { client.close() }
             clients.remove(client)
@@ -197,7 +182,7 @@ class StreamServer(
                     continue
                 }
                 val now = clock()
-                // Pictures that came and went while the link was busy (not a camera or thread hiccup).
+                // Pictures that came and went while the link was busy (not a camera or thread hiccup)
                 if (held[side] && count - sentCount[side] > 1) quality.dropped(now)
                 held[side] = false
                 sentCount[side] = count
@@ -209,7 +194,7 @@ class StreamServer(
             }
             first = 1 - first // neither eye is always second
             if (window.stalled(clock())) return
-            // Held up: look again shortly for the PC's answer, sooner still for the other eye's next picture.
+            // Held up: look again shortly for the PC's answer, sooner still for the other eye's next picture
             total = frames.awaitAny(total, if (waiting) 4 else 200)
         }
     }

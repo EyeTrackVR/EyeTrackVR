@@ -1,8 +1,4 @@
-"""A stand-in for the overlay's interactive mode: a small Python script that
-answers the commands the way the overlay does and records them.
-
-A shared test helper, not a test module (pytest collects only test_*.py): imported
-by test_smartcal_overlay.py and test_gaze_range_check.py through ``install()``."""
+# A stand-in for the overlay's interactive mode
 
 import sys
 
@@ -51,10 +47,7 @@ with open({record!r}, "w") as out:
 
 
 def install(monkeypatch, tmp_path, range_line):
-    """Launch the stand-in instead of the overlay binary. It logs
-    ``range_line`` as its gaze range. Returns a setter for its behaviour
-    ("quit-early" leaves after the third dot) that returns the file the
-    commands go to. The launch arguments are recorded in ``launched``."""
+    # Launch the stand-in instead of the overlay binary
     record = tmp_path / "commands.txt"
     script = tmp_path / "fake_overlay.py"
     script.write_text(

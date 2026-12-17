@@ -30,12 +30,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 
-/**
- * The whole panel: the setup wizard (setup -> cameras -> PC or calibrate) and
- * one status page. It looks like the desktop app: ui_theme.py's dark colours,
- * sv_ttk's buttons and radio buttons, setup_wizard.py's page layout. All the
- * work happens in [TrackerService].
- */
+// The whole panel: the setup wizard (setup -> cameras -> PC or calibrate) and one status page
 class MainActivity : Activity() {
     private enum class Screen { MODE, CAMERAS, FACE, PC, CALIBRATE, STATUS }
 
@@ -64,7 +59,7 @@ class MainActivity : Activity() {
         show(if (settings.setupDone && settings.mode.isNotEmpty()) Screen.STATUS else Screen.MODE)
     }
 
-    /** Horizon OS (Quest) has its own permission for USB cameras; other headsets only know Android's. */
+    // Horizon OS (Quest) has its own permission for USB cameras; other headsets only know Android's
     private val hasUsbCameraPermission: Boolean by lazy {
         runCatching { packageManager.getPermissionInfo(USB_CAMERA, 0) }.isSuccess
     }
@@ -74,15 +69,15 @@ class MainActivity : Activity() {
             (hasUsbCameraPermission && checkSelfPermission(USB_CAMERA) != PackageManager.PERMISSION_GRANTED)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        // Started either way: serial trackers work without the camera permissions.
+        // Started either way: serial trackers work without the camera permissions
         TrackerService.start(this)
-        // Cameras that were refused before the permission was given get another go.
+        // Cameras that were refused before the permission was given get another go
         handler.postDelayed({ service?.restartCameras() }, 1500)
     }
 
     override fun onResume() {
         super.onResume()
-        // Back from the calibration scene: its result is on the calibrate page.
+        // Back from the calibration scene: its result is on the calibrate page
         if (service?.calibrationShown == false && screen != Screen.CALIBRATE) show(Screen.CALIBRATE)
         handler.removeCallbacks(ticker)
         handler.post(ticker)
@@ -93,7 +88,7 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    // ---- the desktop app's look --------------------------------------------
+    // the desktop app's look
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -119,7 +114,7 @@ class MainActivity : Activity() {
         intArrayOf(disabled, pressed, rest),
     )
 
-    /** sv_ttk's TButton, or its Accent.TButton. */
+    // sv_ttk's TButton, or its Accent.TButton
     private fun button(label: CharSequence, accent: Boolean = false, onClick: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
@@ -149,7 +144,7 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    /** sv_ttk's TRadiobutton: an accent ring with a dark centre when chosen. */
+    // sv_ttk's TRadiobutton: an accent ring with a dark centre when chosen
     private fun radio(label: CharSequence) = RadioButton(this).apply {
         id = View.generateViewId()
         text = label
@@ -177,7 +172,7 @@ class MainActivity : Activity() {
         setPadding(dp(8), dp(6), 0, dp(2))
     }
 
-    /** sv_ttk's TCombobox: a button-like box that drops a list. */
+    // sv_ttk's TCombobox: a button-like box that drops a list
     private fun dropdown(onPick: (Int) -> Unit) = Spinner(this, Spinner.MODE_DROPDOWN).apply {
         background = states(
             android.R.attr.state_pressed to fill(0xFF1F1E23.toInt(), 0xFF2C2B30.toInt()),
@@ -191,7 +186,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The lines of a [dropdown]: the chosen one carries the arrow. */
+    // The lines of a [dropdown]: the chosen one carries the arrow
     private fun choices(items: List<String>) = object : ArrayAdapter<String>(this, 0, items) {
         private fun line(text: String, vertical: Int) = label(text).apply {
             maxLines = 1
@@ -206,7 +201,7 @@ class MainActivity : Activity() {
             line(getItem(position) ?: "", 11).apply { minWidth = dp(EYE) }
     }
 
-    /** A radio choice's description: small, muted, under its label. */
+    // A radio choice's description: small, muted, under its label
     private fun description(content: CharSequence) = label(content, muted = true, small = true).apply {
         layoutParams = RadioGroup.LayoutParams(MATCH, WRAP).apply { marginStart = dp(28) }
     }
@@ -234,10 +229,7 @@ class MainActivity : Activity() {
         addView(view, params)
     }
 
-    /**
-     * setup_wizard.py's page: a fixed-width column with the header, the title,
-     * the body, and a footer that stays at the bottom.
-     */
+    // setup_wizard.py's page: a fixed-width column with the header, the title, the body
     private fun page(
         header: (LinearLayout.() -> Unit)?, title: CharSequence,
         footer: LinearLayout.() -> Unit, body: LinearLayout.() -> Unit,
@@ -287,7 +279,7 @@ class MainActivity : Activity() {
         if (next == null) finishSetup() else show(next)
     }
 
-    /** One wizard step. Returns its Next (or Finish) button. */
+    // One wizard step
     private fun wizardPage(step: Screen, title: Int, onNext: () -> Unit, body: LinearLayout.() -> Unit): Button {
         val steps = steps()
         val index = steps.indexOf(step)
@@ -301,7 +293,7 @@ class MainActivity : Activity() {
             },
             title = getString(title),
             footer = {
-                // Nothing to skip to before a setup has been chosen.
+                // Nothing to skip to before a setup has been chosen
                 if (settings.mode.isNotEmpty()) addView(button(getString(R.string.wizard_skip)) { finishSetup() })
                 addView(spacer())
                 add(button(getString(R.string.wizard_back)) { show(steps[index - 1]) }.apply { isEnabled = index > 0 })
@@ -329,10 +321,10 @@ class MainActivity : Activity() {
         show(Screen.STATUS)
     }
 
-    // ---- screens ---------------------------------------------------------
+    // screens
 
     private fun showMode() {
-        // "Quest only" (Mode.STANDALONE) is not offered for now; everything behind it stays.
+        // "Quest only" (Mode.STANDALONE) is not offered for now; everything behind it stays
         val choices = listOf(
             Triple(Mode.STREAM, R.string.mode_stream, R.string.mode_stream_desc),
             Triple(Mode.PC, R.string.mode_pc, R.string.mode_pc_desc),
@@ -367,13 +359,13 @@ class MainActivity : Activity() {
         val resizers = Array(2) { AreaResizer(PREVIEW) }
         val plane = FloatArray(PREVIEW * PREVIEW)
         val pixels = IntArray(PREVIEW * PREVIEW)
-        // The cameras each dropdown offers: "none" first, then what is plugged in.
+        // The cameras each dropdown offers: "none" first, then what is plugged in
         var keys = listOf(CAMERA_NONE)
         var listed: List<String>? = null
         fun chosen(side: Int) = keys.indexOf(settings.cameraKey(side)).coerceAtLeast(0)
         val pickers = Array(2) { side ->
             dropdown { position ->
-                // Only the user's own pick: showing the current camera also lands here.
+                // Only the user's own pick: showing the current camera also lands here
                 if (position != chosen(side) && position < keys.size) service?.selectCamera(side, keys[position])
             }
         }
@@ -381,7 +373,7 @@ class MainActivity : Activity() {
         val built = steps()
         val next = wizardPage(Screen.CAMERAS, R.string.cameras_title, onNext = { forward(Screen.CAMERAS) }) {
             addView(label(getString(if (tracks) R.string.cameras_intro_track else R.string.cameras_intro_stream)))
-            // As wide as the two eyes, so Swap sits centred under them.
+            // As wide as the two eyes, so Swap sits centred under them
             add(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -409,7 +401,7 @@ class MainActivity : Activity() {
             }, top = 12)
         }
 
-        // The previews move at about 30 pictures a second; a picture is only drawn once.
+        // The previews move at about 30 pictures a second; a picture is only drawn once
         tickMs = PREVIEW_TICK_MS
         val drawn = arrayOfNulls<Frame>(2)
         val drawnRotation = IntArray(2)
@@ -557,7 +549,7 @@ class MainActivity : Activity() {
         var chosen = settings.pcName
         lateinit var next: Button
         next = wizardPage(Screen.PC, R.string.pc_title, onNext = {
-            // Eye data goes to this PC and no other.
+            // Eye data goes to this PC and no other
             settings.pcName = chosen
             finishSetup()
         }) {
@@ -602,7 +594,7 @@ class MainActivity : Activity() {
                     val s = service
                     if (s != null) {
                         if (s.startCalibration()) {
-                            // The dots take over the whole headset; this panel comes back with the result.
+                            // The dots take over the whole headset; this panel comes back with the result
                             startActivity(CalibrationActivity.intent(this@MainActivity, SmartCalRun.overlayArgs(s.calibration.limits)))
                             finishAndRemoveTask()
                         } else {
@@ -705,14 +697,14 @@ class MainActivity : Activity() {
         const val PREVIEW = 160
         const val TICK_MS = 200L // how often a page looks at the service
         const val PREVIEW_TICK_MS = 33L // the cameras page: its previews
-        const val EYE = 150 // an eye's column on the cameras page, in dp: both fit the panel without scrolling
+        const val EYE = 150 // an eye's column on the cameras page, in dp
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-        // Horizon OS's permission for USB cameras; unknown elsewhere (see hasUsbCameraPermission).
+        // Horizon OS's permission for USB cameras; unknown elsewhere (see hasUsbCameraPermission)
         const val USB_CAMERA = "horizonos.permission.USB_CAMERA"
 
-        // ui_theme.py DARK and sv_ttk's dark theme.
+        // ui_theme.py DARK and sv_ttk's dark theme
         val BG = 0xFF18171C.toInt()
         val FG = 0xFFEBE9F0.toInt()
         val MUTED = 0xFF9A98A2.toInt()
@@ -723,7 +715,7 @@ class MainActivity : Activity() {
         val SURFACE = 0xFF211F27.toInt()
         val BORDER = 0xFF3D3A47.toInt()
 
-        // setup_wizard.py: column width and font sizes.
+        // setup_wizard.py: column width and font sizes
         const val COLUMN = 680
         const val BODY = 14f
         const val CAPTION = 12f

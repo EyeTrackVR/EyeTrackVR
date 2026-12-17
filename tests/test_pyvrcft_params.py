@@ -1,6 +1,4 @@
-"""pyVRCFT parameter resolution and encoding (pyvrcft/params.py), VRCFT's rules:
-which of an avatar's parameters a logical value drives, and float / bool /
-binary-bit / sign-bit encoding with send-on-change."""
+# pyVRCFT parameter resolution and encoding, VRCFT's rules: which of an avatar's parameters a logical value drives
 
 import pytest
 
@@ -23,7 +21,7 @@ def test_float_and_bool_variants_take_the_avatars_own_address():
     assert [(type(s), s.address) for s in float_slots] == [(FloatSlot, FT + "JawOpen")]
     [bool_slot] = resolve_slots("v2/JawOpen", _params(JawOpen=bool), bool_threshold=0.3)
     assert isinstance(bool_slot, BoolSlot)
-    # VRCFT's EParam bool: true below the threshold.
+    # VRCFT's EParam bool: true below the threshold
     assert (bool_slot.encode(0.2), bool_slot.encode(0.3)) == (True, False)
 
 
@@ -34,7 +32,7 @@ def test_suffix_match_is_exact_and_legacy_names_do_not_hijack_v2():
         AvatarParameter("JawOpen", "/avatar/parameters/JawOpen", float),
     ]
     assert [s.address for s in resolve_slots("v2/JawOpen", params)] == ["/avatar/parameters/v2/JawOpen"]
-    # The bare legacy name must not claim ".../v2/JawOpen".
+    # The bare legacy name must not claim ".../v2/JawOpen"
     assert [s.address for s in resolve_slots("JawOpen", params)] == ["/avatar/parameters/JawOpen"]
     assert resolve_slots("v2/JawOpen", []) == []
 

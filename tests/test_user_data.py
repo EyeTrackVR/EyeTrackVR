@@ -1,8 +1,4 @@
-"""Where EyeTrackVR keeps the user's files (utils/user_data.py): an installed Windows
-build in %LOCALAPPDATA%, with a one-time copy out of the install folder; a source
-checkout or portable copy beside its existing settings; Linux in the XDG config dir.
-The rules are plain path functions, exercised with temp folders standing in for the
-install dir, the working directory and %LOCALAPPDATA%."""
+# Where EyeTrackVR keeps the user's files: an installed Windows build in %LOCALAPPDATA%
 
 import os
 
@@ -49,7 +45,7 @@ def test_migration_never_overwrites_the_new_folder(layout):
     (new / "eyetrack_settings.json").write_text("current")
     (new / "IBO_RIGHT.png").write_bytes(b"current")
 
-    # Under Program Files counts as installed even without the uninstaller.
+    # Under Program Files counts as installed even without the uninstaller
     program_files = {"ProgramFiles": str(install.parent)}
     chosen = user_data._resolve_windows(True, str(install), str(install), str(local), environ=program_files)
 
@@ -68,7 +64,7 @@ def test_portable_copy_keeps_settings_in_its_folder(layout, frozen):
 
 
 def test_concurrent_start_keeps_the_first_copy(layout, monkeypatch):
-    """A second instance finishing its copy later must not replace the first's."""
+    # A second instance finishing its copy later must not replace the first's
     install, local, new = layout
     _old_files(install)
     real_link = os.link
@@ -131,6 +127,6 @@ def test_linux_keeps_settings_in_the_xdg_config_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     assert user_data._resolve_user_data_dir() == str(tmp_path / "config" / "EyeTrackVR")
     assert (tmp_path / "config" / "EyeTrackVR").is_dir()
-    # A settings file in the working directory (a source checkout) wins.
+    # A settings file in the working directory (a source checkout) wins
     (tmp_path / user_data.SETTINGS_NAME).write_text("{}", encoding="utf-8")
     assert user_data._resolve_user_data_dir() == ""

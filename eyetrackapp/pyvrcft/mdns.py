@@ -1,12 +1,4 @@
-"""Tiny one-shot mDNS resolver for VRChat's OSCQuery service.
-
-VRChat advertises "VRChat-Client-XXXXXX._oscjson._tcp.local" over mDNS
-(224.0.0.251:5353). We send a PTR query and scan responses for the SRV
-record to learn the HTTP port of its OSCQuery server. VRChat always runs
-on this machine's loopback for our use case, so we return 127.0.0.1.
-
-Stdlib only with enough DNS packet parsing for PTR and SRV.
-"""
+# Tiny one-shot mDNS resolver for VRChat's OSCQuery service
 
 from __future__ import annotations
 
@@ -19,11 +11,9 @@ MDNS_PORT = 5353
 SERVICE = "_oscjson._tcp.local"
 _TYPE_PTR = 12
 _TYPE_SRV = 33
-# The largest mDNS message (RFC 6762 section 17). Windows fails the receive of
-# a datagram that does not fit the buffer instead of truncating it.
+# The largest mDNS message (RFC 6762 section 17)
 _MAX_PACKET = 9000
-# Failed receives one lookup puts up with before it gives up (a dead socket
-# fails every time).
+# Failed receives one lookup puts up with before it gives up (a dead socket fails every time)
 _MAX_RECV_ERRORS = 5
 
 
@@ -41,7 +31,7 @@ def _build_query(service: str) -> bytes:
 
 
 def _decode_name(data: bytes, offset: int, depth: int = 0):
-    """Decode a possibly-compressed DNS name. Returns (name, next_offset)."""
+    # Decode a possibly-compressed DNS name
     labels = []
     jumped = False
     next_offset = offset
@@ -70,7 +60,7 @@ def _decode_name(data: bytes, offset: int, depth: int = 0):
 
 
 def _parse_srv_records(data: bytes):
-    """Yield (owner_name, port, target) for every SRV record in the packet."""
+    # Yield (owner_name, port, target) for every SRV record in the packet
     try:
         _, flags, qd, an, ns, ar = struct.unpack_from(">HHHHHH", data, 0)
         offset = 12
@@ -91,10 +81,7 @@ def _parse_srv_records(data: bytes):
 
 
 def candidate_interfaces() -> list[str]:
-    """IPv4 interfaces to join the mDNS group on and send queries from: loopback,
-    the OS default (0.0.0.0) and each address of this host. Some may be refused
-    by the OS (an adapter without multicast, the default already joined);
-    callers skip those one by one."""
+    # IPv4 interfaces to join the mDNS group on and send queries from
     found = ["127.0.0.1", "0.0.0.0"]
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
@@ -105,11 +92,7 @@ def candidate_interfaces() -> list[str]:
 
 
 def _open_query_socket():
-    """(socket, joined interfaces) for one discovery round, or None.
-
-    Joins the group on every candidate interface rather than only the default
-    one: with a VPN or virtual adapter as the default route, VRChat's answer
-    arrives on loopback or the real NIC and a default-only join never sees it."""
+    # (socket, joined interfaces) for one discovery round, or None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     except OSError:
@@ -124,8 +107,7 @@ def _open_query_socket():
         try:
             sock.bind(("", MDNS_PORT))
         except OSError:
-            # Port busy without reuse working is rare, so fall back to an
-            # ephemeral port; responders unicast-reply to such a legacy querier.
+            # Port busy without reuse working is rare, so fall back to an ephemeral port
             sock.bind(("", 0))
     except OSError:
         sock.close()
@@ -146,10 +128,7 @@ def _open_query_socket():
 
 
 def _send_query(sock, interfaces) -> bool:
-    """Send the PTR query out of each interface; True if any send succeeded.
-
-    One adapter refusing IP_MULTICAST_IF or the send must not cost the others.
-    With no joined interface the OS default route is used, as before."""
+    # Send the PTR query out of each interface; True if any send succeeded
     query = _build_query(SERVICE)
     sent = False
     for iface in interfaces or [None]:
@@ -164,13 +143,7 @@ def _send_query(sock, interfaces) -> bool:
 
 
 def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRChat-Client"):
-    """Return (host, port) of VRChat's OSCQuery HTTP server, or None.
-
-    VRChat advertises 127.0.0.1 in its A record and binds its OSCQuery HTTP
-    server to loopback only, so we return loopback directly (matching VRCFT's
-    local-client behavior). An answer from another machine is still loopback:
-    that VRChat's OSCQuery cannot be reached from here at all.
-    """
+    # Return (host, port) of VRChat's OSCQuery HTTP server, or None
     opened = _open_query_socket()
     if opened is None:
         return None
@@ -178,8 +151,6 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
 
     try:
         # Responders answer the same multicast question at most once a second
-        # (RFC 6762 §6), so a single query sent right after another app's can
-        # go unanswered. Ask again a little over a second later.
         start = time.monotonic()
         deadline = start + timeout
         resend_at = [start, start + 1.1, start + 2.2]
@@ -192,9 +163,7 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
             while resend_at and resend_at[0] <= now:
                 resend_at.pop(0)
                 if not _send_query(sock, interfaces):
-                    # Multicast refused everywhere (firewall, sandbox, no route):
-                    # not found, rather than an exception that ends the caller's
-                    # discovery thread.
+                    # Multicast refused everywhere: not found
                     return None
             sock.settimeout(min(remaining, (resend_at[0] - now) if resend_at else remaining))
             try:
@@ -202,10 +171,7 @@ def discover_vrchat_oscquery(timeout: float = 3.0, instance_prefix: str = "VRCha
             except socket.timeout:
                 continue
             except OSError:
-                # One receive failing says nothing about the next: on Windows it
-                # is another device's oversized packet (WSAEMSGSIZE) or the ICMP
-                # rejection of an earlier send (WSAECONNRESET). Ending the lookup
-                # here would drop VRChat's answer queued right behind it.
+                # One receive failing says nothing about the next
                 recv_errors += 1
                 if recv_errors >= _MAX_RECV_ERRORS:
                     return None

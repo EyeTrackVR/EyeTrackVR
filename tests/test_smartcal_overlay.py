@@ -1,5 +1,4 @@
-"""Smart Calib drives the overlay's interactive mode: the app shows each dot,
-samples the gaze while it is held, fits and reports."""
+# Smart Calib drives the overlay's interactive mode
 
 import json
 import math
@@ -34,8 +33,7 @@ def quick_run(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def announced(monkeypatch):
-    """What the run told the user in the headset once it was done, as
-    (text, success). The notice itself is another overlay launch."""
+    # What the run told the user in the headset once it was done, as (text, success)
     notices = []
     monkeypatch.setattr(next_smartcal, "announce", lambda text, success, *_a: notices.append((text, success)))
     return notices
@@ -47,9 +45,7 @@ def fake_overlay(monkeypatch, tmp_path):
 
 
 class _Processor:
-    """An eye processor whose trace holds a frame every FRAME_S up to the
-    moment it is read: what an eye thread would have appended, without a
-    thread whose timing decides which dot a frame is of."""
+    # An eye processor whose trace holds a frame every FRAME_S up to the moment it is read
 
     FRAME_S = 0.002
     eye_id = EyeId.LEFT
@@ -79,9 +75,7 @@ class _Processor:
 
 
 class _Eye:
-    """Looks at each dot from the moment the app tells the overlay to show it,
-    and reads the raw gaze a model reads for it. It takes ``saccade_s`` to get
-    there, with the gaze still moving."""
+    # Looks at each dot from the moment the app tells the overlay to show it
 
     def __init__(self, monkeypatch, saccade_s=0.0, noise=0.0):
         self.saccade_s = saccade_s
@@ -104,7 +98,7 @@ class _Eye:
             return None
         since, arrived = looks[-1]
         if at - since < self.saccade_s:
-            # Still on the way, correcting: well off the dot and moving.
+            # Still on the way, correcting: well off the dot and moving
             off = 0.1 if int((at - since) / 0.01) % 2 else -0.1
             return arrived[0] + off, arrived[1] - off
         if self.noise:
@@ -126,27 +120,24 @@ def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp
 
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock(), NEXT_SMARTCAL_DOTS).wait(timeout=30)
 
-    # The dots spread over the range the eyes work in, not out to the output
-    # limits (40 degrees sideways and down here).
+    # The dots spread over the range the eyes work in, not out to the output limits
     assert fake_overlay.launched == [
         ("interactive", "--coverage=0.9", "--max-deg=30", "--max-deg-up=20", "--max-deg-down=28")
     ]
 
     commands = record.read_text().splitlines()
     assert commands[0].startswith("50 Look at the dot|")
-    # The centre dot comes up with the instruction, which goes away once the
-    # gaze rests on it. That centre dot is the layout's first.
+    # The centre dot comes up with the instruction, which goes away once the gaze rests on it
     assert commands[1:4] == ["110", "111 0.0000 0.0000", "98"]
     assert commands[4:-2] == [f"111 {x:.4f} {y:.4f}" for x, y in NEXT_SMARTCAL_DOTS[1:]]
-    # The overlay closes right after the last dot. The fit runs with the user
-    # back in the game, and a notice over it then says the calibration is set.
+    # The overlay closes right after the last dot
     assert commands[-2:] == ["119", "200"]
     assert announced == [("Calibration set", True)]
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
     assert not var.overlay_active
     _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
 
-    # The run is recorded, and the recording replays to the same fit.
+    # The run is recorded, and the recording replays to the same fit
     (path,) = (tmp_path / "smartcal").glob("*.json")
     recording = json.loads(path.read_text())
     assert recording["format"] == 2 and recording["layout"] == [list(dot) for dot in NEXT_SMARTCAL_DOTS]
@@ -168,7 +159,7 @@ def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp
     )
     layout = [tuple(dot) for dot in recording["layout"]]
     assert next_smartcal._fit_next_smartcal([replayed], Mock(), SETTINGS, tuple(recording["gaze_range"]), layout)
-    # The recording rounds raw gaze to 5 decimals.
+    # The recording rounds raw gaze to 5 decimals
     assert replayed._next_smartcal_w == pytest.approx(eye.processor._next_smartcal_w, abs=1e-4)
 
 
@@ -192,7 +183,7 @@ def test_every_dot_stays_up_equally_long_however_soon_the_gaze_rests(fake_overla
     at_once = eye._gaze_at
 
     def now_and_then_slowly(at):
-        # Every third dot the eye takes its time; the others it lands on at once.
+        # Every third dot the eye takes its time; the others it lands on at once
         looks = len([look for look in eye._looks if look[0] <= at])
         eye.saccade_s = 0.12 if looks % 3 == 0 else 0.0
         return at_once(at)
@@ -217,7 +208,7 @@ def test_every_dot_stays_up_equally_long_however_soon_the_gaze_rests(fake_overla
 def test_a_run_that_set_no_gaze_calibration_says_so_without_the_success_sound(fake_overlay, monkeypatch, announced):
     fake_overlay()
     eye = _Eye(monkeypatch)
-    # A model that reads every dot alike: nothing to fit.
+    # A model that reads every dot alike: nothing to fit
     eye._gaze_at = lambda at: (0.0, 0.0) if eye._looks else None
     eye.processor._gaze_at = eye._gaze_at
 
@@ -229,10 +220,7 @@ def test_a_run_that_set_no_gaze_calibration_says_so_without_the_success_sound(fa
 
 @pytest.mark.parametrize("noise", [0.03, 0.045])
 def test_a_noisy_camera_still_gets_a_fit(fake_overlay, tmp_path, monkeypatch, noise):
-    # At 0.03 the gaze rests by the rule in the stretches the noise allows.
-    # Well above it hardly ever does, and a dot is captured from its
-    # steadiest stretch. Judged by the farthest frame, as it was, neither
-    # rested on enough dots for a fit.
+    # At 0.03 the gaze rests by the rule in the stretches the noise allows
     monkeypatch.setattr(next_smartcal, "DOT_REST_TIMEOUT_S", 0.25)
     monkeypatch.setattr(next_smartcal, "READY_TIMEOUT_S", 0.5)
     fake_overlay()
@@ -248,10 +236,10 @@ def test_a_noisy_camera_still_gets_a_fit(fake_overlay, tmp_path, monkeypatch, no
     if noise > 0.04:
         assert len(unrested) > len(NEXT_SMARTCAL_DOTS) // 2
     assert set(result["unrested"]) <= set(unrested)
-    # Every dot was captured, rested on or not, and the recording replays them.
+    # Every dot was captured, rested on or not, and the recording replays them
     assert all(len(frames) >= 5 for frames in eye.processor._next_smartcal_samples.values())
     assert samples_from_recording(recording)["left"].keys() == eye.processor._next_smartcal_samples.keys()
-    # The fit reads the gaze within the noise of the dots' medians.
+    # The fit reads the gaze within the noise of the dots' medians
     for yaw, pitch in [(20.0, 8.0), (-25.0, -30.0)]:
         tangents = [math.tan(math.radians(yaw)), math.tan(math.radians(pitch))]
         fitted = next_smartcal.next_smartcal_apply(
@@ -264,7 +252,7 @@ def test_recording_can_be_turned_off(fake_overlay, tmp_path, monkeypatch):
     from config import EyeTrackSettingsConfig
     from settings.modules.tracking_algorithm_module import TrackingAlgorithmValidationModel
 
-    # On unless turned off, as for a config saved before the setting existed.
+    # On unless turned off, as for a config saved before the setting existed
     assert EyeTrackSettingsConfig().gui_NEXT_smartcal_recording is True
     assert EyeTrackSettingsConfig(**{"gui_NEXT_calib_lids_brows": False}).gui_NEXT_smartcal_recording is True
     assert "gui_NEXT_smartcal_recording" in TrackingAlgorithmValidationModel.model_fields
@@ -275,7 +263,7 @@ def test_recording_can_be_turned_off(fake_overlay, tmp_path, monkeypatch):
 
     next_smartcal.next_smartcal_overlay([eye.processor], settings, Mock()).wait(timeout=30)
 
-    # The run itself is as ever; nothing of it is left in the log folder.
+    # The run itself is as ever; nothing of it is left in the log folder
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
     assert not (tmp_path / "smartcal").exists()
     assert eye.processor._next_smartcal_trace is None
@@ -307,7 +295,7 @@ def test_an_overlay_that_quits_mid_run_changes_nothing(fake_overlay, monkeypatch
 
 
 def _stop_at_dot(monkeypatch, number):
-    """Ask the run to stop as it sends the ``number``th dot since now."""
+    # Ask the run to stop as it sends the numberth dot since now
     send = OverlaySession.send
     sent = []
 
@@ -330,8 +318,7 @@ def test_a_stop_from_the_app_ends_the_run_and_closes_the_overlay(fake_overlay, t
     started = time.monotonic()
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, baseconfig).wait(timeout=30)
 
-    # The overlay is told to quit, as at the end of a whole run, and nothing
-    # is announced: nothing was fitted.
+    # The overlay is told to quit, as at the end of a whole run, and nothing is announced: nothing was fitted
     commands = record.read_text().splitlines()
     assert commands[-1] == "200" and "119" not in commands
     assert announced == []
@@ -342,6 +329,6 @@ def test_a_stop_from_the_app_ends_the_run_and_closes_the_overlay(fake_overlay, t
     assert eye.processor._next_smartcal_trace is None
     _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
 
-    # The next run is not stopped by the last one's request.
+    # The next run is not stopped by the last one's request
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock()).wait(timeout=30)
     assert eye.processor._next_smartcal_warp == SMARTCAL_SPACE_ANGLE

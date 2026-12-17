@@ -1,6 +1,4 @@
-"""The suite never touches the developer's real EyeTrackVR folder or the
-checkout: every place the app writes user files resolves inside the test's own
-folder (conftest.isolated_user_data)."""
+# The suite never touches the developer's real EyeTrackVR folder or the checkout
 
 import os
 from pathlib import Path

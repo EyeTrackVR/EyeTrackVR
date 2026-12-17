@@ -1,8 +1,4 @@
-"""One EyeTrackVR per user: a second copy would fight the first over cameras and
-OSC ports (e.g. opened by hand, then auto-launched again by SteamVR).
-
-The lock is an OS file lock, so it is released automatically when the process
-exits or crashes; a stale lock file never blocks the next start."""
+# One EyeTrackVR per user: a second copy would fight the first over cameras and OSC ports
 
 import os
 from pathlib import Path
@@ -24,7 +20,7 @@ def _lock_path() -> Path:
 
 
 def acquire(path=None) -> bool:
-    """True if this process is the only running EyeTrackVR (keep the lock for life)."""
+    # True if this process is the only running EyeTrackVR (keep the lock for life)
     global _handle
     if _handle is not None:
         return True

@@ -1,6 +1,4 @@
-"""LEAP landmark tracker: the GPU toggle applies without a restart, the GPU
-session is only built when asked for, CPU inference never queues behind the
-DirectML lock, and a frame without a worker result is not a blink."""
+# LEAP landmark tracker: the GPU toggle applies without a restart, the GPU session is only built when asked for
 
 from collections import deque
 from queue import Empty, Queue
@@ -77,7 +75,7 @@ def test_cpu_inference_does_not_wait_for_the_directml_lock(make_leap):
             pytest.fail("CPU LEAP inference blocked on the DirectML lock")
 
 
-# ── no worker result yet ─────────────────────────────────────────────────────
+# -- no worker result yet --
 
 
 def _bare_leap():
@@ -113,7 +111,7 @@ def test_leap_no_result_before_first_inference_is_none():
 def test_leap_no_result_repeats_last_valid_result():
     runner = _bare_leap()
     landmarks = np.full((12, 2), 0.5)
-    # Lid points 1-3 / 2-4 0.2 apart -> half open against the stored range.
+    # Lid points 1-3 / 2-4 0.2 apart -> half open against the stored range
     landmarks[1], landmarks[3] = (0.5, 0.4), (0.5, 0.6)
     landmarks[2], landmarks[4] = (0.4, 0.4), (0.4, 0.6)
     landmarks[6] = (0.25, 0.75)
@@ -123,7 +121,7 @@ def test_leap_no_result_repeats_last_valid_result():
     assert (x1, y1) == (15.0, 30.0)
     assert lid1 > 0.0
 
-    # Worker busy: the previous result comes back, not a blink + corner gaze.
+    # Worker busy: the previous result comes back, not a blink + corner gaze
     runner.queues[0].get_nowait()
     _, x2, y2, lid2 = runner.leap_run()
     assert (x2, y2, lid2) == (x1, y1, lid1)

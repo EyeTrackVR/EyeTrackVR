@@ -1,5 +1,4 @@
-"""Log files (utils/logging_utils.py): the per-frame tracking CSV that a sentinel file
-switches on and off, and the pruning that keeps the last few sessions' logs."""
+# Log files: the per-frame tracking CSV that a sentinel file switches on and off
 
 import csv
 import logging
@@ -16,7 +15,7 @@ from utils.logging_utils import TrackingLogger
 
 @pytest.fixture
 def folders(monkeypatch, tmp_path):
-    """Separate install, user data and log folders; no logger left from another test."""
+    # Separate install, user data and log folders; no logger left from another test
     app_root, data, logs = tmp_path / "install", tmp_path / "data", tmp_path / "logs"
     for folder in (app_root, data, logs):
         folder.mkdir()
@@ -79,8 +78,7 @@ def test_the_sentinel_is_checked_at_most_once_a_second(folders):
 
 @pytest.fixture
 def app_logging(monkeypatch, tmp_path):
-    """setup_logging() as the app calls it, writing to a temporary folder; the process-wide
-    logging state it replaces (root handlers and level, hooks, library levels) is put back."""
+    # setup_logging as the app calls it, writing to a temporary folder
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     libraries = {name: logging.getLogger(name).level for name in logging_utils._LIBRARY_LOG_LEVELS}
@@ -111,8 +109,7 @@ def app_logging(monkeypatch, tmp_path):
 
 
 def test_library_chatter_on_the_root_logger_stays_out_of_the_log(app_logging):
-    """python-osc logged this on the root logger for every OSC message received: nearly
-    every line of the logs attached to bug reports. The app's own DEBUG lines stay."""
+    # python-osc logged this on the root logger for every OSC message received
     logging.debug("No handler matched but default handler present, added it.")
     logging.info("library info on the root logger")
     logging.getLogger("osc.osc").debug("Skipped malformed OSC message")

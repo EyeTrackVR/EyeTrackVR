@@ -1,8 +1,6 @@
-"""Run a function on its own thread and wait for or collect its result.
-
-Copyright (c) 2026 EyeTrackVR <3
-LICENSE: Babble Software Distribution License 1.0
-"""
+# Run a function on its own thread and wait for or collect its result
+# Copyright (c) 2026 EyeTrackVR <3
+# LICENSE: Babble Software Distribution License 1.0
 
 import threading
 

@@ -1,4 +1,4 @@
-"""Tk contribution management. Worker threads communicate only through a queue."""
+# Tk contribution management
 
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ from .verification import verify_in_app
 from ui_theme import color
 import ui_dialog
 
-# Suggestions only: free text stays allowed, and maintainers bin every submission themselves.
+# Suggestions only: free text stays allowed, and maintainers bin every submission themselves
 HMD_SUGGESTIONS = (
     "Valve Index",
     "HTC Vive",
@@ -40,32 +40,29 @@ HMD_SUGGESTIONS = (
     "Shiftall MeganeX",
     "Somnium VR1",
 )
-# How long to wait before re-checking an unreachable upload service.
+# How long to wait before re-checking an unreachable upload service
 _CONFIG_RETRY_MS = 15000
-# Short checkbox labels (language keys). Ticking them gives the two numbered confirmations at the
-# top of the notice, whose full wording is what the recorded notice version and hash cover.
+# Short checkbox labels (language keys)
 DATASET_CONSENTS = ("contributions.consent_agreement", "contributions.consent_sensitive")
 
 logger = logging.getLogger(__name__)
 
 
 def dataset_consents():
-    """The checkbox labels in the active language; read at use time, after the language loads."""
+    # The checkbox labels in the active language; read at use time, after the language loads
     return tuple(tr(key) for key in DATASET_CONSENTS)
 
 
-# One type scale for both windows. Pixel sizes match the Sun Valley theme's own -14 px body
-# font, so text drawn by Tk widgets and by the theme comes out the same size.
+# One type scale for both windows
 FONT_TITLE = ("Segoe UI", -20, "bold")
 FONT_HEADING = ("Segoe UI", -15, "bold")
 FONT_BODY = ("Segoe UI", -14)
 FONT_SMALL = ("Segoe UI", -12)
-# The app theme's colours (ui_theme). Read when this module is first imported,
-# which is when a contribution window first opens: after the mode is chosen.
+# The app theme's colours (ui_theme)
 MUTED = color("muted")
 ACCENT = color("accent")
 DANGER = color("danger")
-# A section lead-in such as "Who we are." or "How long we keep it." at the start of a paragraph.
+# A section lead-in such as "Who we are." or "How long we keep it." at the start of a paragraph
 SECTION = re.compile(r"([A-Z][A-Za-z' ]{1,40}?)\.\s+(.+)", re.S)
 NOTICE_STYLE = {
     "background": color("text_bg"),
@@ -81,12 +78,12 @@ NOTICE_STYLE = {
     "spacing2": 3,
     "cursor": "arrow",
 }
-# Longest readable line in pixels; wider notices get a right margin instead.
+# Longest readable line in pixels; wider notices get a right margin instead
 NOTICE_LINE = 720
 
 
 def style_notice(text):
-    """Tags for render_notice. A right margin (not padx, which would grow the widget) caps the line length."""
+    # Tags for render_notice
 
     def margins(event=None):
         right = max(0, (event.width if event else 0) - NOTICE_LINE - 2 * NOTICE_STYLE["padx"])
@@ -103,13 +100,12 @@ def style_notice(text):
 
 
 def render_notice(text, notice, title=True):
-    """Show a notice with section lead-ins as headings. The wording is unchanged; the notice's
-    own title line is left out (title=False) where the page already has a title."""
+    # Show a notice with section lead-ins as headings
     text.configure(state="normal")
     text.delete("1.0", "end")
     paragraphs = notice.strip().split("\n\n")
     for index, paragraph in enumerate(paragraphs):
-        # Only a short first line followed by the notice proper counts as its title.
+        # Only a short first line followed by the notice proper counts as its title
         if (
             index == 0
             and len(paragraphs) > 1
@@ -134,7 +130,7 @@ def render_notice(text, notice, title=True):
 
 
 def version_label(version):
-    """'dataset-2026-10-24-v2' -> 'Agreement v2 · 24 Oct 2026'."""
+    # 'dataset-2026-10-24-v2' -> 'Agreement v2 · 24 Oct 2026'
     match = re.search(r"(\d{4})-(\d{2})-(\d{2})-v(\d+)$", version)
     if not match:
         return tr("contributions.agreement_version_other", version=version)
@@ -146,10 +142,10 @@ def version_label(version):
 
 
 def setup_styles(window):
-    """Styles shared by both contribution windows."""
+    # Styles shared by both contribution windows
     style = ttk.Style(window)
     style.configure("Consent.TCheckbutton", wraplength=600)
-    # Other long checkbox labels: translations can be much longer than the English text.
+    # Other long checkbox labels: translations can be much longer than the English text
     style.configure("Wrap.TCheckbutton", wraplength=600)
     style.configure("Danger.TButton", foreground=DANGER)
     style.map("Danger.TButton", foreground=[("disabled", color("muted"))])
@@ -160,22 +156,20 @@ def setup_styles(window):
 
 
 def load_logo(path, size, background):
-    """The logo on its rounded dark tile (ui_theme.logo_tile), over the window background."""
+    # The logo on its rounded dark tile (ui_theme.logo_tile), over the window background
     try:
         from PIL import ImageTk
 
         from ui_theme import is_light, logo_tile
 
-        # On the dark theme the tile is the page colour, so padding would only shrink the mark.
+        # On the dark theme the tile is the page colour, so padding would only shrink the mark
         return ImageTk.PhotoImage(logo_tile(path, size, background, padding=0.14 if is_light() else 0.04))
     except Exception:
         return None
 
 
 class ContributionWindow:
-    """The contribution flow in its own window, or, given ``on_hide``, as a frame
-    inside ``parent`` (EyeTrackVR's main window shows it as a page). ``on_hide``
-    then runs when the user closes it; the frame is kept for the next visit."""
+    # The contribution flow in its own window, or, given on_hide
 
     def __init__(self, parent, client=None, capture_controller=None, on_hide=None):
         self.client = client or ContributionClient()
@@ -199,7 +193,7 @@ class ContributionWindow:
         self.config = None
         self.rows = {}
         self.hmd = tk.StringVar()
-        # Two separate consents: the agreement, then sensitive data and the US transfer.
+        # Two separate consents: the agreement, then sensitive data and the US transfer
         self.agree = tk.BooleanVar(value=False)
         self.agree_sensitive = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value=tr("contributions.status_checking"))
@@ -220,12 +214,10 @@ class ContributionWindow:
 
     def _size_window(self):
         self.window.update_idletasks()
-        # Keep the footer on screen even on a laptop or a scaled desktop.
+        # Keep the footer on screen even on a laptop or a scaled desktop
         width = min(900, max(560, self.window.winfo_screenwidth() - 100))
         height = min(760, max(480, self.window.winfo_screenheight() - 140))
-        # The smallest height that still fits the agreement's header, consents, navigation
-        # and a seven-line notice, so the page never needs to scroll as a whole.
-        # Tk sizes the notebook for its tallest tab and page, so swap in the agreement page's height.
+        # The smallest height that still fits the agreement's header, consents, navigation and a seven-line notice
         new, history = self._tab_frames
         page_heights = [page.winfo_reqheight() for page in self.pages]
         tallest_tab = max(new.winfo_reqheight(), history.winfo_reqheight())
@@ -238,8 +230,7 @@ class ContributionWindow:
             + 24
         )
         height = max(height, min(needed, self.window.winfo_screenheight() - 80))
-        # Translated button labels can be wider than the English ones: keep the whole row of history
-        # buttons on screen (Resume upload and Refresh status take turns in its first slot).
+        # Translated button labels can be wider than the English ones: keep the whole row of history buttons on screen
         shown = self.resume_button if self.resume_button.winfo_manager() else self.refresh_button
         wider = max(self.resume_button.winfo_reqwidth(), self.refresh_button.winfo_reqwidth())
         buttons = self._history_actions.winfo_reqwidth() - shown.winfo_reqwidth() + wider + 90
@@ -260,8 +251,7 @@ class ContributionWindow:
         header = ttk.Frame(self.window, padding=(24, 16, 24, 12))
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(1, weight=1)
-        # The theme's own background (ui_theme): ttk's style lookup can hand back a
-        # Tk object here, which PIL can't draw with.
+        # The theme's own background: ttk's style lookup can hand back a Tk object here, which PIL can't draw with
         background = color("bg")
         self._logo = load_logo(asset("logo.png"), 40, background)
         if self._logo:
@@ -296,8 +286,7 @@ class ContributionWindow:
             page.grid(row=1, column=0, sticky="nsew")
             self.pages.append(page)
 
-        # Every page shares one look: a title, short text, natural-height rows and the primary
-        # action in the accent colour. Controls that can't be used are hidden, not disabled.
+        # Every page shares one look: a title, short text
         recording = self.pages[0]
         ttk.Label(recording, text=tr("contributions.setup_title"), font=FONT_TITLE).pack(anchor="w", pady=(8, 8))
         self.intro = ttk.Label(recording, wraplength=640, justify="left", text=tr("contributions.setup_intro"))
@@ -332,7 +321,7 @@ class ContributionWindow:
             capture, textvariable=self.capture_status, wraplength=640, font=FONT_HEADING, justify="left"
         )
         self.capture_status_label.pack(fill="x", pady=(0, 12))
-        # Progress and its caption are shown only while recording (see capture_started).
+        # Progress and its caption are shown only while recording (see capture_started)
         self.capture_progress = ttk.Progressbar(capture, mode="indeterminate", maximum=100)
         self.capture_detail = ttk.Label(capture, style="Muted.TLabel", foreground=MUTED, wraplength=640)
         controls = ttk.Frame(capture)
@@ -346,8 +335,7 @@ class ContributionWindow:
             controls, text=tr("contributions.stop_capture_btn"), style="Danger.TButton", command=self.stop_capture
         )
 
-        # Only the notice scrolls. The header stays at the top, the consents and navigation
-        # at the bottom, and the window's minimum size always fits them (see __init__).
+        # Only the notice scrolls
         agreement = self.pages[2]
         agreement.columnconfigure(0, weight=1)
         agreement.rowconfigure(3, weight=1)
@@ -373,7 +361,7 @@ class ContributionWindow:
         notice_panel.grid(row=3, column=0, sticky="nsew")
         notice_panel.columnconfigure(0, weight=1)
         notice_panel.rowconfigure(0, weight=1)
-        # Seven lines is the minimum height; the notice takes all remaining height.
+        # Seven lines is the minimum height; the notice takes all remaining height
         self.notice = tk.Text(notice_panel, height=7, takefocus=True, **NOTICE_STYLE)
         style_notice(self.notice)
         self.notice.grid(row=0, column=0, sticky="nsew")
@@ -402,11 +390,11 @@ class ContributionWindow:
         )
         self.consent_sensitive.grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        # Rows keep their natural height; the empty last row takes any spare space.
+        # Rows keep their natural height; the empty last row takes any spare space
         transfer = self.pages[3]
         transfer.columnconfigure(1, weight=1)
         transfer.rowconfigure(6, weight=1)
-        # A check mark beside the title once the upload is complete.
+        # A check mark beside the title once the upload is complete
         self.transfer_mark = ttk.Label(transfer, text="✓", style="Mark.TLabel", foreground=ACCENT)
         self.transfer_mark.grid(row=0, column=0, rowspan=2, sticky="n", padx=(0, 14), pady=(4, 0))
         self.transfer_title = ttk.Label(transfer, font=FONT_TITLE)
@@ -417,8 +405,7 @@ class ContributionWindow:
         self.progress.grid(row=2, column=0, columnspan=2, sticky="ew")
         self.progress_detail = ttk.Label(transfer, style="Muted.TLabel", foreground=MUTED, wraplength=640)
         self.progress_detail.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 16))
-        # Only the buttons that apply are shown (see update_navigation): Pause while busy,
-        # Resume when paused, and the receipt backup, which is primary once the upload is done.
+        # Only the buttons that apply are shown: Pause while busy, Resume when paused, and the receipt backup
         actions = ttk.Frame(transfer)
         actions.grid(row=4, column=0, columnspan=2, sticky="w")
         self.pause = ttk.Button(
@@ -461,7 +448,7 @@ class ContributionWindow:
         self.upload = ttk.Button(
             navigation, text=tr("contributions.verify_upload_btn"), style="Accent.TButton", command=self.start_upload
         )
-        # Says why Verify and upload is unavailable on the agreement step.
+        # Says why Verify and upload is unavailable on the agreement step
         self.upload_hint = ttk.Label(
             navigation, style="Muted.TLabel", foreground=MUTED, wraplength=360, justify="right"
         )
@@ -513,8 +500,7 @@ class ContributionWindow:
             justify="center",
             text=tr("contributions.history_empty"),
         )
-        # Left: actions on the selected contribution (only the ones that apply are shown).
-        # Right: receipt files.
+        # Left: actions on the selected contribution (only the ones that apply are shown)
         actions = self._history_actions = ttk.Frame(history)
         actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 4))
         actions.columnconfigure(4, weight=1)
@@ -548,7 +534,7 @@ class ContributionWindow:
         )
         self.receipt_help.grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
 
-        # The status line is only for errors and live progress; it hides itself when empty.
+        # The status line is only for errors and live progress; it hides itself when empty
         footer = ttk.Frame(self.window, padding=(24, 10, 24, 14))
         footer.grid(row=2, column=0, sticky="ew")
         footer.columnconfigure(0, weight=1)
@@ -581,14 +567,14 @@ class ContributionWindow:
                 self.capture_detail,
             ):
                 widget.configure(wraplength=max(280, event.width - 130))
-            # Sits beside the completion check mark.
+            # Sits beside the completion check mark
             self.transfer_hint.configure(wraplength=max(240, event.width - 200))
-            # Shares its row with the version label.
+            # Shares its row with the version label
             self.file_label.configure(wraplength=max(200, event.width // 2 - 60))
             self.status_label.configure(wraplength=max(240, event.width - 160))
-            # Beside the logo.
+            # Beside the logo
             self.availability_label.configure(wraplength=max(240, event.width - 120))
-            # Shares the navigation row with Back and Verify and upload.
+            # Shares the navigation row with Back and Verify and upload
             self.upload_hint.configure(wraplength=max(160, event.width - 420))
             self.history_empty.configure(wraplength=max(240, event.width - 160))
             style = ttk.Style(self.window)
@@ -617,7 +603,7 @@ class ContributionWindow:
             self.notice.insert("1.0", tr("contributions.notice_unavailable"))
             self.notice.configure(state="disabled")
 
-    # Language keys, translated where shown.
+    # Language keys, translated where shown
     STEP_NAMES = (
         "contributions.step_setup",
         "contributions.step_capture",
@@ -626,7 +612,7 @@ class ContributionWindow:
     )
 
     def update_steps(self):
-        # Finished steps get a check mark in the accent colour, the current one is bold, later ones are muted.
+        # Finished steps get a check mark in the accent colour, the current one is bold, later ones are muted
         complete = self.step == 3 and self.upload_state == "complete"
         names = [tr(key) for key in self.STEP_NAMES]
         for index, (label, name) in enumerate(zip(self.step_labels, names)):
@@ -680,7 +666,7 @@ class ContributionWindow:
             self.back.pack(side="left")
         self.record_button.configure(state="normal" if not blocked and self.capture_controller else "disabled")
         self.stop_record_button.configure(state="normal" if self.capture_active else "disabled")
-        # While recording only Stop is shown; otherwise only Start.
+        # While recording only Stop is shown; otherwise only Start
         self.record_button.pack_forget()
         self.stop_record_button.pack_forget()
         (self.stop_record_button if self.capture_active else self.record_button).pack(side="left")
@@ -735,7 +721,7 @@ class ContributionWindow:
         self.status.set("")
 
     def clear_capture(self):
-        # A new recording or a new session replaces this one: don't leave it behind.
+        # A new recording or a new session replaces this one: don't leave it behind
         self._discard_capture()
         self._capture_receipt = None
         self.selection.set(tr("contributions.selection_pending"))
@@ -743,8 +729,7 @@ class ContributionWindow:
         self.update_navigation()
 
     def _discard_capture(self):
-        """Forget the attached recording and let the capture engine delete it
-        (it only deletes ZIPs it recorded itself into its private folder)."""
+        # Forget the attached recording and let the capture engine delete it
         path, self._capture_path = self._capture_path, None
         if path is not None and self.capture_controller is not None:
             self.capture_controller.discard_capture(path)
@@ -779,7 +764,7 @@ class ContributionWindow:
         self.clear_capture()
         self.capture_active = True
         self.show_step(1)
-        # Indeterminate until the capture engine reports its first target.
+        # Indeterminate until the capture engine reports its first target
         self.capture_progress.configure(mode="indeterminate", value=0)
         self.capture_progress.pack(fill="x", before=self._capture_controls)
         self.capture_detail.configure(text=tr("contributions.capture_starting"))
@@ -789,7 +774,7 @@ class ContributionWindow:
         self.status.set("")
 
     def capture_progress_update(self, current, total):
-        """Called by the capture engine as each target or pass starts (current is 1-based)."""
+        # Called by the capture engine as each target or pass starts (current is 1-based)
         if not self.capture_active or not total:
             return
         self.capture_progress.stop()
@@ -866,7 +851,7 @@ class ContributionWindow:
             except ValueError as error:
                 self.events.put(("error", str(error)))
             except Exception as error:
-                # The type only: the message may hold private paths.
+                # The type only: the message may hold private paths
                 logger.warning("Contribution operation failed: %s", type(error).__name__)
                 self.events.put(("error", tr("contributions.error_operation")))
 
@@ -894,7 +879,7 @@ class ContributionWindow:
         if self.capture_active or self._capture_path is None or self._capture_receipt is not None:
             self.status.set(tr("contributions.status_new_capture"))
             return
-        # Snapshot all Tk values on its owning thread.
+        # Snapshot all Tk values on its owning thread
         source, hmd, terms = self._capture_path, self.hmd.get(), dict(self.config["terms"]["dataset"])
         self.reset_consent()
 
@@ -911,7 +896,7 @@ class ContributionWindow:
         self.set_upload_state("uploading")
         self.run(upload)
 
-    # (title, text) language keys of the Upload page for each state.
+    # (title, text) language keys of the Upload page for each state
     UPLOAD_STATES = {
         "ready": ("contributions.upload_ready_title", "contributions.upload_encrypted_text"),
         "uploading": ("contributions.upload_uploading_title", "contributions.upload_encrypted_text"),
@@ -921,7 +906,7 @@ class ContributionWindow:
     }
 
     def set_upload_state(self, state):
-        """Title, text and buttons of the Upload page for ready/uploading/paused/complete/updated."""
+        # Title, text and buttons of the Upload page for ready/uploading/paused/complete/updated
         self.upload_state = state
         title, hint = self.UPLOAD_STATES[state]
         self.transfer_title.configure(text=tr(title))
@@ -931,7 +916,7 @@ class ContributionWindow:
 
     @property
     def upload_receipt(self):
-        """The submission the Upload page acts on: a resumed one, or this session's capture."""
+        # The submission the Upload page acts on: a resumed one, or this session's capture
         return self._upload_sid or self._capture_receipt
 
     def selected(self):
@@ -985,7 +970,7 @@ class ContributionWindow:
         )
         if path:
             try:
-                # This backup contains a capability. Never place it in Git or share it publicly.
+                # This backup contains a capability
                 save(outside_git(path), self.client.read(sid))
                 self.status.set(tr("contributions.status_receipt_saved"))
             except (ValueError, OSError):
@@ -1039,7 +1024,7 @@ class ContributionWindow:
             self.history_empty.place(relx=0.5, rely=0.5, anchor="center")
         self.update_history_buttons()
 
-    # Receipt state -> language key of the word shown in the Status column.
+    # Receipt state -> language key of the word shown in the Status column
     STATUS_WORDS = {
         "prepared": "contributions.state_prepared",
         "uploading": "contributions.state_uploading",
@@ -1049,12 +1034,11 @@ class ContributionWindow:
         "withdrawn": "contributions.state_withdrawn",
         "cancelled": "contributions.state_cancelled",
     }
-    # Receipt states whose upload has finished one way or another.
+    # Receipt states whose upload has finished one way or another
     FINISHED = {"pending", "approved", "rejected", "withdrawn", "cancelled"}
 
     def update_history_buttons(self):
-        # Actions on one contribution need a selection; receipt import/export does not.
-        # Resume upload appears only for an unfinished upload, Refresh status only for a finished one.
+        # Actions on one contribution need a selection; receipt import/export does not
         sid = (self.history.selection() or [None])[0]
         record = self.rows.get(sid)
         free = not (self.busy or self.capture_active)
@@ -1073,7 +1057,7 @@ class ContributionWindow:
             self.withdraw_button.configure(state="disabled")
 
     def refresh_status(self):
-        """Ask the service for a finished contribution's status and stay on this tab."""
+        # Ask the service for a finished contribution's status and stay on this tab
         sid = self.selected()
         if sid:
             self.run(
@@ -1098,7 +1082,7 @@ class ContributionWindow:
             event.set()
             dialog.destroy()
 
-        # Packed bottom-up first so the consents and button keep their space; only the text scrolls.
+        # Packed bottom-up first so the consents and button keep their space; only the text scrolls
         ttk.Button(
             dialog,
             text=tr("contributions.continue_btn"),
@@ -1126,7 +1110,7 @@ class ContributionWindow:
                     elif str(self.progress.cget("mode")) != "indeterminate":
                         self.progress.configure(mode="indeterminate")
                         self.progress.start(15)
-                    # Live progress sits under the bar; it is shown in the footer only off the Upload page.
+                    # Live progress sits under the bar; it is shown in the footer only off the Upload page
                     detail = (
                         tr(
                             "contributions.progress_detail",
@@ -1142,8 +1126,7 @@ class ContributionWindow:
                     self.status.set("" if self.step == 3 and self.tabs.index("current") == 0 else detail)
                 elif kind == "prepared":
                     self._capture_receipt = value
-                    # Sealed into the encrypted bundle that uploads resume from:
-                    # the plaintext recording is no longer needed.
+                    # Sealed into the encrypted bundle that uploads resume from
                     self._discard_capture()
                     self.capture_status.set(tr("contributions.capture_ready"))
                     self.refresh_history(value)
@@ -1158,8 +1141,7 @@ class ContributionWindow:
                     if kind == "error":
                         self.status.set(value)
                         if self.config is None:
-                            # The two refusals that ask for an EyeTrackVR update (compared as
-                            # translated text, so this works in every language).
+                            # The two refusals that ask for an EyeTrackVR update
                             update_required = value in (
                                 tr("contributions_service.key_unverified"),
                                 tr("contributions_service.http_400"),
@@ -1169,7 +1151,7 @@ class ContributionWindow:
                                 if update_required
                                 else tr("contributions.availability_offline")
                             )
-                            # No manual refresh: retry the service check in the background.
+                            # No manual refresh: retry the service check in the background
                             self.window.after(_CONFIG_RETRY_MS, self._retry_config)
                         if self.upload_receipt:
                             self.set_upload_state("paused")
@@ -1181,7 +1163,7 @@ class ContributionWindow:
                         self.status.set("" if self.config["enabled"] else tr("contributions.status_collection_closed"))
                         full = self.config.get("quota_full") if self.config["enabled"] else None
                         if full:
-                            # Warn before a long capture; an upload prepared now waits locally for Resume.
+                            # Warn before a long capture; an upload prepared now waits locally for Resume
                             self.availability.set(
                                 tr("contributions.availability_full")
                                 if full == "lifetime_quota"
@@ -1193,7 +1175,7 @@ class ContributionWindow:
                                 else tr("contributions.status_daily_limit")
                             )
                     elif value[0] == "refreshed":
-                        # The table shows the new status.
+                        # The table shows the new status
                         self.status.set("")
                     elif value[0] == "withdrawn":
                         self.status.set(
@@ -1202,7 +1184,7 @@ class ContributionWindow:
                             else tr("contributions.status_local_cancelled")
                         )
                     else:
-                        # The Upload page title and text describe the outcome.
+                        # The Upload page title and text describe the outcome
                         self.set_upload_state("complete" if value[1] in {"pending", "approved"} else "updated")
                         self.status.set("")
         except queue.Empty:
@@ -1228,10 +1210,10 @@ class ContributionWindow:
             self.status.set(tr("contributions.status_pausing"))
             return
         if self.embedded:
-            # EyeTrackVR's page: it hides the frame and keeps it for the next visit.
+            # EyeTrackVR's page: it hides the frame and keeps it for the next visit
             self._on_hide()
         elif self.capture_controller:
-            # EyeTrackVR owns one reusable dialog for the lifetime of the app.
+            # EyeTrackVR owns one reusable dialog for the lifetime of the app
             self.window.withdraw()
         else:
             self.window.after_cancel(self._poll_job)

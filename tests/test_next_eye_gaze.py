@@ -1,9 +1,3 @@
-"""Per-eye NEXT gaze modes (next_eye_gaze; strabismus / amblyopia): fused
-stays untouched, independent and dominant follow the Hybrid's monocular gaze
-[8:12], a missing or closed eye is rebuilt from the other, Smart Calib keeps a
-real deviation between the eyes, and the squint Y hold. The processor side
-(routing, recenter) is in test_next_processing."""
-
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -35,15 +29,11 @@ from next_smartcal import (
 )
 
 STEP_S = 1.0 / 60.0
-# Esotropia-like right eye: points 0.2 further toward +x than the left.
 DEVIATION = np.array([0.2, 0.0])
 
 
 def _settings(mode=GAZE_MODE_FUSED, dominant="left", **extra):
     return SimpleNamespace(gui_NEXT_gaze_mode=mode, gui_NEXT_dominant_eye=dominant, **extra)
-
-
-# ── settings + selection ─────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -74,9 +64,6 @@ def test_select_eye_gaze_routes_each_mode():
         assert select_eye_gaze(eye, eye_id, GAZE_MODE_DOMINANT, EyeId.LEFT) == pytest.approx((0.1, 0.2))
 
 
-# ── missing / closed eye rebuild ─────────────────────────────────────────────
-
-
 def _settle(tracker, left, right, passes=120):
     ts = 0.0
     for _ in range(passes):
@@ -97,7 +84,6 @@ def test_black_sentinel_eye_keeps_the_deviation(missing):
     tracker = PerEyeGaze()
     left, right = np.array([0.0, 0.0]), DEVIATION.copy()
     _, ts = _settle(tracker, left, right)
-    # The present eye moves on; the sentinel's zeros must not reach the output.
     moved = np.array([-0.3, 0.25])
     if missing == EyeId.RIGHT:
         out = tracker.update([*moved, 0.0, 0.0], True, False, 0.8, 0.0, ts + STEP_S)
@@ -111,7 +97,6 @@ def test_wink_hands_the_closed_eye_to_the_open_one():
     tracker = PerEyeGaze()
     left, right = np.array([0.0, 0.0]), DEVIATION.copy()
     _, ts = _settle(tracker, left, right)
-    # Right eye closed: its own (unreliable) value is replaced; left untouched.
     out = tracker.update([0.1, 0.1, 0.9, -0.9], True, True, 0.8, LID_CLOSED * 0.5, ts + STEP_S)
     np.testing.assert_allclose(out, [0.1, 0.1, 0.3, 0.1], atol=1e-5)
 
@@ -130,12 +115,7 @@ def test_no_eye_holds_the_last_value():
     np.testing.assert_allclose(held, out)
 
 
-# ── Smart Calib ──────────────────────────────────────────────────────────────
-
-
 def _calib_processor(eye, deviation, gain=0.6):
-    """Samples of an eye that under-reads by ``gain`` and points ``deviation``
-    away from every dot (a real strabismus, not a tracking error)."""
     targets = next_smartcal_dot_tangents()
     samples = {}
     for dot in range(len(NEXT_SMARTCAL_DOTS)):
@@ -165,7 +145,6 @@ def _fit(mode, dominant="left"):
 
 def test_fused_smart_calib_still_fits_each_eye():
     left, right = _fit(GAZE_MODE_FUSED)
-    # Each eye is pulled onto the dots: right's deviation becomes its bias.
     assert right._next_smartcal_b != pytest.approx(left._next_smartcal_b)
     straight = _calibrated(right, 0.6 * DEVIATION)
     np.testing.assert_allclose(straight, [0.0, 0.0], atol=1e-6)
@@ -177,8 +156,6 @@ def test_per_eye_smart_calib_fits_the_dominant_eye_for_both(mode):
     assert right._next_smartcal_w == left._next_smartcal_w
     assert right._next_smartcal_b == left._next_smartcal_b
     assert right.config.next_smartcal_w == left.config.next_smartcal_w
-    # Looking at the centre dot: the left eye reads centre, the deviated right
-    # eye keeps its full deviation (the gain is corrected, not erased).
     np.testing.assert_allclose(_calibrated(left, (0.0, 0.0)), [0.0, 0.0], atol=1e-6)
     np.testing.assert_allclose(_calibrated(right, 0.6 * DEVIATION), DEVIATION, atol=1e-6)
 
@@ -190,20 +167,17 @@ def test_per_eye_smart_calib_follows_the_chosen_dominant_eye():
 
 
 def _max_gain(ep):
-    # In output-normalised units, which is what the gain bound is in.
     w = np.array(ep._next_smartcal_w[:4]) / _SMARTCAL_ANGLE_REF
     return float(np.linalg.svd(w.reshape(2, 2), compute_uv=False)[0])
 
 
 def test_smart_calib_clamps_a_moderately_under_reading_model():
-    # A tiny model reading 0.25x needs 4x: clamped to the gain bound, not dropped.
     ep = _calib_processor(EyeId.LEFT, (0.0, 0.0), gain=0.25 * _SMARTCAL_ANGLE_REF)
     assert _fit_next_smartcal([ep], Mock(), _settings(gui_NEXT_calib_lids_brows=False))
     assert _max_gain(ep) == pytest.approx(_SMARTCAL_MAX_GAIN)
 
 
 def test_smart_calib_still_rejects_a_wildly_over_gained_fit():
-    # 0.12x needs ~8x, past the clamp factor: treated as degenerate.
     ep = _calib_processor(EyeId.LEFT, (0.0, 0.0), gain=0.12 * _SMARTCAL_ANGLE_REF)
     assert not _fit_next_smartcal([ep], Mock(), _settings(gui_NEXT_calib_lids_brows=False))
     assert ep._next_smartcal_w is None
@@ -213,11 +187,7 @@ def test_clamp_keeps_in_bound_and_mirrored_fits_unchanged():
     assert clamp_next_smartcal_transform([1.5, 0.0, 0.0, 2.0], [0.1, 0.0])[2] is False
     assert clamp_next_smartcal_transform([4.0, 0.0, 0.0, -4.0], [0.0, 0.0])[2] is False
     w, b, clamped = clamp_next_smartcal_transform([1.2, 0.0, 0.0, 4.0], [0.0, 0.4])
-    # The raw gaze read as straight ahead (y -0.1) stays where the fit put it.
     assert clamped and w == pytest.approx([1.2, 0.0, 0.0, _SMARTCAL_MAX_GAIN]) and b == pytest.approx([0.0, 0.32])
-
-
-# ── Squint Y hold ─────────────────────────────────────────────────────────────
 
 
 def test_squint_hold_passes_gaze_through_while_the_eye_is_open():
@@ -229,7 +199,6 @@ def test_squint_hold_passes_gaze_through_while_the_eye_is_open():
 def test_squint_hold_keeps_the_last_trusted_gaze_while_closed():
     hold = SquintYHold()
     hold.apply(0.3, 0.75, 0.0)
-    # A blink is far shorter than the release: the lid's pull never shows.
     assert hold.apply(-0.9, 0.0, 0.05) == pytest.approx(0.3, abs=0.05)
 
 

@@ -1,7 +1,4 @@
-"""Where "Foveated rendering support" is offered at all (ovr/foveation_support.py): Windows
-and Linux PCs, not a Steam Frame (its eye tracking is SteamVR's, and that build ships neither
-the SteamVR driver nor the OpenXR layer) and not macOS. Where it isn't, the saved setting is
-left alone but nothing is published or registered."""
+# Where "Foveated rendering support" is offered at all: Windows and Linux PCs, not a Steam Frame and not macOS
 
 import sys
 import time
@@ -40,7 +37,7 @@ def _machine(monkeypatch, tmp_path, platform, *, frame=False, frozen=False, driv
         ("linux", dict(frozen=True, layer=True), True),
         ("linux", dict(frame=True), False),
         ("linux", dict(frame=True, frozen=True, driver=True, layer=True), False),
-        # The Steam Frame build while its camera service isn't answering: still nothing to offer.
+        # The Steam Frame build while its camera service isn't answering: still nothing to offer
         ("linux", dict(frozen=True), False),
     ],
 )
@@ -82,8 +79,7 @@ def test_other_openxr_runtime_survives_an_unreadable_one(monkeypatch):
 
 
 def test_unsupported_machine_publishes_and_registers_nothing(main_config_v2_params, monkeypatch):
-    # A Steam Frame with the setting on (its default): VRChat output as usual, no gaze
-    # for foveated rendering, and no SteamVR driver or OpenXR layer registered.
+    # A Steam Frame with the setting on: VRChat output as usual, no gaze for foveated rendering
     monkeypatch.setattr(fs, "_supported", False)
     s = main_config_v2_params.settings
     use_free_ports(s)

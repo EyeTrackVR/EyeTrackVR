@@ -1,24 +1,4 @@
-"""Link to the EyeTrackVR Quest app (packaging/android).
-
-The Quest app reads the USB eye cameras on the headset and either streams them
-(the ``hmdcam://left`` / ``hmdcam://right`` capture sources, quest_stream)
-or tracks on the headset and sends each NEXT pass's untouched model output, which arrives
-here as the ``hmd://left`` / ``hmd://right`` capture sources: no camera and
-no model on this PC, everything after the model runs here (quest_next).
-
-Every exchange is started by this PC, so it should need no Windows Firewall
-rule: the firewall lets answers to our own outbound UDP through, including, by
-default, unicast answers to a broadcast (untested on a locked-down network):
-
-  PC -> broadcast:28350   {"etvr":"probe","name":<pc>}          every 2 s
-  Quest -> PC             {"etvr":"quest","name","mode","stream","eyes","pc"}
-  PC -> Quest:28350       {"etvr":"sub","name":<pc>}            every 1 s
-  Quest -> PC             OSC /etvr/quest/next  (see parse_pass)
-  PC -> Quest:28351 TCP   the camera stream     (see quest_stream)
-
-The probe is also how the Quest finds this PC: it lists the PCs it hears and
-only sends eye data to the one its user confirmed.
-"""
+# Link to the EyeTrackVR Quest app (packaging/android)
 
 from __future__ import annotations
 
@@ -78,7 +58,7 @@ class QuestDevice:
     pc: str = ""  # the PC its user confirmed for eye data (MODE_TRACK)
 
     def sources(self) -> list[str]:
-        """The capture sources this Quest offers right now, left first."""
+        # The capture sources this Quest offers right now, left first
         if self.mode == MODE_STREAM:
             return [STREAM_SOURCE_PREFIX + side for side in _SIDES if side in self.eyes]
         if self.mode == MODE_TRACK:
@@ -91,7 +71,7 @@ def control_packet(kind: str, name: str) -> bytes:
 
 
 def parse_reply(data: bytes, address: str) -> QuestDevice | None:
-    """A Quest's answer to a probe, or None for anything else."""
+    # A Quest's answer to a probe, or None for anything else
     try:
         reply = json.loads(data)
         if reply.get("etvr") != "quest":
@@ -115,10 +95,7 @@ class SwitchOffer(NamedTuple):
 
 
 def switch_offer(device: QuestDevice, name: str, left, right) -> SwitchOffer | None:
-    """The capture sources this PC should change to now that *device* is in its
-    mode, or None when there is nothing to change. A tracking Quest is only
-    followed once its user chose this PC (*name*) on it; a streaming one only
-    takes over from its own tracking, so it never claims a PC that was not using it."""
+    # The capture sources this PC should change to now that *device* is in its mode
     if not device.eyes:
         return None
     if device.mode == MODE_TRACK:
@@ -138,7 +115,7 @@ def switch_offer(device: QuestDevice, name: str, left, right) -> SwitchOffer | N
     def target(side: str, current):
         if side in device.eyes:
             return prefix + side
-        # An eye the Quest has no camera for keeps a camera of this PC, not a Quest one.
+        # An eye the Quest has no camera for keeps a camera of this PC, not a Quest one
         return None if text(current).startswith((QUEST_SOURCE_PREFIX, STREAM_SOURCE_PREFIX)) else current
 
     offer = SwitchOffer(device, target("left", left), target("right", right))
@@ -157,9 +134,7 @@ class QuestPass(NamedTuple):
 
 
 def parse_pass(data: bytes) -> QuestPass | None:
-    """A PASS_ADDRESS datagram: int seq, int valid (bit 0 left, bit 1 right),
-    int frame age in ms, string model, 12 floats model output, 2 floats pupil
-    (NaN without a pupil head). None for anything else."""
+    # A PASS_ADDRESS datagram: int seq, int valid, int frame age in ms, string model, 12 floats model output
     try:
         message = OscMessage(data)
     except Exception:  # python-osc raises its own ParseError types
@@ -186,8 +161,7 @@ def parse_pass(data: bytes) -> QuestPass | None:
 
 
 def local_addresses() -> list[str]:
-    """This PC's IPv4 addresses. A broadcast goes out of one adapter only, so
-    each gets its own socket (VPN and virtual adapters often rank first)."""
+    # This PC's IPv4 addresses
     found = []
     try:
         found += socket.gethostbyname_ex(socket.gethostname())[2]
@@ -239,21 +213,21 @@ class QuestLink:
             return [device for device, seen in self._devices.values() if now - seen <= _DEVICE_TTL_S]
 
     def tracking(self) -> bool:
-        """True while a Quest is sending passes."""
+        # True while a Quest is sending passes
         return time.monotonic() - self._pass_at <= _TRACKING_TTL_S
 
     def latest_pass(self) -> QuestPass | None:
         return self._pass
 
     def wait_pass(self, after_seq, timeout: float) -> QuestPass | None:
-        """The newest pass once it is not *after_seq*, or None after *timeout*."""
+        # The newest pass once it is not *after_seq*, or None after *timeout*
         with self._new_pass:
             self._new_pass.wait_for(lambda: self._pass is not None and self._pass.seq != after_seq, timeout)
             newest = self._pass
         return newest if newest is not None and newest.seq != after_seq else None
 
     def switch_offer(self) -> SwitchOffer | None:
-        """What to change the capture sources to, when a Quest changed what it does (see switch_offer)."""
+        # What to change the capture sources to, when a Quest changed what it does (see switch_offer)
         left, right = self.config.left_eye.capture_source, self.config.right_eye.capture_source
         for device in self.devices():
             offer = switch_offer(device, self.name, left, right)
@@ -262,7 +236,7 @@ class QuestLink:
         return None
 
     def scan(self, wait_s: float = 1.0) -> list[str]:
-        """Probe now and return every Quest's capture sources."""
+        # Probe now and return every Quest's capture sources
         self._probe_now.set()
         self._stop.wait(wait_s)
         return [source for device in self.devices() for source in device.sources()]
@@ -301,7 +275,7 @@ class QuestLink:
                 pass
 
     def handle(self, data: bytes, address: str, wanted: dict, adapter: str | None = None) -> None:
-        """One datagram from *address*, received on *adapter*: a probe reply or a pass."""
+        # One datagram from *address*, received on *adapter*: a probe reply or a pass
         if data[:1] == b"{":
             device = parse_reply(data, address)
             if device is not None:
@@ -318,7 +292,7 @@ class QuestLink:
         now = time.monotonic()
         with self._new_pass:
             last = self._pass
-            # UDP may reorder; a Quest app restart counts from 0 again.
+            # UDP may reorder; a Quest app restart counts from 0 again
             stale = last is not None and 0 < last.seq - quest_pass.seq < 1000 and now - self._pass_at < _TRACKING_TTL_S
             if stale:
                 return
@@ -340,7 +314,7 @@ class QuestLink:
                 next_subscribe = now + _SUBSCRIBE_S
                 for device in self.devices():
                     if device.mode == MODE_TRACK:
-                        # One adapter only: two would mean every pass twice.
+                        # One adapter only: two would mean every pass twice
                         heard = self._heard_on.get(device.address)
                         self._send("sub", device.address, only=heard if heard in self._sockets else None)
             sockets = {s: address for address, s in self._sockets.items()}
@@ -367,7 +341,7 @@ _link: QuestLink | None = None
 
 
 def start(config) -> QuestLink:
-    """Start the app's one link (idempotent)."""
+    # Start the app's one link (idempotent)
     global _link
     if _link is None:
         _link = QuestLink(config)
@@ -395,5 +369,5 @@ def current_switch_offer() -> SwitchOffer | None:
 
 
 def discover_quest_sources() -> list[str]:
-    """Capture sources of the Quests on the LAN. Blocks ~1 s: call off the UI thread."""
+    # Capture sources of the Quests on the LAN
     return _link.scan() if _link is not None else []

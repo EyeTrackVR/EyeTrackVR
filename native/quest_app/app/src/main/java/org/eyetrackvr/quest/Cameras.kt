@@ -32,9 +32,9 @@ fun registerReceiverCompat(context: Context, receiver: BroadcastReceiver, filter
     }
 }
 
-/** A USB device that can be an eye camera. [number] tells identical ones apart (0: the only one). */
+// A USB device that can be an eye camera. [number] tells identical ones apart (0: the only one)
 class CameraDevice(val device: UsbDevice, val uvc: Boolean, val key: String, number: Int) {
-    /** A UVC camera that streams over a bulk endpoint (EyeTrackVR boards): read by [UvcBulkSource]. */
+    // A UVC camera that streams over a bulk endpoint (EyeTrackVR boards): read by [UvcBulkSource]
     val bulk: Boolean = uvc && UvcBulk.streamInterface(device) != null
 
     val label: String = (device.productName ?: "USB camera") +
@@ -51,11 +51,7 @@ object CameraDevices {
         UsbSerialProber.getDefaultProber().probeDevice(device) != null ||
             hasInterface(device, UsbConstants.USB_CLASS_COMM, UsbConstants.USB_CLASS_CDC_DATA)
 
-    /**
-     * Cameras plugged in now, in a stable order. The key survives a replug:
-     * vendor:product and name (EyeTrackVR boards are named for their eye), then
-     * which of several identical devices it is.
-     */
+    // Cameras plugged in now, in a stable order
     fun list(context: Context): List<CameraDevice> {
         val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
         val found = manager.deviceList.values
@@ -72,10 +68,7 @@ object CameraDevices {
     }
 }
 
-/**
- * USB access, one request at a time: a second request made while the headset
- * still shows the first one's dialog is never answered. Main thread only.
- */
+// USB access, one request at a time
 object UsbAccess {
     private class Request(val device: UsbDevice, val done: (Boolean) -> Unit)
 
@@ -84,7 +77,7 @@ object UsbAccess {
     private var asking: Request? = null
     private var receiver: BroadcastReceiver? = null
 
-    /** [done] hears whether this app may use [device], at once when it already may. */
+    // [done] hears whether this app may use [device], at once when it already may
     fun request(context: Context, device: UsbDevice, done: (Boolean) -> Unit) {
         queue.addLast(Request(device, done))
         next(context.applicationContext)
@@ -118,7 +111,7 @@ object UsbAccess {
             finish(context, request)
             return
         }
-        // A dialog closed without an answer must not hold up the next camera for ever.
+        // A dialog closed without an answer must not hold up the next camera for ever
         handler.postDelayed({ finish(context, request) }, TIMEOUT_MS)
     }
 
@@ -138,12 +131,12 @@ object UsbAccess {
     private const val TIMEOUT_MS = 60_000L
 }
 
-/** A running camera. [start] and [stop] are called on the main thread. */
+// A running camera. [start] and [stop] are called on the main thread
 abstract class CameraSource(protected val onFrame: (Frame) -> Unit) {
     @Volatile var error: String? = null
         protected set
 
-    /** How far the camera has got, for the panel while no picture has arrived yet. */
+    // How far the camera has got, for the panel while no picture has arrived yet
     @Volatile var status: String? = null
         private set
 
@@ -157,13 +150,13 @@ abstract class CameraSource(protected val onFrame: (Frame) -> Unit) {
     abstract fun stop()
 }
 
-/** A UVC camera through UVCAndroid: USB access -> select -> open -> NV21 frames. */
+// A UVC camera through UVCAndroid: USB access -> select -> open -> NV21 frames
 class UvcSource(private val context: Context, private val camera: CameraDevice, onFrame: (Frame) -> Unit) :
     CameraSource(onFrame) {
     private var helper: ICameraHelper? = null
     private var selected = false
     private var running = false
-    // Sizes a frame may have, as width to height: the one asked for, then the camera's own.
+    // Sizes a frame may have, as width to height: the one asked for, then the camera's own
     @Volatile private var sizes: List<Pair<Int, Int>> = emptyList()
 
     override fun start() {
@@ -190,7 +183,7 @@ class UvcSource(private val context: Context, private val camera: CameraDevice, 
 
             override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
                 step("Opening the camera…")
-                // Two cameras share one USB link: do not let the first reserve all of it.
+                // Two cameras share one USB link: do not let the first reserve all of it
                 h.openCamera(UVCParam().apply { quirks = UVCCamera.UVC_QUIRK_FIX_BANDWIDTH })
             }
 
@@ -203,7 +196,7 @@ class UvcSource(private val context: Context, private val camera: CameraDevice, 
                 error = null
                 val candidates = ArrayList<Pair<Int, Int>>()
                 try {
-                    // The fastest mode of a small picture: eye cameras are about 240x240.
+                    // The fastest mode of a small picture: eye cameras are about 240x240
                     val best = h.supportedSizeList
                         ?.filter { it.width in 160..800 }
                         ?.maxWithOrNull(
@@ -227,7 +220,7 @@ class UvcSource(private val context: Context, private val camera: CameraDevice, 
                     if (size != null) {
                         onFrame(Frame(bytes, size.first, size.second, System.nanoTime(), true, null))
                     } else if (error == null) {
-                        // A mode the camera chose itself: say so instead of showing nothing.
+                        // A mode the camera chose itself: say so instead of showing nothing
                         error = "Pictures of an unexpected size (${bytes.size} bytes)"
                         Log.w(TAG, "UVC frame of ${bytes.size} bytes, expected one of $sizes")
                     }
@@ -254,10 +247,7 @@ class UvcSource(private val context: Context, private val camera: CameraDevice, 
     }
 }
 
-/**
- * An EyeTrackVR board on USB serial: a stream of JPEGs at 3 Mbaud, found by
- * their start and end markers (camera.py's serial capture).
- */
+// An EyeTrackVR board on USB serial
 class SerialSource(private val context: Context, private val camera: CameraDevice, onFrame: (Frame) -> Unit) :
     CameraSource(onFrame) {
     @Volatile private var running = false
@@ -325,15 +315,12 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
     }
 }
 
-/**
- * Finds the JPEGs in a stream of bytes by their start and end markers
- * (camera.py's serial capture).
- */
+// Finds the JPEGs in a stream of bytes by their start and end markers (camera.py's serial capture)
 class JpegStream {
     private val buffer = ByteArray(MAX_BUFFER)
     private var length = 0
 
-    /** Takes [count] more bytes. Returns the newest whole JPEG they completed, if any. */
+    // Takes [count] more bytes
     fun add(data: ByteArray, offset: Int, count: Int): ByteArray? {
         if (count > buffer.size) return null
         if (length + count > buffer.size) length = 0 // no frame end in sight: resync
@@ -343,7 +330,7 @@ class JpegStream {
         while (true) {
             val start = find(0, SOI)
             if (start < 0) {
-                // Keep the tail: a start marker may be split across two reads.
+                // Keep the tail: a start marker may be split across two reads
                 val keep = minOf(length, SOI.size - 1)
                 System.arraycopy(buffer, length - keep, buffer, 0, keep)
                 length = keep
@@ -386,12 +373,12 @@ class JpegStream {
     }
 }
 
-/** Tells the app when a USB device comes or goes. */
+// Tells the app when a USB device comes or goes
 class UsbWatcher(private val context: Context, private val onChange: () -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
-            // Let the device finish enumerating before it is listed.
+            // Let the device finish enumerating before it is listed
             handler.removeCallbacksAndMessages(null)
             handler.postDelayed(onChange, 700)
         }

@@ -1,5 +1,4 @@
-"""The PSVR2 Toolkit camera source (psvr2_toolkit, psvr2://): a fake Toolkit stands in
-at the shared memory, up to the capture thread and each eye's half of the picture."""
+# The PSVR2 Toolkit camera source
 
 import logging
 import mmap
@@ -24,7 +23,7 @@ from utils.img_utils import eye_frame
 
 
 def picture(left=40, right=200):
-    """Both eyes: each half a flat grey, with a bright line along the top."""
+    # Both eyes: each half a flat grey, with a bright line along the top
     image = np.empty((pt.HEIGHT, pt.WIDTH), np.uint8)
     image[:, : pt.WIDTH // 2], image[:, pt.WIDTH // 2 :] = left, right
     image[:5] = 255
@@ -32,7 +31,7 @@ def picture(left=40, right=200):
 
 
 class FakeToolkit:
-    """The driver's side: the memory it makes and how it writes to it."""
+    # The driver's side: the memory it makes and how it writes to it
 
     def __init__(self, size=pt.IMAGES_END + 0x2000):
         self.buffer = bytearray(size)
@@ -94,9 +93,7 @@ def attached(toolkit):
     return reader
 
 
-# ---------------------------------------------------------------------------
-# Reading pictures
-# ---------------------------------------------------------------------------
+# -- Reading pictures --
 
 
 def test_a_picture_is_split_into_the_left_and_right_eye(toolkit):
@@ -158,9 +155,7 @@ def test_an_odd_size_in_the_header_is_logged_once_and_never_used(toolkit, caplog
     assert caplog.text.count("4294967295 bytes") == 1
 
 
-# ---------------------------------------------------------------------------
-# When it can't work
-# ---------------------------------------------------------------------------
+# -- When it can't work --
 
 
 def problem_after(reader, seconds=0.2, tick=None):
@@ -266,9 +261,7 @@ def test_the_toolkits_folder_file(monkeypatch, tmp_path):
     assert not pt.toolkit_installed() and looked_at == []
 
 
-# ---------------------------------------------------------------------------
-# Windows' shared memory itself
-# ---------------------------------------------------------------------------
+# -- Windows' shared memory itself --
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="named shared memory")
 
@@ -294,7 +287,7 @@ def test_real_shared_memory_from_driver_to_picture():
     finally:
         reader.close()
         toolkit.buffer.close()
-    # Nothing is held: the name is gone with its owner.
+    # Nothing is held: the name is gone with its owner
     with pytest.raises(FileNotFoundError):
         pt.SharedMemory(name)
 
@@ -308,14 +301,12 @@ def test_a_small_real_memory_is_refused():
         assert reader.problem == pt.INCOMPATIBLE and reader._memory is None
 
 
-# ---------------------------------------------------------------------------
-# The capture thread
-# ---------------------------------------------------------------------------
+# -- The capture thread --
 
 
 @pytest.fixture
 def capture(monkeypatch, toolkit):
-    """A running capture thread on psvr2:// that also feeds the other eye's queue."""
+    # A running capture thread on psvr2:// that also feeds the other eye's queue
     collect_stray_garbage()
     monkeypatch.setattr(camera, "Psvr2Reader", lambda: reader_for(toolkit))
     cam = Camera(
@@ -381,9 +372,7 @@ def test_another_source_lets_go_of_the_toolkit(capture, toolkit, source):
     assert wait_for(lambda: cam.camera_status == CameraState.CONNECTED, toolkit.write)
 
 
-# ---------------------------------------------------------------------------
-# The source in settings, lists and reports
-# ---------------------------------------------------------------------------
+# -- The source in settings, lists and reports --
 
 
 def saved(source, mode="bigscreen", variant="PSVR", wizard_done=True):

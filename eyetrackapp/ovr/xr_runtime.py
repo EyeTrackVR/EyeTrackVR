@@ -1,16 +1,4 @@
-"""
-The active OpenXR runtime, found the way the Khronos loader finds it
-(OpenXR-SDK-Source src/loader/manifest_file.cpp, RuntimeManifestFile::FindManifestFiles):
-
-1. XR_RUNTIME_JSON, if set (it applies to processes started with it, so this only sees
-   EyeTrackVR's own environment);
-2. Windows: HKLM\\SOFTWARE\\Khronos\\OpenXR\\1, value ActiveRuntime (64-bit view);
-   Linux: openxr/1/active_runtime.<arch>.json, else active_runtime.json, in
-   $XDG_CONFIG_HOME (~/.config), each $XDG_CONFIG_DIRS entry (/etc/xdg), then /etc.
-
-Read only. Used by the setup wizard and the gaze self-test to say what EyeTrackVR's gaze
-reaches, and which method fits.
-"""
+# The active OpenXR runtime, found the way the Khronos loader finds it
 
 from __future__ import annotations
 
@@ -23,9 +11,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# Runtime kinds, by what EyeTrackVR does for them.
+# Runtime kinds, by what EyeTrackVR does for them
 STEAMVR = "steamvr"  # the SteamVR driver feeds its eye tracking
-VDXR = "vdxr"  # Virtual Desktop: the OpenXR layer (eye gaze listed, no tracker unless Quest Pro)
+VDXR = "vdxr"  # Virtual Desktop: the OpenXR layer
 WMR = "wmr"
 OCULUS = "oculus"
 PIMAX = "pimax"
@@ -34,7 +22,7 @@ MONADO = "monado"
 WIVRN = "wivrn"
 OTHER = "other"
 
-# Lower-case substrings of the manifest path or runtime name, first match wins.
+# Lower-case substrings of the manifest path or runtime name, first match wins
 _KINDS = (
     ("steamxr", STEAMVR),
     ("steamvr", STEAMVR),
@@ -75,7 +63,7 @@ def kind_of(text: str) -> str:
 
 
 def describe(manifest: str, read=None) -> Runtime:
-    """Name and kind of the runtime a manifest points at."""
+    # Name and kind of the runtime a manifest points at
     read = read or (lambda p: Path(p).read_text(encoding="utf-8", errors="replace"))
     name, exists = "", True
     try:
@@ -109,7 +97,7 @@ def _registry_runtime() -> str:
 
 
 def linux_candidates(env=None, arch: str | None = None) -> list[str]:
-    """active_runtime manifest paths in the loader's order."""
+    # active_runtime manifest paths in the loader's order
     env = os.environ if env is None else env
     arch = arch or platform.machine() or "x86_64"
     home = env.get("XDG_CONFIG_HOME") or (posixpath.join(env["HOME"], ".config") if env.get("HOME") else "")
@@ -124,7 +112,7 @@ def linux_candidates(env=None, arch: str | None = None) -> list[str]:
 
 
 def active_runtime(env=None, exists=os.path.isfile, registry=None) -> Runtime | None:
-    """The active runtime, or None when there is none (or on macOS)."""
+    # The active runtime, or None when there is none (or on macOS)
     env = os.environ if env is None else env
     override = env.get("XR_RUNTIME_JSON")
     if override:

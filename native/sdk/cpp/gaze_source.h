@@ -1,5 +1,4 @@
-// Reads EyeTrackVR's gaze shared memory (native/sdk/eyetrackvr_gaze.h) on Windows and Linux.
-// Shared by the SteamVR driver and the OpenXR layer; usable by other C++ readers too.
+// Reads EyeTrackVR's gaze shared memory (native/sdk/eyetrackvr_gaze.h) on Windows and Linux
 #pragma once
 
 #include <cstdint>
@@ -15,14 +14,13 @@ namespace etvr {
         GazeSource(const GazeSource&) = delete;
         GazeSource& operator=(const GazeSource&) = delete;
 
-        // A fresh, valid-combined-gaze sample, or false. Reopens the block as needed:
-        // EyeTrackVR can start after SteamVR, and on Linux it recreates the block on restart.
+        // A fresh, valid-combined-gaze sample, or false
         bool read(etvr_gaze& out);
 
-        // The block exists (EyeTrackVR's "Foveated rendering support" output is on).
+        // The block exists (EyeTrackVR's "Foveated rendering support" output is on)
         bool published();
 
-        // Now, in the clock domain the block's *_time_ns fields use on this OS.
+        // Now, in the clock domain the block's *_time_ns fields use on this OS
         int64_t nowNs() const;
 
       private:

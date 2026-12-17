@@ -1,8 +1,4 @@
-"""Per-game DFR (ovr/dfr.py): off until enabled per game, remembered, live on/off and
-quality through the FR-Utility registry values, attach decided by what the game process
-really holds, nothing attached before the gaze output is up, anti-cheat games never
-attached. Plus the one-step setup (ovr/dfr_setup.py) and the SteamVR game monitor's
-socket protocol."""
+# Per-game DFR: off until enabled per game, remembered, live on/off and quality through the FR-Utility registry values
 
 import hashlib
 import io
@@ -76,9 +72,7 @@ def make(
     steamvr_installed=True,
     other_runtime=False,
 ):
-    """``loads``: what the game's module list says after MagicAttach ran. True: the DLLs
-    load at once, False: not until the test adds the pid to ``c.injected``, None: the
-    process can't be inspected."""
+    # loads: what the game's module list says after MagicAttach ran
     attaches = []
 
     def attach(tool_dir, pid):
@@ -128,7 +122,7 @@ def scene(c, pid, key=GAME, name="Half-Life: Alyx", exe=""):
 
 
 def xr_app(pid=200, *, gaze_ago_ms=None, **fields):
-    """An OpenXR layer report; ``gaze_ago_ms``: gaze last located that long ago (None: never)."""
+    # An OpenXR layer report; gaze_ago_ms: gaze last located that long ago (None: never)
     from ovr import xr_apps
 
     values = dict(pid=pid, app="Some Game", runtime="VirtualDesktopXR", graphics="d3d11", gaze_source="etvr")
@@ -149,7 +143,7 @@ def test_steamvr_off_touches_nothing(tool):
 
 @pytest.mark.parametrize("steamvr", [False, True])
 def test_missing_quad_views_is_reported_before_any_game(tool, steamvr):
-    # PimaxMagic4All set up, Quad-Views-Foveated not: Set up must be offered without a game.
+    # PimaxMagic4All set up, Quad-Views-Foveated not: Set up must be offered without a game
     c, _ = make(tool, steamvr=steamvr, quad_views=False)
     st = c.tick()
     assert st.state == (dfr.NO_GAME if steamvr else dfr.STEAMVR_OFF) and not st.quad_views
@@ -189,7 +183,7 @@ def test_enable_attaches_once_and_writes_quality_live(tool):
 
 
 def test_settings_are_in_the_registry_before_the_game_is_attached(tool):
-    # The injected code reads them as it loads; DFR-UI's "force fixed" must not survive.
+    # The injected code reads them as it loads; DFR-UI's "force fixed" must not survive
     c, _ = make(tool, registry=FakeRegistry(ignore_eye_tracking=1, invert_y_axis=1))
     seen = []
     c._attach = lambda d, pid: seen.append(dict(c.registry.values)) or True
@@ -235,7 +229,7 @@ def test_game_back_in_front_is_not_attached_twice(tool):
 
 
 def test_app_restart_finds_the_game_already_injected(tool):
-    # A fresh controller (the app restarted) while the game still runs with the DLLs in.
+    # A fresh controller (the app restarted) while the game still runs with the DLLs in
     c, attaches = make(tool, registry=FakeRegistry(mode=dfr.MODES["maximum"]))
     c.injected.add(100)
     c.config.settings.gui_dfr_games = {GAME: {"enabled": True, "mode": "minimum"}}
@@ -256,7 +250,7 @@ def test_a_mode_left_by_dfr_ui_is_not_touched_for_a_game_we_never_injected(tool)
 
 
 def test_nothing_is_attached_until_the_gaze_output_is_up(tool):
-    # The injected code picks its eye tracker once: attaching early means fixed foveation.
+    # The injected code picks its eye tracker once: attaching early means fixed foveation
     c, attaches = make(tool, gaze=False)
     scene(c, 100)
     c.set_game(GAME, enabled=True)
@@ -278,8 +272,7 @@ def test_attach_is_confirmed_from_the_games_module_list(tool):
 
 
 def test_injected_but_unused_is_not_reported_as_on(tool):
-    # Seen live: attached to a running game, the injected DLL sat there and the game's
-    # rendering never went through it. "On" would be untrue.
+    # Seen live: attached to a running game, the injected DLL sat there and the game's rendering never went through it
     c, attaches = make(tool)
     c.in_use = False
     scene(c, 100)
@@ -427,7 +420,7 @@ def test_setup_states(tool, tmp_path):
 
 
 def test_nothing_runs_until_setup_is_done(tool, tmp_path):
-    # No SteamVR polling and no monitor process for someone who never set DFR up.
+    # No SteamVR polling and no monitor process for someone who never set DFR up
     polls, monitors = [], []
     c, _ = make(tmp_path / "missing")
     c._steamvr_running = lambda: polls.append(1) or True
@@ -489,7 +482,7 @@ def test_stop_turns_dfr_off_only_if_it_was_on(tool):
 
 
 def test_stop_does_not_wait_for_the_monitor_to_exit(tool):
-    # The monitor exits by itself once its socket closes; app exit must not block on it.
+    # The monitor exits by itself once its socket closes; app exit must not block on it
     c, _ = make(tool)
     waited, closed = [], []
     c._monitor = SimpleNamespace(poll=lambda: None, wait=lambda timeout=None: waited.append(timeout), kill=lambda: None)
@@ -688,13 +681,13 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
     assert calls == [(str(tool), msi)]  # one elevated step for both
     assert steps == ["download", "download_quad_views", "system_files"]
 
-    # PimaxMagic4All already set up: only Quad-Views-Foveated is installed.
+    # PimaxMagic4All already set up: only Quad-Views-Foveated is installed
     calls.clear()
     state["qv"] = False
     run(c, lambda: msi)
     assert calls == [(None, msi)]
 
-    # A failed Quad-Views-Foveated download doesn't stop PimaxMagic4All's setup.
+    # A failed Quad-Views-Foveated download doesn't stop PimaxMagic4All's setup
     calls.clear()
     state.update(system=False, qv=False)
 
@@ -729,7 +722,7 @@ def test_quad_views_detection_and_download(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("works", (True, False))
 def test_setup_switches_a_disabled_quad_views_layer_on(tmp_path, works):
-    """The MSI succeeds without enabling a layer that was switched off."""
+    # The MSI succeeds without enabling a layer that was switched off
     manifest = r"C:\Program Files\OpenXR-Quad-Views-Foveated\openxr-api-layer.json"
     installs, state = [], {"qv": False}
 
@@ -933,7 +926,7 @@ def test_monitor_exits_when_the_app_closes_the_socket(monkeypatch):
 def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
     from settings import dfr_panel
 
-    # The real strings: a state without one raises KeyError instead of showing its key.
+    # The real strings: a state without one raises KeyError instead of showing its key
     with open(LANG_EN, "rb") as file:
         tables = tomllib.load(file)
     strings = tables["dfr"]
@@ -954,7 +947,7 @@ def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
     panel._refresh()
     assert panel.enabled_var.get() is True
     assert panel.status_label.cget("text").strip()
-    # Settings that don't apply are hidden, not greyed out.
+    # Settings that don't apply are hidden, not greyed out
     in_setup = state in dfr.SETUP_STATES
     usable = not in_setup and state not in dfr.NO_SWITCH_STATES
     assert (panel.switch_row.winfo_manager() == "pack") is usable
@@ -987,14 +980,14 @@ def test_panel_shows_every_state(state, monkeypatch, tk_root):  # noqa: F811
         (dict(gaze_source="runtime"), True, dfr.XR_RUNTIME_GAZE),
         # Told "no eye gaze" at start while gaze is on now: a quad views game must restart...
         (dict(app="DCS World", eye_gaze_enabled=True, supports_reported=False), True, dfr.XR_RESTART),
-        # ...but any Direct3D 11 game has eye gaze enabled under QVF: no restart advice for those.
+        # ...but any Direct3D 11 game has eye gaze enabled under QVF: no restart advice for those
         (dict(eye_gaze_enabled=True, supports_reported=False), True, dfr.XR_NO_EYE_TRACKING),
         (dict(app="DCS World"), False, dfr.NEEDS_QUAD_VIEWS),
         (dict(gaze_source="none"), True, dfr.XR_NO_EYE_TRACKING),
     ],
 )
 def test_openxr_game_on_another_runtime(tool, report, quad_views, expected):
-    # No SteamVR game in front (VDXR, WMR...): the layer's report is all there is.
+    # No SteamVR game in front (VDXR, WMR...): the layer's report is all there is
     c, attaches = make(tool, steamvr=False, quad_views=quad_views)
     c.xr = [xr_app(**report)]
     st = c.tick()
@@ -1003,7 +996,7 @@ def test_openxr_game_on_another_runtime(tool, report, quad_views, expected):
 
 
 def test_openxr_game_shows_before_pimaxmagic4all_is_set_up(tmp_path):
-    # Someone on VDXR who never set up injection still sees their OpenXR game.
+    # Someone on VDXR who never set up injection still sees their OpenXR game
     c, _ = make(tmp_path / "missing", steamvr=False)
     assert c.tick().state == dfr.TOOL_MISSING
     c.xr = [xr_app(qvf=True, qvf_gaze_reads=5, gaze_ago_ms=100)]
@@ -1012,7 +1005,7 @@ def test_openxr_game_shows_before_pimaxmagic4all_is_set_up(tmp_path):
 
 
 def test_steamvr_openxr_game_is_never_injected_and_shows_its_report(tool):
-    # The module check would say "inject" (Direct3D 11 + openvr_api.dll); the layer is proof of OpenXR.
+    # The module check would say "inject" (Direct3D 11 + openvr_api.dll); the layer is proof of OpenXR
     c, attaches = make(tool)
     c.set_game(GAME, enabled=True)
     c.xr = [xr_app(pid=100, runtime="SteamVR/OpenXR", app_gaze_reads=3, gaze_ago_ms=100)]
@@ -1041,14 +1034,14 @@ def test_auto_enable_turns_on_new_games_only(tool, tmp_path):
     (tmp_path / "Some Game").mkdir()
     scene(c, 100, exe=str(tmp_path / "Some Game" / "game.exe"))  # a folder with no anti-cheat in it
     assert c.tick().state == dfr.ATTACHED and attaches == [100]
-    # A choice saved for a game always wins over the automatic one.
+    # A choice saved for a game always wins over the automatic one
     c.set_game(GAME, enabled=False)
     assert c.tick().state == dfr.OFF
 
 
 @pytest.mark.parametrize("folder", [None, "missing"])
 def test_auto_enable_never_attaches_where_anti_cheat_could_not_be_checked(tool, tmp_path, folder):
-    # Unknown executable, or a folder that can't be listed: anti-cheat was never looked for.
+    # Unknown executable, or a folder that can't be listed: anti-cheat was never looked for
     c, attaches = make(tool)
     c.config.settings.gui_dfr_auto_enable = True
     scene(c, 100, exe=str(tmp_path / folder / "game.exe") if folder else "")
@@ -1080,8 +1073,7 @@ def test_quad_views_settings_ask_only_before_replacing_the_users_own(tmp_path):
 
 
 def test_without_steamvr_only_openxr_games_count(tmp_path):
-    # A PC that never ran SteamVR (VDXR, Meta, WMR...): no OpenVR games, so PimaxMagic4All
-    # is not asked for, nothing is polled, and OpenXR games show as they are.
+    # A PC that never ran SteamVR: no OpenVR games, so PimaxMagic4All is not asked for, nothing is polled
     c, attaches = make(tmp_path / "missing", steamvr_installed=False, quad_views=False)
     c._steamvr_running = lambda: pytest.fail("no SteamVR to look for")
     st = c.tick()
@@ -1092,7 +1084,7 @@ def test_without_steamvr_only_openxr_games_count(tmp_path):
     st = c.tick()
     assert (st.state, st.setup_needed, st.injection) == (dfr.XR_QUAD_VIEWS, False, False)
     assert attaches == [] and c.registry.values == {}
-    # SteamVR installed later: PimaxMagic4All's setup is offered again.
+    # SteamVR installed later: PimaxMagic4All's setup is offered again
     c.steamvr_installed, c.xr = True, []
     c._steamvr_running = lambda: False
     assert c.tick().state == dfr.TOOL_MISSING
@@ -1111,7 +1103,7 @@ def test_idle_does_not_ask_for_steamvr_while_another_runtime_is_active(tool):
         # SteamVR's eye tracking is EyeTrackVR's while its driver is registered there...
         (dict(), True, True, dfr.XR_DRIVER_GAZE),
         (dict(), False, True, dfr.XR_RUNTIME_GAZE),  # ...else it is the headset's own
-        # The layer can't count reads it passes through: Quad-Views-Foveated having set up is the sign.
+        # The layer can't count reads it passes through: Quad-Views-Foveated having set up is the sign
         (dict(qvf=True), True, True, dfr.XR_QUAD_VIEWS),
         (dict(qvf=True), True, False, dfr.XR_QUAD_VIEWS_NO_GAZE),
         (dict(qvf=True), False, False, dfr.XR_QUAD_VIEWS),
@@ -1184,7 +1176,7 @@ def test_setup_without_steamvr_installs_quad_views_only(tmp_path):
     steps.clear()
     assert run(c, lambda: pytest.fail("already installed")) == "" and steps == []
 
-    # Alone, its failure is the setup's failure.
+    # Alone, its failure is the setup's failure
     state.update(qv=False, works=False)
     with pytest.raises(dfr_setup.SetupError) as error:
         run(c)

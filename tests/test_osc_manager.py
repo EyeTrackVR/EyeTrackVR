@@ -1,5 +1,4 @@
-"""OSCManager / OSCSender: the send boundary (endpoint validation, value
-sanitising, failure isolation), message routing, and restarts on settings changes."""
+# OSCManager / OSCSender: the send boundary, message routing, and restarts on settings changes
 
 import logging
 import socket
@@ -84,8 +83,7 @@ def test_sender_survives_invalid_port(main_config_v2_params, port, caplog):
 
 
 def test_sender_survives_unresolvable_host(main_config_v2_params, caplog):
-    """SimpleUDPClient resolves eagerly; a gaierror used to kill the thread.
-    (Patched rather than resolving a real bad name, to avoid DNS traffic.)"""
+    # SimpleUDPClient resolves eagerly; a gaierror used to kill the thread
     main_config_v2_params.settings.gui_osc_address = "no-such-host.invalid"
 
     def fake_client(address, port):
@@ -100,7 +98,7 @@ def test_sender_survives_unresolvable_host(main_config_v2_params, caplog):
             wait_until_sent(msg_queue)
             assert manager.osc_sender_thread.is_alive()
     assert manager.osc_sender.vrc_client is None
-    # The VRCFT module endpoint was valid and keeps working.
+    # The VRCFT module endpoint was valid and keeps working
     assert manager.osc_sender.vrcft_client.messages == [("/command/set/x/", 1)]
     assert "no-such-host.invalid" in caplog.text
 
@@ -122,7 +120,7 @@ def test_pyvrcft_start_failure_leaves_the_sender_running(main_config, caplog):
     ):
         manager = run_messages(main_config, [eye_msg(x=0.3)])
     assert "Failed to start pyVRCFT sender" in caplog.text
-    # No fallback to the classic params either: pyVRCFT replaces them.
+    # No fallback to the classic params either: pyVRCFT replaces them
     assert manager.osc_sender.vrc_client.messages == []
 
 
@@ -238,7 +236,7 @@ SENDER_CHANGES = [
     ("gui_VRCFTModuleIPAddress", "localhost", lambda s: s.vrcft_client.osc_address == "localhost"),
     ("gui_use_module", True, lambda s: s.vrcft_client.messages and not s.vrc_client.messages),
     ("gui_foveation_gaze", False, lambda s: s.foveation_client is None),
-    # Read only when pyVRCFT starts (native face / its receive port): the restart is the contract.
+    # Read only when pyVRCFT starts (native face / its receive port): the restart is the contract
     ("gui_pyvrcft_native_face", False, lambda s: True),
     ("gui_osc_receiver_port", 9102, lambda s: True),
 ]
@@ -292,8 +290,7 @@ def test_changed_receive_setting_rebinds_the_receiver(main_config, monkeypatch, 
 
 
 def test_rosc_toggle_releases_and_reclaims_receiver_port(main_config, monkeypatch):
-    """pyVRCFT binds the receive port only while ROSC is off; toggling ROSC at
-    runtime must hand the port over in both directions."""
+    # pyVRCFT binds the receive port only while ROSC is off
     no_pyvrcft_discovery(monkeypatch)
     no_multicast(monkeypatch)
     s = main_config.settings
@@ -331,8 +328,7 @@ def test_rosc_toggle_releases_and_reclaims_receiver_port(main_config, monkeypatc
 
 
 def test_manager_forwards_avatar_signals_to_pyvrcft(main_config):
-    """EyeTrackVR's receiver owns the input port, so pyVRCFT hears avatar switches
-    and the full-face flag only through these listeners."""
+    # EyeTrackVR's receiver owns the input port
     events = []
 
     class Client:

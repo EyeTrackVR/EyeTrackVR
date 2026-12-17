@@ -1,9 +1,4 @@
-// OpenXR end-to-end check for the driver: does the active runtime (SteamVR) advertise
-// XR_EXT_eye_gaze_interaction, and does /user/eyes_ext/input/gaze_ext/pose follow EyeTrackVR?
-// Windows / D3D11 only; it submits empty frames, so nothing shows in the headset.
-//
-//   xr_gaze_probe [seconds]
-// Prints key=value lines.
+// OpenXR end-to-end check for the driver
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -68,7 +63,7 @@ int main(int argc, char** argv) {
     CHECK(xrGetSystemProperties(instance, system, &sp));
     std::printf("system=%s supportsEyeGazeInteraction=%d\n", sp.systemName, int(eyeProps.supportsEyeGazeInteraction));
 
-    // D3D11 device on the runtime's adapter.
+    // D3D11 device on the runtime's adapter
     PFN_xrGetD3D11GraphicsRequirementsKHR getReqs;
     CHECK(xrGetInstanceProcAddr(instance, "xrGetD3D11GraphicsRequirementsKHR", (PFN_xrVoidFunction*)&getReqs));
     XrGraphicsRequirementsD3D11KHR reqs{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
@@ -86,7 +81,7 @@ int main(int argc, char** argv) {
     XrSession session;
     CHECK(xrCreateSession(instance, &sci, &session));
 
-    // Eye gaze pose action.
+    // Eye gaze pose action
     XrActionSetCreateInfo asci{XR_TYPE_ACTION_SET_CREATE_INFO};
     std::strcpy(asci.actionSetName, "gaze");
     std::strcpy(asci.localizedActionSetName, "Gaze");
@@ -162,7 +157,7 @@ int main(int argc, char** argv) {
         xrLocateSpace(gazeSpace, viewSpace, fs.predictedDisplayTime, &loc);
         const bool ok = (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0;
         if (frames % 30 == 0 || (ok && located == 0)) {
-            // Forward (-Z) rotated by the gaze orientation.
+            // Forward (-Z) rotated by the gaze orientation
             const XrQuaternionf q = loc.pose.orientation;
             const float x = -(2.f * (q.x * q.z + q.w * q.y));
             const float y = -(2.f * (q.y * q.z - q.w * q.x));
