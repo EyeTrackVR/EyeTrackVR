@@ -202,15 +202,30 @@ def test_steamvr_check(monkeypatch):
 # ------------------------------------------------------------------ the update window
 
 
+_RealThread = threading.Thread
+
+
+class _Inline:
+    # A thread that has run by the time start() returns
+    def __init__(self, target, **_):
+        self.target = target
+
+    def start(self):
+        self.target()
+
+
 @pytest.fixture
 def window(monkeypatch):
     # An UpdateWindow without Tk: its widgets record what they were set to
     update = updater.Update(version="EyeTrackApp 0.3.0 BETA 9", prerelease=True, page_url="")
     window = update_dialog.UpdateWindow(root=Mock(), update=update, config=Mock(), quit_app=Mock())
-    window.window = Mock()
+    window.root.after = lambda _ms, callback: callback()
+    window.window = window.toplevel = Mock()
     for widget in ("status", "progress", "install_btn", "skip_btn", "later_btn"):
         setattr(window, widget, Mock())
     monkeypatch.setattr(update_dialog, "tr", lambda key, **_kw: key)
+    monkeypatch.setattr(update_dialog, "_state", {"window": window, "manual": False})
+    monkeypatch.setattr(update_dialog.threading, "Thread", _Inline)
     return window
 
 
@@ -226,17 +241,57 @@ def test_update_waits_for_steamvr_and_retries_without_downloading_again(monkeypa
     monkeypatch.setattr(updater, "launch_installer", launched.append)
     monkeypatch.setattr(updater, "download_installer", Mock(side_effect=AssertionError("downloaded again")))
 
+    popups = []
+    monkeypatch.setattr(update_dialog.ui_dialog, "show_warning", lambda *a: popups.append(a[1:]))
     monkeypatch.setattr(updater, "steamvr_running", lambda: True)
     window._busy = True
     window._run_installer(installer)
     assert launched == []
     window.quit_app.assert_not_called()
     window.status.configure.assert_called_with(text="update.close_steamvr")
+    assert popups == [("update.title", "update.close_steamvr")]  # said in a popup as well
     assert window._busy is False  # Update now works again
 
     monkeypatch.setattr(updater, "steamvr_running", lambda: False)
     window._install()
     assert launched == [Path(installer)]
+    window.quit_app.assert_called_once()
+    # Gone before the app starts closing, which takes seconds with nothing answering clicks
+    window.toplevel.destroy.assert_called_once()
+    assert window.window is None and update_dialog._state["window"] is None
+
+
+def test_the_installer_starts_off_the_ui_thread(monkeypatch, window, installer):
+    # Windows returns from the launch only after its permission prompt is answered
+    asked, answered, queued, threads = threading.Event(), threading.Event(), [], []
+
+    def launch(_path):
+        threads.append(threading.current_thread())
+        asked.set()
+        assert answered.wait(10)
+
+    monkeypatch.setattr(update_dialog.threading, "Thread", _RealThread)
+    monkeypatch.setattr(updater, "steamvr_running", lambda: False)
+    monkeypatch.setattr(updater, "launch_installer", launch)
+    window.root.after = lambda _ms, callback: queued.append(callback)
+    window._busy = True
+    window._run_installer(installer)  # returns while the prompt is still up
+
+    assert asked.wait(10) and threads[0] is not threading.current_thread()
+    window.status.configure.assert_called_with(text="update.waiting_permission")
+    window.toplevel.focus_force.assert_called()  # the prompt opens in front only for the app in front
+    window.quit_app.assert_not_called()
+
+    # "Later" meanwhile hides the window: the installer still starts if the user allows it
+    window._close()
+    window.toplevel.withdraw.assert_called_once()
+    window.toplevel.destroy.assert_not_called()
+    assert update_dialog._state["window"] is window
+
+    answered.set()
+    threads[0].join(10)
+    assert len(queued) == 1
+    queued[0]()  # on the Tk thread
     window.quit_app.assert_called_once()
 
 
@@ -251,6 +306,8 @@ def test_a_declined_installer_keeps_the_app_and_the_download(monkeypatch, window
     window.quit_app.assert_not_called()
     window.status.configure.assert_called_with(text="update.download_failed")
     assert window._busy is False and window._downloaded == installer
+    window._close()  # and the window closes again
+    window.toplevel.destroy.assert_called_once()
 
 
 def test_skip_remembers_the_version(window):
@@ -260,14 +317,6 @@ def test_skip_remembers_the_version(window):
 
 
 # ------------------------------------------------------------------ the checks that open it
-
-
-class _Inline:
-    def __init__(self, target, **_):
-        self.target = target
-
-    def start(self):
-        self.target()
 
 
 @pytest.mark.parametrize(
@@ -286,6 +335,7 @@ def test_what_a_check_shows(monkeypatch, manual, result, shown):
     root = SimpleNamespace(after=lambda _ms, fn: fn())
     settings = SimpleNamespace(gui_update_check=True, gui_update_beta=False, gui_update_skip_version="0.3.0 BETA 9")
     monkeypatch.setattr(update_dialog, "_app", {})
+    monkeypatch.setattr(update_dialog, "_state", {"window": None, "manual": False})
     update_dialog.install(root, SimpleNamespace(settings=settings), "EyeTrackApp 0.3.0 BETA 8", quit_app=Mock())
     monkeypatch.setattr(update_dialog.threading, "Thread", _Inline)
     monkeypatch.setattr(update_dialog, "tr", lambda key, **_kw: key)
@@ -299,12 +349,58 @@ def test_what_a_check_shows(monkeypatch, manual, result, shown):
     monkeypatch.setattr(updater, "check", check)
     monkeypatch.setattr(update_dialog.ui_dialog, "show_info", lambda _r, _t, text: seen.append(f"info:{text}"))
     monkeypatch.setattr(update_dialog.ui_dialog, "show_warning", lambda _r, _t, text: seen.append(f"warning:{text}"))
-    monkeypatch.setattr(update_dialog, "UpdateWindow", lambda *a: SimpleNamespace(show=lambda: seen.append("window")))
+    opened = SimpleNamespace(window=Mock(), show=lambda: seen.append("window"), to_front=lambda: seen.append("front"))
+    monkeypatch.setattr(update_dialog, "UpdateWindow", lambda *a: opened)
 
     (update_dialog.check_now if manual else update_dialog.check_at_startup)()
     assert seen == shown
     # Asking again shows a version the user skipped; the startup check does not
     assert asked == ["" if manual else "0.3.0 BETA 9"]
+
+    if shown == ["window"]:
+        # Another check brings the window forward: never a second one
+        update_dialog.check_at_startup()
+        update_dialog.check_now()
+        assert seen == ["window", "front", "front"]
+
+
+def test_check_now_pressed_twice_asks_once(monkeypatch):
+    started, queued = [], []
+    root = SimpleNamespace(after=lambda _ms, fn: queued.append(fn))
+    monkeypatch.setattr(update_dialog, "_app", {})
+    monkeypatch.setattr(update_dialog, "_state", {"window": None, "manual": False})
+    update_dialog.install(root, SimpleNamespace(settings=SimpleNamespace()), "EyeTrackApp 0.3.0", quit_app=Mock())
+    monkeypatch.setattr(update_dialog.threading, "Thread", _Inline)
+    monkeypatch.setattr(update_dialog, "tr", lambda key, **_kw: key)
+    monkeypatch.setattr(updater, "check", lambda *a: started.append(a))
+    monkeypatch.setattr(update_dialog.ui_dialog, "show_info", Mock())
+
+    update_dialog.check_now()
+    update_dialog.check_now()  # before the first answer is shown
+    assert len(started) == 1
+    queued.pop()()
+    update_dialog.check_now()
+    assert len(started) == 2
+
+
+def test_the_window_waits_for_an_open_dialog(monkeypatch):
+    # A dialog holding the app's input would leave the update window dead, and could sit hidden behind it
+    grab, later, shown = [".dialog"], [], []
+    root = SimpleNamespace(
+        _w=".",
+        tk=SimpleNamespace(call=lambda *a: grab[0]),
+        after=lambda ms, fn: later.append((ms, fn)),
+    )
+    monkeypatch.setattr(update_dialog, "_app", {})
+    monkeypatch.setattr(update_dialog, "_state", {"window": None, "manual": False})
+    update_dialog.install(root, Mock(), "EyeTrackApp 0.3.0", quit_app=Mock())
+    monkeypatch.setattr(update_dialog, "UpdateWindow", lambda *a: SimpleNamespace(show=lambda: shown.append(a[1])))
+
+    update_dialog._show_update("update")
+    assert shown == [] and [ms for ms, _fn in later] == [update_dialog.MODAL_RETRY_MS]
+    grab[0] = ""  # the dialog was answered
+    later.pop()[1]()
+    assert shown == ["update"] and later == []
 
 
 def test_no_startup_check_when_it_is_turned_off(monkeypatch):

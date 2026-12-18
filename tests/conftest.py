@@ -86,8 +86,9 @@ class _FakeRegistry:
 def no_real_vr_config(monkeypatch, scratch_dirs):
     # Starting OSCManager syncs the SteamVR driver registration and the OpenXR layer
     from osc import foveation_gaze_sender
-    from ovr import openxr_layer_registration, steamvr_driver_registration
+    from ovr import anticheat_guard, openxr_layer_registration, steamvr_driver_registration
 
+    monkeypatch.setattr(anticheat_guard, "eac_running", lambda: False)  # whatever runs on this PC
     monkeypatch.setattr(foveation_gaze_sender, "_pm4a_yaw_bias_tan", 0.0)  # no headset in tests
     monkeypatch.setattr(foveation_gaze_sender, "_pm4a_up_bias_tan", 0.0)
     monkeypatch.setattr(foveation_gaze_sender, "_pm4a_flipped", False)

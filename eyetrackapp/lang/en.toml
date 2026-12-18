@@ -940,7 +940,8 @@ skip = "Skip this version"
 cancel = "Cancel"
 downloading = "Downloading… {percent}%"
 download_failed = "The update failed. Try again, or use the download page."
-installing = "Closing EyeTrackVR to install the update…"
+# While Windows shows its "allow this app to make changes" prompt, which can open behind other windows
+waiting_permission = "Waiting for Windows to allow the update. If you don't see its prompt, look for a flashing shield in the taskbar."
 check_failed = "Couldn't check for updates. Check your internet connection."
 up_to_date = "You're up to date ({version})."
 # Update now while SteamVR runs: it holds the driver files open

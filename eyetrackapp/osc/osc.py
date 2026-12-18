@@ -169,6 +169,9 @@ class OSCManager:
         self.listeners[FULL_FACE_ADDRESS] = [self._forward_full_face]
         # setting key -> (address registered under, callbacks); see register_setting_listeners
         self._setting_listeners: dict[str, tuple[str, list]] = {}
+        from ovr.anticheat_guard import LayerGuard
+
+        self._layer_guard = LayerGuard()
 
     def _pyvrcft_client(self):
         sender = self.osc_sender.pyvrcft_sender if self.osc_sender is not None else None
@@ -337,14 +340,15 @@ class OSCManager:
 
     def _sync_integrations(self) -> threading.Thread:
         # While foveation gaze is on, register EyeTrackVR's SteamVR driver and install its OpenXR layer
-        from ovr import foveation_support, openxr_layer_registration, steamvr_driver_registration
+        from ovr import foveation_support, steamvr_driver_registration
 
         # Off where it can't work (a Steam Frame): that also clears a registration left behind
         enabled = foveation_support.enabled(self.settings)
 
         def sync():
             steamvr_driver_registration.sync_quietly(enabled)
-            openxr_layer_registration.sync_quietly(enabled)
+            # The layer, unless an Easy Anti-Cheat game runs
+            self._layer_guard.set_wanted(enabled)
 
         thread = threading.Thread(target=sync, name="vr-integrations-sync", daemon=True)
         thread.start()
@@ -381,6 +385,7 @@ class OSCManager:
         with self._restart_lock:
             self.stop_sender(timeout=2.0)
             self.stop_receiver(timeout=2.0)
+        self._layer_guard.close()
 
     def stop_sender(self, timeout=None):
         self.sender_cancellation_event.set()

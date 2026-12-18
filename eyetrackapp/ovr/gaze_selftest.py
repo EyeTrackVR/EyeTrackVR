@@ -282,6 +282,12 @@ def layer_state() -> LayerState:
     )
 
 
+def eac_running() -> bool:
+    from ovr import anticheat_guard
+
+    return anticheat_guard.eac_running()
+
+
 def xr_runtime_info():
     from ovr import xr_runtime
 
@@ -613,6 +619,7 @@ class Probes:
     mutex_exists: Callable[[], bool | None] = field(default_factory=lambda: _default_probe("foveation_mutex_exists"))
     driver_state: Callable[[], DriverState] = field(default_factory=lambda: _default_probe("driver_state"))
     layer_state: Callable[[], LayerState] = field(default_factory=lambda: _default_probe("layer_state"))
+    eac_running: Callable[[], bool] = field(default_factory=lambda: _default_probe("eac_running"))
     steamvr_running: Callable[[], bool] = field(default_factory=lambda: _default_probe("steamvr_running"))
     vrserver_log: Callable[[], LogTail] = field(default_factory=lambda: _default_probe("find_vrserver_log"))
     openvr_probe: Callable[[], dict] = field(default_factory=lambda: _default_probe("run_openvr_probe"))
@@ -832,6 +839,9 @@ def check_layer(p: Probes, openxr_only: str = "") -> Check:
         return Check("openxr_layer", title, level, f"layer not found at {s.expected_dir}", hint=f"{build} {only}")
     if s.installed:
         return Check("openxr_layer", title, PASS, "installed as an implicit layer", "\n".join(s.entries))
+    if not s.entries and p.eac_running():
+        detail = "switched off while an Easy Anti-Cheat game runs; it comes back when the game closes"
+        return Check("openxr_layer", title, SKIP, detail)
     other = f" (registered elsewhere: {', '.join(s.entries)})" if s.entries else ""
     return Check(
         "openxr_layer",

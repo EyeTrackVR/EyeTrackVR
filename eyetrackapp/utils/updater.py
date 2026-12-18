@@ -204,5 +204,22 @@ def steamvr_running() -> bool:
 
 
 def launch_installer(path: Path) -> None:
-    # Start the downloaded installer
-    os.startfile(str(path), "open", INSTALLER_ARGUMENTS)  # noqa: S606 (verified download)
+    # Start the downloaded installer. This returns once Windows has checked the file and the user has answered its
+    # permission prompt, which takes as long as they do: call it from a worker thread, never the UI's
+    ole32 = None
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            # The shell expects COM on the calling thread, and a worker thread has none of its own
+            ole32 = ctypes.WinDLL("ole32")
+            if ole32.CoInitializeEx(None, 0x2 | 0x4) < 0:  # apartment threaded, no OLE1 DDE
+                ole32 = None
+        except Exception:
+            ole32 = None
+            logger.debug("Could not initialise COM for the installer launch", exc_info=True)
+    try:
+        os.startfile(str(path), "open", INSTALLER_ARGUMENTS)  # noqa: S606 (verified download)
+    finally:
+        if ole32 is not None:
+            ole32.CoUninitialize()
