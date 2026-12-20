@@ -261,18 +261,13 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun steps(): List<Screen> {
-        // The face camera step only with more cameras than eyes (and while it is open, should one go).
-        val face = (service?.cameras?.size ?: 0) > 2 || screen == Screen.FACE
-        val cameras = if (face) listOf(Screen.CAMERAS, Screen.FACE) else listOf(Screen.CAMERAS)
-        return listOf(Screen.MODE) + cameras + when (settings.mode) {
-            Mode.PC -> listOf(Screen.PC)
-            Mode.STANDALONE -> listOf(Screen.CALIBRATE)
-            else -> emptyList<Screen>()
-        }
+    // The face camera has a step of its own, however many cameras the eyes use
+    private fun steps(): List<Screen> = listOf(Screen.MODE, Screen.CAMERAS, Screen.FACE) + when (settings.mode) {
+        Mode.PC -> listOf(Screen.PC)
+        Mode.STANDALONE -> listOf(Screen.CALIBRATE)
+        else -> emptyList<Screen>()
     }
 
-    /** The step after [step], decided now: a camera may have come or gone since its page opened. */
     private fun forward(step: Screen) {
         val steps = steps()
         val next = steps.getOrNull(steps.indexOf(step) + 1)
@@ -362,7 +357,7 @@ class MainActivity : Activity() {
         // The cameras each dropdown offers: "none" first, then what is plugged in
         var keys = listOf(CAMERA_NONE)
         var listed: List<String>? = null
-        fun chosen(side: Int) = keys.indexOf(settings.cameraKey(side)).coerceAtLeast(0)
+        fun chosen(side: Int) = keys.indexOf(service?.camera(side)?.key ?: CAMERA_NONE).coerceAtLeast(0)
         val pickers = Array(2) { side ->
             dropdown { position ->
                 // Only the user's own pick: showing the current camera also lands here
@@ -370,7 +365,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val built = steps()
         val next = wizardPage(Screen.CAMERAS, R.string.cameras_title, onNext = { forward(Screen.CAMERAS) }) {
             addView(label(getString(if (tracks) R.string.cameras_intro_track else R.string.cameras_intro_stream)))
             // As wide as the two eyes, so Swap sits centred under them
@@ -405,12 +399,7 @@ class MainActivity : Activity() {
         tickMs = PREVIEW_TICK_MS
         val drawn = arrayOfNulls<Frame>(2)
         val drawnRotation = IntArray(2)
-        onTick = tick@{
-            // A third camera plugged in adds the face step: the header and Next/Finish change with it.
-            if (steps() != built) {
-                show(Screen.CAMERAS)
-                return@tick
-            }
+        onTick = {
             val s = service!!
             var any = false
             val plugged = s.cameras
@@ -423,7 +412,7 @@ class MainActivity : Activity() {
             }
             for (side in 0..1) {
                 if (pickers[side].selectedItemPosition != chosen(side)) pickers[side].setSelection(chosen(side))
-                val camera = plugged.firstOrNull { it.key == settings.cameraKey(side) }
+                val camera = s.camera(side)
                 val frame = s.hub.latest(side)
                 val fps = s.hub.fps(side)
                 val text = caption(s, side, camera, fps)
@@ -492,10 +481,10 @@ class MainActivity : Activity() {
         val resizer = AreaResizer(PREVIEW)
         val plane = FloatArray(PREVIEW * PREVIEW)
         val pixels = IntArray(PREVIEW * PREVIEW)
-        // "none" first, then the cameras neither eye uses.
+        // "none" first, then what is plugged in: an eye's camera too, to take it from that eye
         var keys = listOf(CAMERA_NONE)
         var listed: List<String>? = null
-        fun chosen() = keys.indexOf(settings.cameraKey(FACE)).coerceAtLeast(0)
+        fun chosen() = keys.indexOf(service?.camera(FACE)?.key ?: CAMERA_NONE).coerceAtLeast(0)
         val picker = dropdown { position ->
             if (position != chosen() && position < keys.size) service?.selectCamera(FACE, keys[position])
         }
@@ -517,16 +506,23 @@ class MainActivity : Activity() {
         var drawn: Frame? = null
         onTick = {
             val s = service!!
-            val eyes = setOf(settings.cameraKey(LEFT), settings.cameraKey(RIGHT))
-            val free = s.cameras.filter { it.key !in eyes }
-            val now = free.map { "${it.key} ${it.label}" }
+            val plugged = s.cameras
+            val names = plugged.map { camera ->
+                val eye = (LEFT..RIGHT).firstOrNull { s.camera(it)?.key == camera.key }
+                when (eye) {
+                    null -> camera.label
+                    LEFT -> getString(R.string.face_choice_eye, camera.label, getString(R.string.camera_left))
+                    else -> getString(R.string.face_choice_eye, camera.label, getString(R.string.camera_right))
+                }
+            }
+            val now = plugged.indices.map { "${plugged[it].key} ${names[it]}" }
             if (now != listed) {
                 listed = now
-                keys = listOf(CAMERA_NONE) + free.map { it.key }
-                picker.adapter = choices(listOf(getString(R.string.camera_choice_none)) + free.map { it.label })
+                keys = listOf(CAMERA_NONE) + plugged.map { it.key }
+                picker.adapter = choices(listOf(getString(R.string.camera_choice_none)) + names)
             }
             if (picker.selectedItemPosition != chosen()) picker.setSelection(chosen())
-            val camera = free.firstOrNull { it.key == settings.cameraKey(FACE) }
+            val camera = s.camera(FACE)
             val fps = s.faceHub.fps(0)
             val text = caption(s, FACE, camera, fps)
             if (status.text.toString() != text) status.text = text

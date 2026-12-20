@@ -32,8 +32,12 @@ fun registerReceiverCompat(context: Context, receiver: BroadcastReceiver, filter
     }
 }
 
-// A USB device that can be an eye camera. [number] tells identical ones apart (0: the only one)
-class CameraDevice(val device: UsbDevice, val uvc: Boolean, val key: String, number: Int) {
+// A USB device that can be an eye camera. [number] tells identical ones apart on screen (0: the only one)
+class CameraDevice(val device: UsbDevice, val uvc: Boolean, val id: CameraId, number: Int) {
+    // Names it among the cameras plugged in now; what is saved of it is its whole [id]
+    val key: String get() = id.key
+
+
     // A UVC camera that streams over a bulk endpoint (EyeTrackVR boards): read by [UvcBulkSource]
     val bulk: Boolean = uvc && UvcBulk.streamInterface(device) != null
 
@@ -51,19 +55,29 @@ object CameraDevices {
         UsbSerialProber.getDefaultProber().probeDevice(device) != null ||
             hasInterface(device, UsbConstants.USB_CLASS_COMM, UsbConstants.USB_CLASS_CDC_DATA)
 
-    // Cameras plugged in now, in a stable order
-    fun list(context: Context): List<CameraDevice> {
+    // Cameras plugged in now, in the order they were plugged in (USB addresses only go up).
+    // [answered]: the cameras, by address, the user was already asked about USB access to
+    fun list(context: Context, answered: Set<String> = emptySet()): List<CameraDevice> {
         val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
         val found = manager.deviceList.values
             .filter { isUvc(it) || isSerial(it) }
             .sortedBy { it.deviceName }
-        val ids = found.map { "%04x:%04x:%s".format(it.vendorId, it.productId, it.productName ?: "") }
-        val seen = HashMap<String, Int>()
+        val models = found.map { "%04x:%04x:%s".format(it.vendorId, it.productId, it.productName ?: "") }
+        // Android only tells an app a serial number once it has USB access to the device
+        val serials = found.map { device ->
+            when {
+                manager.hasPermission(device) -> runCatching { device.serialNumber }.getOrNull() ?: ""
+                device.deviceName in answered -> ""
+                else -> null
+            }
+        }
+        // Addresses start over when the headset restarts
+        val boot = runCatching {
+            android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT)
+        }.getOrDefault(0)
+        val ids = cameraIds(models, serials, found.map { "$boot:${it.deviceName}" })
         return found.mapIndexed { i, device ->
-            val id = ids[i]
-            val index = (seen[id] ?: 0) + 1
-            seen[id] = index
-            CameraDevice(device, isUvc(device), "$id#$index", if (ids.count { it == id } > 1) index else 0)
+            CameraDevice(device, isUvc(device), ids[i], if (models.count { it == models[i] } > 1) ids[i].ordinal else 0)
         }
     }
 }
@@ -76,6 +90,9 @@ object UsbAccess {
     private val queue = ArrayDeque<Request>()
     private var asking: Request? = null
     private var receiver: BroadcastReceiver? = null
+
+    // Told after every answer: with access, a device's serial number can be read
+    var onAnswer: (() -> Unit)? = null
 
     // [done] hears whether this app may use [device], at once when it already may
     fun request(context: Context, device: UsbDevice, done: (Boolean) -> Unit) {
@@ -125,6 +142,7 @@ object UsbAccess {
         val granted = runCatching { manager.hasPermission(request.device) }.getOrDefault(false)
         Log.i(TAG, "USB access to ${request.device.deviceName}: ${if (granted) "granted" else "refused"}")
         request.done(granted)
+        onAnswer?.invoke()
         next(context)
     }
 

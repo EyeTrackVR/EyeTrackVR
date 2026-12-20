@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.abs
 
-const val NEXT_MODEL = "NEXT_ETVR_121126.onnx"
+const val NEXT_MODEL = "NEXT_ETVR_121926.onnx"
 const val NEXT_OUTPUTS = 12
 
 // The outputs the exports give the other way up: the gaze Y of the pair and of each eye

@@ -21,8 +21,8 @@
     <string name="mode_standalone_desc">This headset tracks your eyes for VRChat on it. No PC.</string>
 
     <string name="cameras_title">Connect your cameras</string>
-    <string name="cameras_intro_stream">Plug your cameras into this headset and choose the camera of each eye. One camera is enough: leave the other eye without one.</string>
-    <string name="cameras_intro_track">Plug your cameras into this headset and choose the camera of each eye, eyebrows at the top. One camera is enough: leave the other eye without one.</string>
+    <string name="cameras_intro_stream">Plug your cameras into this headset and choose the camera of each eye. One camera is enough: leave the other eye without one. A face camera is chosen in the next step.</string>
+    <string name="cameras_intro_track">Plug your cameras into this headset and choose the camera of each eye, eyebrows at the top. One camera is enough: leave the other eye without one. A face camera is chosen in the next step.</string>
     <string name="camera_left">Left eye</string>
     <string name="camera_right">Right eye</string>
     <string name="camera_none">No camera</string>
@@ -34,7 +34,8 @@
     <string name="rotate">Rotate</string>
 
     <string name="face_title">Face camera</string>
-    <string name="face_intro">Optional: choose a face camera. The headset serves it as an MJPEG stream for face tracking on your PC.</string>
+    <string name="face_intro">Optional: choose a face camera. The headset serves it as an MJPEG stream for face tracking on your PC. A camera chosen here is taken from the eye that had it.</string>
+    <string name="face_choice_eye">%1$s (%2$s)</string>
     <string name="face_url">Stream: http://%1$s:%2$d/</string>
 
     <string name="pc_title">Your PC</string>

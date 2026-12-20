@@ -34,10 +34,21 @@ class Settings(context: Context) {
         get() = prefs.getString("pc_name", "") ?: ""
         set(value) = prefs.edit().putString("pc_name", value).apply()
 
-    // The camera of an eye or of [FACE]: its key, [CAMERA_NONE], or empty to take whichever is free (an eye) or none (the face)
-    fun cameraKey(slot: Int): String = prefs.getString("camera_${SLOT_NAMES[slot]}", "") ?: ""
+    // The camera of an eye or of [FACE]. Its key is [CAMERA_NONE], or empty to take whichever is free (an eye) or none (the face)
+    fun camera(slot: Int): SavedCamera {
+        val name = "camera_${SLOT_NAMES[slot]}"
+        fun text(key: String) = prefs.getString(key, "") ?: ""
+        return SavedCamera(text(name), text("${name}_serial"), text("${name}_port"))
+    }
 
-    fun setCameraKey(slot: Int, key: String) = prefs.edit().putString("camera_${SLOT_NAMES[slot]}", key).apply()
+    fun setCamera(slot: Int, camera: SavedCamera) {
+        val name = "camera_${SLOT_NAMES[slot]}"
+        prefs.edit()
+            .putString(name, camera.key)
+            .putString("${name}_serial", camera.serial)
+            .putString("${name}_port", camera.port)
+            .apply()
+    }
 
     fun rotation(side: Int): Int = prefs.getInt("rotation_${SIDE_NAMES[side]}", 0)
 
