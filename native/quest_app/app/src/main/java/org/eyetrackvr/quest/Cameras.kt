@@ -158,6 +158,13 @@ abstract class CameraSource(protected val onFrame: (Frame) -> Unit) {
     @Volatile var status: String? = null
         private set
 
+    /** Access was granted: from here on, no pictures means the camera is stuck. */
+    @Volatile var accessGranted = false
+        protected set
+
+    /** Reopens itself when it falls silent, so the service's watchdog leaves it alone. */
+    open val selfHealing: Boolean get() = false
+
     protected fun step(text: String) {
         if (text == status) return
         status = text
@@ -182,6 +189,7 @@ class UvcSource(private val context: Context, private val camera: CameraDevice, 
         step("Asking for USB access…")
         UsbAccess.request(context, camera.device) { granted ->
             if (running) {
+                accessGranted = granted
                 if (granted) open() else error = "USB permission denied"
             }
         }
@@ -276,6 +284,7 @@ class SerialSource(private val context: Context, private val camera: CameraDevic
         step("Asking for USB access…")
         UsbAccess.request(context, camera.device) { granted ->
             if (running) {
+                accessGranted = granted
                 if (granted) {
                     open(context.getSystemService(Context.USB_SERVICE) as UsbManager)
                 } else {

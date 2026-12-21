@@ -123,6 +123,9 @@ class StreamServer(
             val client = try {
                 s.accept()
             } catch (e: Exception) {
+                // A failed socket: the service starts a new one.
+                runCatching { s.close() }
+                if (server === s) server = null
                 return
             }
             Thread({ serve(client) }, "EtvrStreamClient").start()

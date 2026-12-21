@@ -36,7 +36,7 @@
     <string name="face_title">Face camera</string>
     <string name="face_intro">Optional: choose a face camera. The headset serves it as an MJPEG stream for face tracking on your PC. A camera chosen here is taken from the eye that had it.</string>
     <string name="face_choice_eye">%1$s (%2$s)</string>
-    <string name="face_url">Stream: http://%1$s:%2$d/</string>
+    <string name="face_url">Stream: http://%1$s.local:%3$d/ (or http://%2$s:%3$d/)</string>
 
     <string name="pc_title">Your PC</string>
     <string name="pc_intro">Open EyeTrackVR on your PC, on the same Wi-Fi as this headset. Then choose your PC here.</string>

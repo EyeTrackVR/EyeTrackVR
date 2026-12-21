@@ -108,6 +108,8 @@ class UvcBulkSource(private val context: Context, private val camera: CameraDevi
     CameraSource(onFrame) {
     @Volatile private var running = false
 
+    override val selfHealing: Boolean get() = true
+
     override fun start() {
         running = true
         step("Asking for USB access…")

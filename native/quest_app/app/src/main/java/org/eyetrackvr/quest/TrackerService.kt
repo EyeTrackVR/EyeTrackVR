@@ -8,6 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
@@ -53,6 +58,12 @@ class TrackerService : Service() {
     private val answered = HashSet<String>()
     private lateinit var usbWatcher: UsbWatcher
     private var wifiLock: WifiManager.WifiLock? = null
+    private var wifiAwakeLock: WifiManager.WifiLock? = null
+    private val mdns = MdnsResponder()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // The camera watchdog: when each slot's source started, and how long it may stay silent.
+    private val startedNs = LongArray(3)
+    private val quietLimitMs = LongArray(3) { QUIET_MS }
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val refreshLater = Runnable { if (instance === this) refresh() }
@@ -75,6 +86,11 @@ class TrackerService : Service() {
 
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "etvr:wifi").apply { acquire() }
+        // Low latency only holds while the display is on: this one keeps Wi-Fi up with the headset off.
+        @Suppress("DEPRECATION")
+        wifiAwakeLock = runCatching {
+            wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "etvr:wifi-awake").apply { acquire() }
+        }.getOrNull()
         // Without this Android drops the broadcast probes PCs send
         multicastLock = wifi.createMulticastLock("etvr:probe").apply { acquire() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -84,8 +100,68 @@ class TrackerService : Service() {
         usbWatcher.start()
         UsbAccess.onAnswer = { refreshSoon() }
         link.start()
+        mdns.start()
+        watchNetwork()
         instance = this
         refresh()
+        main.postDelayed(watchdog, WATCH_MS)
+    }
+
+    /** Back on Wi-Fi (headset put back on, a new address): announce the name and check the servers. */
+    private fun watchNetwork() {
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val changed = Runnable {
+            mdns.restart()
+            syncServers()
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private fun later() {
+                main.removeCallbacks(changed)
+                main.postDelayed(changed, 500)
+            }
+
+            override fun onAvailable(network: Network) = later()
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = later()
+            override fun onLost(network: Network) = later()
+        }
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        runCatching { connectivity.registerNetworkCallback(request, callback) }
+            .onSuccess { networkCallback = callback }
+            .onFailure { Log.w(TAG, "Cannot watch the network", it) }
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            syncServers()
+            watchCameras()
+            main.postDelayed(this, WATCH_MS)
+        }
+    }
+
+    /**
+     * Restarts a camera that has gone silent (the headset slept, the camera
+     * stalled), waiting longer after each try. Not one still waiting for USB
+     * access, nor one that reopens itself.
+     */
+    private fun watchCameras() {
+        var restarted = false
+        val now = System.nanoTime()
+        for (slot in 0..FACE) {
+            val source = sources[slot] ?: continue
+            if (source.selfHealing || !source.accessGranted) continue
+            val frame = if (slot == FACE) faceHub.latest(0) else hub.latest(slot)
+            val quietMs = (now - maxOf(startedNs[slot], frame?.timeNs ?: Long.MIN_VALUE)) / 1_000_000
+            if (frame != null && quietMs < 1000) {
+                quietLimitMs[slot] = QUIET_MS
+                continue
+            }
+            if (quietMs < quietLimitMs[slot]) continue
+            Log.i(TAG, "Camera ${SLOT_LABELS[slot]} silent for $quietMs ms: restarting it")
+            quietLimitMs[slot] = minOf(quietLimitMs[slot] * 2, MAX_QUIET_MS)
+            stopSource(slot)
+            restarted = true
+        }
+        if (restarted) refresh()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -100,8 +176,13 @@ class TrackerService : Service() {
         for (slot in 0..FACE) stopSource(slot)
         stream.stop()
         mjpeg.stop()
+        mdns.stop()
+        networkCallback?.let {
+            runCatching { (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) }
+        }
         link.stop()
         runCatching { wifiLock?.release() }
+        runCatching { wifiAwakeLock?.release() }
         runCatching { multicastLock?.release() }
         runCatching { wakeLock?.release() }
         super.onDestroy()
@@ -145,19 +226,9 @@ class TrackerService : Service() {
             sourceIds[slot] = ids[slot]
             startSource(slot, camera)
         }
-        // The face stream does not depend on where the eyes are tracked.
-        if (sources[FACE] != null) {
-            runCatching { mjpeg.start() }.onFailure { Log.w(TAG, "Cannot serve the face camera", it) }
-        } else {
-            mjpeg.stop()
-        }
+        syncServers()
 
         val mode = settings.mode
-        if (mode == Mode.STREAM) {
-            runCatching { stream.start() }.onFailure { Log.w(TAG, "Cannot serve the camera stream", it) }
-        } else {
-            stream.stop()
-        }
         val config = if (Mode.tracks(mode)) mode else ""
         if (config != pipelineConfig) {
             pipelineConfig = config
@@ -196,6 +267,21 @@ class TrackerService : Service() {
         main.post(refreshLater)
     }
 
+    /** Starts (or restarts, after a failed socket) the servers the settings call for. */
+    private fun syncServers() {
+        if (settings.mode == Mode.STREAM) {
+            runCatching { stream.start() }.onFailure { Log.w(TAG, "Cannot serve the camera stream", it) }
+        } else {
+            stream.stop()
+        }
+        // The face stream does not depend on where the eyes are tracked.
+        if (sources[FACE] != null) {
+            runCatching { mjpeg.start() }.onFailure { Log.w(TAG, "Cannot serve the face camera", it) }
+        } else {
+            mjpeg.stop()
+        }
+    }
+
     private fun startSource(slot: Int, camera: CameraDevice) {
         val onFrame = { frame: Frame -> if (slot == FACE) faceHub.put(0, frame) else hub.put(slot, frame) }
         val source = when {
@@ -204,6 +290,7 @@ class TrackerService : Service() {
             else -> SerialSource(this, camera, onFrame)
         }
         sources[slot] = source
+        startedNs[slot] = System.nanoTime()
         try {
             source.start()
         } catch (e: Exception) {
@@ -349,6 +436,10 @@ class TrackerService : Service() {
 
     companion object {
         private const val CHANNEL = "tracking"
+        private const val WATCH_MS = 2000L
+        private const val QUIET_MS = 5000L // first restart after this long without a picture
+        private const val MAX_QUIET_MS = 30_000L
+        private val SLOT_LABELS = arrayOf("left", "right", "face")
 
         @Volatile var instance: TrackerService? = null
             private set

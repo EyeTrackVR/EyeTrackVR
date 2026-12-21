@@ -467,10 +467,10 @@ class MainActivity : Activity() {
         // Looked up every few seconds, not on every tick.
         val now = System.currentTimeMillis()
         if (now - addressMs > 3000) {
-            address = MjpegServer.localAddress()
+            address = MjpegServer.localIpv4()?.hostAddress
             addressMs = now
         }
-        return getString(R.string.face_url, address ?: "<headset IP>", MJPEG_PORT)
+        return getString(R.string.face_url, MDNS_HOST, address ?: "<headset IP>", MJPEG_PORT)
     }
 
     private fun showFace() {
