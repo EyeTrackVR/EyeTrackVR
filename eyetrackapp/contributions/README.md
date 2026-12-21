@@ -104,3 +104,11 @@ receipts live in issue_home() (EyeTrackVR/issue-reports), never in Your contribu
 Encryption, verification and upload reuse the dataset path. A failed send keeps the exact
 ciphertext and a retry of the unchanged report resumes it; an edited report replaces it.
 Maintainers pull reports with `etvr-dataset sync --kind issue --pending` (quarantine/issue/).
+
+
+Linux verification hang (2026-12-20): the helper read the token with pywebview's evaluate_js,
+which wraps the script in eval(). The challenge page's CSP has no 'unsafe-eval', so on Qt
+WebEngine every read failed silently and the window sat on a completed challenge until the
+five-minute timeout (WebView2 runs scripts through DevTools, which is exempt). The helper now
+uses run_js, which runs the script as is. Checked on Qt (PySide6 6.12) and WebView2 against a
+local page carrying the Worker's CSP; a real Turnstile pass on Linux is still to be confirmed.

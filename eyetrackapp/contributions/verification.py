@@ -140,7 +140,8 @@ def run_helper(service, port, nonce):
                 if url != expected:
                     window.destroy()
                     return
-                token = window.evaluate_js("document.getElementById('token')?.value || ''")
+                # run_js, not evaluate_js: that one wraps the script in eval(), which the page's CSP blocks on Qt
+                token = window.run_js("document.getElementById('token')?.value || ''")
                 if isinstance(token, str) and 0 < len(token) <= 2048:
                     with socket.create_connection(("127.0.0.1", int(port)), timeout=3) as connection:
                         connection.sendall((json.dumps({"nonce": nonce, "token": token}) + "\n").encode())

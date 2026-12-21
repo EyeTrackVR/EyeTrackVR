@@ -358,6 +358,52 @@ def test_embedded_helper_disables_external_navigation(monkeypatch):
     assert not captured.get("js_api")
 
 
+def test_embedded_helper_reads_the_token_without_eval(monkeypatch):
+    # The challenge page's CSP forbids eval(), which pywebview's evaluate_js needs: on Qt it never returned the token
+    import socket
+    import webview
+
+    class Event:
+        def __init__(self):
+            self.callbacks = []
+
+        def __iadd__(self, callback):
+            self.callbacks.append(callback)
+            return self
+
+    class Window:
+        events = type("Events", (), {"closed": Event(), "shown": Event()})()
+        destroyed = False
+
+        def get_current_url(self):
+            return "https://verify.example/challenge?embedded=1"
+
+        def evaluate_js(self, script):
+            for callback in self.events.closed.callbacks:
+                callback()
+            raise RuntimeError("EvalError: blocked by Content Security Policy")
+
+        def run_js(self, script):
+            return "turnstile-token"
+
+        def destroy(self):
+            self.destroyed = True
+
+    window = Window()
+    monkeypatch.setattr(webview, "create_window", lambda *a, **kw: window)
+    monkeypatch.setattr(webview, "start", lambda collect, **kw: collect())
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5)
+        verification.run_helper("https://verify.example", str(listener.getsockname()[1]), "test-only-nonce")
+        connection, _ = listener.accept()
+        with connection:
+            reply = json.loads(connection.makefile().readline())
+    assert reply == {"nonce": "test-only-nonce", "token": "turnstile-token"}
+    assert window.destroyed
+
+
 @pytest.mark.parametrize(
     "code, expected",
     [
