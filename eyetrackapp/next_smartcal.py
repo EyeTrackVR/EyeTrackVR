@@ -20,6 +20,7 @@ from calibration_state import (
 )
 from eye import EyeId
 from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode_from_settings
+from next_model import model_gaze_range_deg
 from next_refinement import GAZE_MIN_LID, capture_windows, fit_gaze_refinement, frames_between, invert_mapping
 from utils.async_call import Async
 from gaze_capture import GazeTrace, open_lid
@@ -154,6 +155,15 @@ def smartcal_tangents_to_gaze(tan_x: float, tan_y: float, settings):
 def smartcal_gaze_to_tangents(x: float, y: float, settings):
     pitch = ("gui_gaze_pitch_up_deg", 15.0) if y >= 0.0 else ("gui_gaze_pitch_down_deg", 40.0)
     return x * _gaze_limit_tan(settings, "gui_gaze_yaw_max_deg", 40.0), y * _gaze_limit_tan(settings, *pitch)
+
+
+def _model_range_tan(settings) -> tuple:
+    return tuple(math.tan(math.radians(deg)) for deg in model_gaze_range_deg(settings))
+
+
+def model_gaze_to_tangents(x: float, y: float, settings):
+    yaw, up, down = _model_range_tan(settings)
+    return x * yaw, y * (up if y >= 0.0 else down)
 
 
 NEXT_SMARTCAL_CAPTURE_WINDOW_S = 0.45
@@ -525,7 +535,7 @@ def _solve_angle_fit(medians: dict, tangents, layout, hinge_y=None, saturation=(
 def current_gaze_tangents(ep, raw_x: float, raw_y: float, settings):
     w, b = getattr(ep, "_next_smartcal_w", None), getattr(ep, "_next_smartcal_b", None)
     if w is None or b is None:
-        return smartcal_gaze_to_tangents(raw_x, raw_y, settings)
+        return model_gaze_to_tangents(raw_x, raw_y, settings)
     warp = getattr(ep, "_next_smartcal_warp", None)
     if warp == SMARTCAL_SPACE_ANGLE:
         return next_smartcal_apply(w, b, warp, raw_x, raw_y)
@@ -648,14 +658,9 @@ _SMARTCAL_BASIC_MAX_HELDOUT_DEG = 15.0
 _SMARTCAL_BASIC_MIN_SCALE = 0.25
 _SMARTCAL_BASIC_BACKOFF_STEPS = 12
 _SMARTCAL_MIN_SIDE_DOTS = 2
-
-
-def _basic_limits(settings) -> tuple:
-    return (
-        _gaze_limit_tan(settings, "gui_gaze_yaw_max_deg", 40.0),
-        _gaze_limit_tan(settings, "gui_gaze_pitch_up_deg", 15.0),
-        _gaze_limit_tan(settings, "gui_gaze_pitch_down_deg", 40.0),
-    )
+# How far the scales for up and down may differ: a larger one also enlarges the jitter on that side
+_SMARTCAL_BASIC_MAX_SIDE_RATIO = 2.0
+_BASIC_FIXED, _BASIC_SCALED, _BASIC_SPLIT = 0, 1, 2
 
 
 def _basic_weights(dots, layout) -> np.ndarray:
@@ -683,6 +688,17 @@ def _basic_axis(u, t, wts, centre, scaled, scale: bool, max_scale: float, max_bi
     return s, min(max_bias, max(-max_bias, b))
 
 
+def _basic_split_axis(u, t, wts, max_scale: float, max_bias: float) -> tuple:
+    # Up and down each get a scale, on one shared offset
+    parts = np.column_stack([np.maximum(u, 0.0), np.minimum(u, 0.0)])
+    root = np.sqrt(wts)[:, None]
+    scales = np.linalg.lstsq(np.column_stack([parts, np.ones(len(u))]) * root, t * root[:, 0], rcond=None)[0][:2]
+    scales = np.clip(scales, _SMARTCAL_BASIC_MIN_SCALE, max_scale)
+    scales = np.minimum(scales, _SMARTCAL_BASIC_MAX_SIDE_RATIO * scales.min())
+    b = float(np.average(t - parts @ scales, weights=wts))
+    return (float(scales[0]), float(scales[1])), min(max_bias, max(-max_bias, b))
+
+
 def _basic_sides(dots, layout) -> tuple:
     return (
         sum(layout[d][1] > 0.0 for d in dots) >= _SMARTCAL_MIN_SIDE_DOTS,
@@ -691,8 +707,8 @@ def _basic_sides(dots, layout) -> tuple:
 
 
 def _basic_vertical_scales(params) -> tuple:
-    _, _, sy, _, (up, down) = params
-    return (sy if up else 1.0), (sy if down else 1.0)
+    _, _, (s_up, s_down), _, (up, down) = params
+    return (s_up if up else 1.0), (s_down if down else 1.0)
 
 
 def _basic_solve(U, T, dots, layout, mode, limits) -> tuple:
@@ -707,12 +723,16 @@ def _basic_solve(U, T, dots, layout, mode, limits) -> tuple:
     max_bias = _SMARTCAL_MAX_BIAS * _SMARTCAL_ANGLE_REF
     for _ in range(_SMARTCAL_BASIC_BACKOFF_STEPS):
         sx, bx = _basic_axis(U[:, 0], T[:, 0], wts, centre, everywhere, mode[0], max_sx, max_bias)
-        sy, by = _basic_axis(U[:, 1], T[:, 1], wts, centre, on_side, mode[1], max_sy, max_bias)
+        if mode[1] == _BASIC_SPLIT and all(sides):
+            sy, by = _basic_split_axis(U[:, 1], T[:, 1], wts, max_sy, max_bias)
+        else:
+            s, by = _basic_axis(U[:, 1], T[:, 1], wts, centre, on_side, mode[1], max_sy, max_bias)
+            sy = s, s
         params = sx, bx, sy, by, sides
         if next_smartcal_transform_is_sane(*_basic_transform(params, limits), SMARTCAL_SPACE_ANGLE):
             break
-        if max(sx, sy) > 1.0:
-            max_sx, max_sy = min(max_sx, 0.9 * sx), min(max_sy, 0.9 * sy)
+        if max(sx, *sy) > 1.0:
+            max_sx, max_sy = min(max_sx, 0.9 * sx), min(max_sy, 0.9 * max(sy))
         else:
             max_bias *= 0.8
     return params
@@ -740,12 +760,21 @@ def _basic_loo(U, T, dots, layout, limits, mode=None) -> np.ndarray:
 
 
 def _basic_choose(U, T, dots, layout, limits) -> tuple:
-    def median_error(mode):
-        errors = np.abs(_basic_loo(U, T, dots, layout, limits, mode))
-        return [float(np.median(e[np.isfinite(e)])) if np.isfinite(e).any() else math.inf for e in errors.T]
+    def errors(mode):
+        found = np.abs(_basic_loo(U, T, dots, layout, limits, mode))
+        return [e[np.isfinite(e)] for e in found.T]
 
-    off, scaled = median_error((False, False)), median_error((True, True))
-    return tuple(bool(scaled[a] < _SMARTCAL_BASIC_SCALE_MARGIN * off[a]) for a in (0, 1))
+    def score(e, average=np.median):
+        return float(average(e)) if e.size else math.inf
+
+    fixed, scaled = errors((_BASIC_FIXED,) * 2), errors((_BASIC_SCALED,) * 2)
+    x, y = (int(score(scaled[a]) < _SMARTCAL_BASIC_SCALE_MARGIN * score(fixed[a])) for a in (0, 1))
+    if all(_basic_sides(dots, layout)):
+        # By the mean: a side that reads short is a minority of the dots, which a median does not see
+        single = score((fixed, scaled)[y][1], np.mean)
+        if score(errors((x, _BASIC_SPLIT))[1], np.mean) < _SMARTCAL_BASIC_SCALE_MARGIN * single:
+            y = _BASIC_SPLIT
+    return x, y
 
 
 def _basic_drop_outliers(U, T, dots, layout, limits) -> tuple:
@@ -798,8 +827,8 @@ def _fit_basic(medians: dict, tangents, layout, settings, result) -> tuple | Non
     if len(dots) < _SMARTCAL_BASIC_MIN_DOTS:
         result.reason = "too_few_dots"
         return None
-    limits = _basic_limits(settings)
-    U = np.asarray([smartcal_gaze_to_tangents(*medians[d], settings) for d in dots], dtype=np.float64)
+    limits = _model_range_tan(settings)
+    U = np.asarray([model_gaze_to_tangents(*medians[d], settings) for d in dots], dtype=np.float64)
     T = np.asarray([tangents[d] for d in dots], dtype=np.float64)
     keep, dropped = _basic_drop_outliers(U, T, dots, layout, limits)
     dots = [dots[i] for i in keep]
@@ -823,7 +852,7 @@ def _fit_basic(medians: dict, tangents, layout, settings, result) -> tuple | Non
         params[0],
         "" if mode[0] else " fixed",
         *_basic_vertical_scales(params),
-        "" if mode[1] else " fixed",
+        ("" if mode[1] == _BASIC_SPLIT else " together") if mode[1] else " fixed",
         math.degrees(math.atan(params[1])),
         math.degrees(math.atan(params[3])),
         result.heldout_mean,
@@ -1372,6 +1401,7 @@ def save_recording(traces: dict, layout, gaze_range, settings, events: list, res
             "up": float(getattr(settings, "gui_gaze_pitch_up_deg", 15.0)),
             "down": float(getattr(settings, "gui_gaze_pitch_down_deg", 40.0)),
         },
+        "model_range": dict(zip(("yaw", "up", "down"), model_gaze_range_deg(settings))),
         "capture_window_s": NEXT_SMARTCAL_CAPTURE_WINDOW_S,
         "events": [[round(at - started, 4), kind, dot] for at, kind, dot in events],
         "eyes": {

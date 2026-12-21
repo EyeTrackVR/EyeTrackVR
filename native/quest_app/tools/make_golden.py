@@ -22,7 +22,7 @@ from next_smooth import Smoother  # noqa: E402
 from pythonosc.osc_message_builder import OscMessageBuilder  # noqa: E402
 
 OUT = ROOT / "native/quest_app/app/src/test/resources/golden.json"
-MODEL = "NEXT_ETVR_121926.onnx"
+MODEL = "NEXT_ETVR_122126.onnx"
 SETTINGS = SimpleNamespace(
     gui_NEXT_gaze_mode="fused",
     gui_NEXT_calib_lids_brows=True,
@@ -65,6 +65,18 @@ def camera(gain=(1.0, 1.0), roll=0.0, offset=(0.0, 0.0)):
     def model(tx, ty):
         x, y = sc.smartcal_tangents_to_gaze(tx, ty, SETTINGS)
         x, y = gain[0] * x, gain[1] * y
+        c, s = math.cos(roll), math.sin(roll)
+        return c * x - s * y + offset[0], s * x + c * y + offset[1]
+
+    return model
+
+
+def off_centre(yaw, up, down, roll, offset):
+    # Too far off zero for the full fit, so the basic one runs, here with up and down on scales of their own
+    top_yaw, top_up, top_down = sc._model_range_tan(SETTINGS)
+
+    def model(tx, ty):
+        x, y = yaw * tx / top_yaw, up * ty / top_up if ty >= 0 else down * ty / top_down
         c, s = math.cos(roll), math.sin(roll)
         return c * x - s * y + offset[0], s * x + c * y + offset[1]
 
@@ -212,6 +224,13 @@ def smartcal_cases():
             current=clean if i % 5 == 0 else None,
             unrested=[int(d) for d in rng.choice(18, int(rng.integers(0, 4)), replace=False)],
         )
+    for name, camera_args, noise in (
+        ("basic, down reads short", (0.46, 0.99, 0.62, 0.17, (-0.66, 0.02)), 0.05),
+        ("basic, one side at the ratio", (0.76, 1.01, 0.48, -0.28, (0.63, 0.09)), 0.0),
+        ("basic, up reads short", (0.8, 0.55, 0.95, 0.05, (-0.64, 0.03)), 0.01),
+        ("basic, tilted", (0.86, 0.63, 0.63, -0.04, (0.29, -0.67)), 0.0),
+    ):
+        add(name, samples_for(off_centre(*camera_args), rng, noise=noise))
     return cases, clean, replaced
 
 
@@ -650,7 +669,7 @@ def resize_cases():
 def pass_case():
     raw = [round(0.05 * i - 0.2, 4) for i in range(12)]
     builder = OscMessageBuilder(quest_link.PASS_ADDRESS)
-    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_121926.onnx", "s")]:
+    for value, kind in [(4242, "i"), (1, "i"), (37, "i"), ("NEXT_ETVR_122126.onnx", "s")]:
         builder.add_arg(value, kind)
     for value in raw + [0.31, 0.42]:
         builder.add_arg(value, "f")

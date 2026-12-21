@@ -220,7 +220,7 @@ class SmartCalRun(
         val unrested = unrestedDots()
         for (side in 0..1) {
             if (samples[side].values.all { it.isEmpty() }) continue
-            val (result, fit) = SmartCal.fitEye(samples[side], unrested, calibration.fit(side), range, calibration.limits)
+            val (result, fit) = SmartCal.fitEye(samples[side], unrested, calibration.fit(side), range)
             results[side] = result
             val (lid, brow) = SmartCal.fitNeutrals(samples[side])
             calibration.save(side, fit, lid, brow)
@@ -237,7 +237,7 @@ class SmartCalRun(
         val began = System.nanoTime()
         try {
             val sources = (0..1).mapNotNull { calibration.fit(it) }
-            val targets = GazeRefine.targets(dotPasses, SmartCal.dotTangents(range), sources, calibration.limits)
+            val targets = GazeRefine.targets(dotPasses, SmartCal.dotTangents(range), sources)
             val featDim = dotPasses.values.firstNotNullOfOrNull { it.firstOrNull() }?.let { it.feat.size / 2 } ?: 0
             val (state, reports) =
                 if (featDim > 0 && targets.isNotEmpty()) GazeRefine.fit(dotPasses, targets, NEXT_MODEL, featDim)

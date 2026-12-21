@@ -131,7 +131,9 @@ class PupilFilter:
 HMD_TYPES = ("ETVR", "BSB", "PSVR")
 HMD_ALIASES = {"TOBII": "PSVR", "PSVR/TOBII": "PSVR"}
 DEFAULT_MODEL_VARIANT = "ETVR"
-MODEL_DATES = {"ETVR": "121926", "BSB": "121926", "PSVR": "122026"}
+MODEL_DATES = {"ETVR": "122126", "BSB": "121926", "PSVR": "122026"}
+# Eye rotation (yaw, up, down degrees) the models were trained to call +-1. Not the output limits in config.py
+MODEL_GAZE_RANGE_DEG = {"ETVR": (36.0, 20.0, 40.0), "BSB": (30.5, 20.0, 40.0), "PSVR": (35.6, 20.0, 40.0)}
 MODEL_SIZES = ("LITE", "NORMAL", "LARGE", "XL")
 DEFAULT_MODEL_SIZE = "NORMAL"
 _SIZE_FILES = {
@@ -164,6 +166,11 @@ def variant_from_settings(settings) -> str:
     hmd, legacy_size = split_variant(getattr(settings, "gui_model_variant", DEFAULT_MODEL_VARIANT))
     size = str(getattr(settings, "gui_model_size", "") or legacy_size).upper()
     return compose_variant(hmd, size)
+
+
+def model_gaze_range_deg(settings) -> tuple:
+    hmd, _ = split_variant(getattr(settings, "gui_model_variant", DEFAULT_MODEL_VARIANT))
+    return MODEL_GAZE_RANGE_DEG[hmd]
 
 
 def model_file_for_variant(variant: str) -> str:

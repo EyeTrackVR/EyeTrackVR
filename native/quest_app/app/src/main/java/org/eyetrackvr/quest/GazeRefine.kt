@@ -308,7 +308,7 @@ object GazeRefine {
     }
 
     fun targets(
-        dotFrames: Map<Int, List<Record>>, tangents: List<DoubleArray>, sources: List<SmartCal.Fit>, limits: SmartCal.Limits,
+        dotFrames: Map<Int, List<Record>>, tangents: List<DoubleArray>, sources: List<SmartCal.Fit>,
     ): Map<Int, DoubleArray> {
         val targets = LinkedHashMap<Int, DoubleArray>()
         if (sources.isEmpty()) return targets
@@ -318,7 +318,7 @@ object GazeRefine {
             if (open.isEmpty()) continue
             val start = doubleArrayOf(SmartCal.median(open.map { it.vec[6] }), SmartCal.median(open.map { it.vec[7] }))
             val found = sources.mapNotNull { fit ->
-                invertMapping({ x, y -> SmartCal.currentGazeTangents(fit, x, y, limits) }, tangents[dot], start)
+                invertMapping({ x, y -> SmartCal.currentGazeTangents(fit, x, y) }, tangents[dot], start)
             }
             if (found.isNotEmpty()) targets[dot] = doubleArrayOf(found.sumOf { it[0] } / found.size, found.sumOf { it[1] } / found.size)
         }

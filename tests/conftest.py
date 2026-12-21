@@ -10,6 +10,7 @@ from config import (
     EyeTrackCameraConfig,
     EyeTrackSettingsConfig,
 )
+from next_model import MODEL_GAZE_RANGE_DEG
 from utils import logging_utils, user_data
 
 
@@ -40,6 +41,13 @@ def scratch_dirs(_scratch_root):
         return folder
 
     return make
+
+
+@pytest.fixture
+def model_range_is_output_range(monkeypatch):
+    # Raw gaze reads as output gaze unchanged, for tests that are not about the scale between the two
+    for hmd in MODEL_GAZE_RANGE_DEG:
+        monkeypatch.setitem(MODEL_GAZE_RANGE_DEG, hmd, (40.0, 15.0, 40.0))
 
 
 @pytest.fixture(autouse=True)

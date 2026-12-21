@@ -17,6 +17,9 @@ from tests import interactive_overlay
 from tests.test_next_smartcal import GAZE_RANGE_LINE
 from utils.overlay_launch import CMD_DOT, OverlaySession
 
+
+pytestmark = pytest.mark.usefixtures("model_range_is_output_range")
+
 SETTINGS = SimpleNamespace(
     gui_gaze_yaw_max_deg=40.0,
     gui_gaze_pitch_up_deg=15.0,

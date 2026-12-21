@@ -19,6 +19,9 @@ from tests.osc_helpers import eye_msg
 from utils.calibration_elipse import CalibrationEllipse
 
 
+pytestmark = pytest.mark.usefixtures("model_range_is_output_range")
+
+
 class _HalvingFilter:
     # Stands in for the One-Euro filter: obviously different from its input
 

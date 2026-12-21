@@ -62,6 +62,10 @@ object SmartCal {
     private const val BASIC_MIN_SCALE = 0.25
     private const val BASIC_BACKOFF_STEPS = 12
     private const val MIN_SIDE_DOTS = 2
+    private const val BASIC_MAX_SIDE_RATIO = 2.0
+    private const val FIXED = 0
+    private const val SCALED = 1
+    private const val SPLIT = 2
 
     private fun d(vararg v: Double) = v
 
@@ -72,6 +76,9 @@ object SmartCal {
 
         private fun limitTan(deg: Double) = tan(Math.toRadians(min(89.0, max(1.0, deg))))
     }
+
+    // Eye rotation the ETVR model was trained to call +-1. Limits() is what the output calls +-1.
+    val MODEL_RANGE = Limits(36.0, 20.0, 40.0)
 
     class Fit(val w: DoubleArray, val b: DoubleArray)
 
@@ -337,8 +344,8 @@ object SmartCal {
         return Fit(w, d(solX[2], solY[2]))
     }
 
-    fun currentGazeTangents(current: Fit?, rawX: Double, rawY: Double, limits: Limits): DoubleArray =
-        if (current == null) gazeToTangents(rawX, rawY, limits) else apply(current.w, current.b, rawX, rawY)
+    fun currentGazeTangents(current: Fit?, rawX: Double, rawY: Double): DoubleArray =
+        if (current == null) gazeToTangents(rawX, rawY, MODEL_RANGE) else apply(current.w, current.b, rawX, rawY)
 
     private fun heldoutErrorsDeg(
         medians: Map<Int, DoubleArray>,
@@ -492,9 +499,12 @@ object SmartCal {
         return Pair(Fit(c.w, c.b), medians)
     }
 
-    private class Basic(val sx: Double, val bx: Double, val sy: Double, val by: Double, val up: Boolean, val down: Boolean) {
-        val scaleUp get() = if (up) sy else 1.0
-        val scaleDown get() = if (down) sy else 1.0
+    private class Basic(
+        val sx: Double, val bx: Double, val sUp: Double, val sDown: Double, val by: Double,
+        val up: Boolean, val down: Boolean,
+    ) {
+        val scaleUp get() = if (up) sUp else 1.0
+        val scaleDown get() = if (down) sDown else 1.0
     }
 
     private fun basicWeights(dots: List<Int>, layout: List<DoubleArray>): DoubleArray {
@@ -541,12 +551,46 @@ object SmartCal {
         return d(s, min(maxBias, max(-maxBias, b)))
     }
 
+    // Up and down each get a scale, on one shared offset: {up, down, offset}
+    private fun basicSplitAxis(u: DoubleArray, t: DoubleArray, wts: DoubleArray, maxScale: Double, maxBias: Double): DoubleArray {
+        val up = DoubleArray(u.size) { max(u[it], 0.0) }
+        val down = DoubleArray(u.size) { min(u[it], 0.0) }
+        val mu = average(up, wts)
+        val md = average(down, wts)
+        val mt = average(t, wts)
+        var uu = 0.0
+        var dd = 0.0
+        var ud = 0.0
+        var ut = 0.0
+        var dt = 0.0
+        for (i in u.indices) {
+            val a = up[i] - mu
+            val c = down[i] - md
+            uu += wts[i] * a * a
+            dd += wts[i] * c * c
+            ud += wts[i] * a * c
+            ut += wts[i] * a * (t[i] - mt)
+            dt += wts[i] * c * (t[i] - mt)
+        }
+        val det = uu * dd - ud * ud
+        // One side without any spread: the scale the desktop's least-norm solve gives it is 0, clipped up
+        var su = if (det > 1e-12) (ut * dd - dt * ud) / det else if (uu > 1e-12) ut / uu else 0.0
+        var sd = if (det > 1e-12) (dt * uu - ut * ud) / det else if (dd > 1e-12) dt / dd else 0.0
+        su = min(maxScale, max(BASIC_MIN_SCALE, su))
+        sd = min(maxScale, max(BASIC_MIN_SCALE, sd))
+        val limit = BASIC_MAX_SIDE_RATIO * min(su, sd)
+        su = min(su, limit)
+        sd = min(sd, limit)
+        val b = average(DoubleArray(u.size) { t[it] - su * up[it] - sd * down[it] }, wts)
+        return d(su, sd, min(maxBias, max(-maxBias, b)))
+    }
+
     private fun basicTransform(p: Basic, limits: Limits): Fit =
         Fit(d(p.sx * limits.yaw, 0.0, 0.0, p.scaleDown * limits.down, 0.0, p.scaleUp * limits.up), d(p.bx, p.by))
 
     private fun basicSolve(
         u: List<DoubleArray>, t: List<DoubleArray>, dots: List<Int>, layout: List<DoubleArray>,
-        mode: BooleanArray, limits: Limits,
+        mode: IntArray, limits: Limits,
     ): Basic {
         val wts = basicWeights(dots, layout)
         val centres = centreDots(layout)
@@ -565,11 +609,14 @@ object SmartCal {
         val ty = DoubleArray(dots.size) { t[it][1] }
         lateinit var params: Basic
         for (step in 0 until BASIC_BACKOFF_STEPS) {
-            val (sx, bx) = basicAxis(ux, tx, wts, centre, everywhere, mode[0], maxSx, maxBias)
-            val (sy, by) = basicAxis(uy, ty, wts, centre, onSide, mode[1], maxSy, maxBias)
-            params = Basic(sx, bx, sy, by, up, down)
+            val (sx, bx) = basicAxis(ux, tx, wts, centre, everywhere, mode[0] != FIXED, maxSx, maxBias)
+            val (sUp, sDown, by) =
+                if (mode[1] == SPLIT && up && down) basicSplitAxis(uy, ty, wts, maxSy, maxBias)
+                else basicAxis(uy, ty, wts, centre, onSide, mode[1] != FIXED, maxSy, maxBias).let { d(it[0], it[0], it[1]) }
+            params = Basic(sx, bx, sUp, sDown, by, up, down)
             val fit = basicTransform(params, limits)
             if (transformIsSane(fit.w, fit.b)) break
+            val sy = max(sUp, sDown)
             if (max(sx, sy) > 1.0) {
                 maxSx = min(maxSx, 0.9 * sx)
                 maxSy = min(maxSy, 0.9 * sy)
@@ -585,7 +632,7 @@ object SmartCal {
 
     private fun basicLoo(
         u: List<DoubleArray>, t: List<DoubleArray>, dots: List<Int>, layout: List<DoubleArray>,
-        limits: Limits, mode: BooleanArray?,
+        limits: Limits, mode: IntArray?,
     ): List<DoubleArray> = dots.indices.map { i ->
         if (dots.size - 1 < 2) return@map d(Double.NaN, Double.NaN)
         val ou = u.filterIndexed { j, _ -> j != i }
@@ -597,17 +644,23 @@ object SmartCal {
 
     private fun basicChoose(
         u: List<DoubleArray>, t: List<DoubleArray>, dots: List<Int>, layout: List<DoubleArray>, limits: Limits,
-    ): BooleanArray {
-        fun medianError(mode: BooleanArray): DoubleArray {
-            val errors = basicLoo(u, t, dots, layout, limits, mode)
-            return DoubleArray(2) { axis ->
-                val finite = errors.map { abs(it[axis]) }.filter { it.isFinite() }
-                if (finite.isEmpty()) Double.POSITIVE_INFINITY else median(finite)
-            }
+    ): IntArray {
+        fun errors(mode: IntArray): List<List<Double>> {
+            val found = basicLoo(u, t, dots, layout, limits, mode)
+            return List(2) { axis -> found.map { abs(it[axis]) }.filter { it.isFinite() } }
         }
-        val off = medianError(booleanArrayOf(false, false))
-        val scaled = medianError(booleanArrayOf(true, true))
-        return BooleanArray(2) { scaled[it] < BASIC_SCALE_MARGIN * off[it] }
+        fun middle(e: List<Double>) = if (e.isEmpty()) Double.POSITIVE_INFINITY else median(e)
+        fun mean(e: List<Double>) = if (e.isEmpty()) Double.POSITIVE_INFINITY else e.average()
+        val fixed = errors(intArrayOf(FIXED, FIXED))
+        val scaled = errors(intArrayOf(SCALED, SCALED))
+        val mode = IntArray(2) { if (middle(scaled[it]) < BASIC_SCALE_MARGIN * middle(fixed[it])) SCALED else FIXED }
+        val bothSides = dots.count { layout[it][1] > 0.0 } >= MIN_SIDE_DOTS && dots.count { layout[it][1] < 0.0 } >= MIN_SIDE_DOTS
+        if (bothSides) {
+            // By the mean: a side that reads short is a minority of the dots, which a median does not see
+            val single = mean((if (mode[1] == SCALED) scaled else fixed)[1])
+            if (mean(errors(intArrayOf(mode[0], SPLIT))[1]) < BASIC_SCALE_MARGIN * single) mode[1] = SPLIT
+        }
+        return mode
     }
 
     private fun basicDropOutliers(
@@ -652,8 +705,9 @@ object SmartCal {
 
     private fun fitBasic(
         medians: Map<Int, DoubleArray>, tangents: List<DoubleArray>, layout: List<DoubleArray>,
-        limits: Limits, result: Result,
+        result: Result,
     ): Pair<Fit, Map<Int, DoubleArray>>? {
+        val limits = MODEL_RANGE
         var dots = medians.keys.sorted()
         result.dotsUsed = dots.size
         if (dots.size < BASIC_MIN_DOTS) {
@@ -692,11 +746,11 @@ object SmartCal {
     }
 
     private fun applyFit(
-        current: Fit?, medians: Map<Int, DoubleArray>, tangents: List<DoubleArray>, limits: Limits,
+        current: Fit?, medians: Map<Int, DoubleArray>, tangents: List<DoubleArray>,
         result: Result, outcome: String,
     ) {
         val currentMean = medians.keys.sorted().map {
-            val e = errorDeg(currentGazeTangents(current, medians[it]!![0], medians[it]!![1], limits), tangents[it])
+            val e = errorDeg(currentGazeTangents(current, medians[it]!![0], medians[it]!![1]), tangents[it])
             hypot(e[0], e[1])
         }.average()
         if (currentMean.isFinite()) result.currentMean = currentMean
@@ -705,23 +759,23 @@ object SmartCal {
 
     fun fitEye(
         samples: Map<Int, List<DoubleArray>>, unrested: List<Int>, current: Fit?, range: DoubleArray?,
-        limits: Limits, layout: List<DoubleArray> = DOTS,
+        layout: List<DoubleArray> = DOTS,
     ): Pair<Result, Fit?> {
         val tangents = dotTangents(range, layout)
         val captured = dotMedians(samples, layout.size)
         var result = Result(layout.size).apply { dotsUsed = captured.size }
         val full = fullFit(captured, unrested, tangents, layout, result)
         if (full != null) {
-            applyFit(current, full.second, tangents, limits, result, APPLIED)
+            applyFit(current, full.second, tangents, result, APPLIED)
             return Pair(result, full.first)
         }
         val basic = Result(layout.size).apply {
             fullFit = result.reason
             this.unrested = unrested.filter { it in captured }
         }
-        val fit = fitBasic(captured, tangents, layout, limits, basic)
+        val fit = fitBasic(captured, tangents, layout, basic)
         if (fit != null) {
-            applyFit(current, fit.second, tangents, limits, basic, APPLIED_BASIC)
+            applyFit(current, fit.second, tangents, basic, APPLIED_BASIC)
             basic.unrested = basic.unrested.filter { it in fit.second }
             return Pair(basic, fit.first)
         }

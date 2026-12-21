@@ -78,7 +78,7 @@ def test_setup_auto_variants_exclude_psvr():
     assert 'default_variant = "PSVR"' not in source
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "121926"), ("BSB", "121926"), ("PSVR", "122026")])
+@pytest.mark.parametrize("base, date", [("ETVR", "122126"), ("BSB", "121926"), ("PSVR", "122026")])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
     for variant, name in (
         (base, f"NEXT_{base}_{date}.onnx"),
@@ -96,13 +96,13 @@ def test_a_calibration_is_named_after_the_model_file():
     names = {
         size: calibration_model_name(model_file_for_variant(compose_variant("ETVR", size))) for size in MODEL_SIZES
     }
-    assert names["NORMAL"] == "NEXT_ETVR_121926.onnx" == names["LITE"]
+    assert names["NORMAL"] == "NEXT_ETVR_122126.onnx" == names["LITE"]
     assert len(set(names.values())) == 3
     assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_121926.onnx") == "NEXT_XL_BSB_121926.onnx"
     assert calibration_model_name(None) is None and calibration_model_name("") is None
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "121926"), ("BSB", "121926")])
+@pytest.mark.parametrize("base, date", [("ETVR", "122126"), ("BSB", "121926")])
 def test_xl_uses_the_xl_export(base, date):
     assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_{date}.onnx"
 

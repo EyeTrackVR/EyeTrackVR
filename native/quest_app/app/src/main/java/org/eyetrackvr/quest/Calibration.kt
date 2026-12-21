@@ -105,8 +105,10 @@ class Calibration(private val prefs: SharedPreferences) {
             out.x = gaze[0].coerceIn(-1.0, 1.0).toFloat()
             out.y = gaze[1].coerceIn(-1.0, 1.0).toFloat()
         } else {
-            out.x = raw.gazeX.coerceIn(-1f, 1f)
-            out.y = raw.gazeY.coerceIn(-1f, 1f)
+            val t = SmartCal.gazeToTangents(raw.gazeX.toDouble(), raw.gazeY.toDouble(), SmartCal.MODEL_RANGE)
+            val gaze = SmartCal.tangentsToGaze(t[0], t[1], limits)
+            out.x = gaze[0].coerceIn(-1.0, 1.0).toFloat()
+            out.y = gaze[1].coerceIn(-1.0, 1.0).toFloat()
         }
         val open = openness(raw)
         val lid = SmartCal.neutralApply(open, lidNeutral[side], SmartCal.LID_TARGET).toFloat()

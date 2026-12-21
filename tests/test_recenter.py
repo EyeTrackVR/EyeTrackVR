@@ -15,6 +15,9 @@ from quest_link import QUEST_SOURCE_PREFIX
 from tests.next_stubs import next_processor
 from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
+
+pytestmark = pytest.mark.usefixtures("model_range_is_output_range")
+
 SHARED = (SimpleNamespace(publish=lambda *_: None), None)  # what the shared model's path passes
 LIMITS = {"gui_gaze_yaw_max_deg": 40.0, "gui_gaze_pitch_up_deg": 15.0, "gui_gaze_pitch_down_deg": 40.0}
 # Smart Calib fits on angles (next_smartcal): identity, and one with the centre moved

@@ -26,6 +26,7 @@ from next_smartcal import (
     NEXT_SMARTCAL_BROW_TARGET,
     NEXT_SMARTCAL_LID_TARGET,
     bind_smartcal_to_model,
+    model_gaze_to_tangents,
     next_smartcal_gaze,
     smartcal_tangents_to_gaze,
     next_smartcal_neutral_apply,
@@ -151,10 +152,10 @@ class NextProcessingMixin:
                 self._next_smartcal_w, self._next_smartcal_b, self._next_smartcal_warp, raw_x, raw_y, self.settings
             )
             return x, y, True
-        if self._next_gaze_space == "tan":
-            x, y = smartcal_tangents_to_gaze(raw_x, raw_y, self.settings)
-            return x, y, True
-        return raw_x, raw_y, False
+        if self._next_gaze_space != "tan":
+            raw_x, raw_y = model_gaze_to_tangents(raw_x, raw_y, self.settings)
+        x, y = smartcal_tangents_to_gaze(raw_x, raw_y, self.settings)
+        return x, y, True
 
     def NEXTM(self):
         if self.current_raw_frame is None:
