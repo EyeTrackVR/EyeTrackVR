@@ -1,0 +1,206 @@
+name: C++ app
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - pro-cui-port
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/app.yml"
+
+# Fork PRs run with a read-only token and no secrets; never switch this to pull_request_target
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ONNX Runtime 1.30 and newer would report the runs to Microsoft
+  ORT_DISABLE_TELEMETRY: "1"
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\build\vcpkg-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Models live in Git LFS
+          lfs: true
+
+      # vcpkg builds again what another compiler built, so a new runner image gets a new cache
+      - name: Prepare the vcpkg cache
+        id: image
+        shell: bash
+        run: |
+          mkdir -p build/vcpkg-cache
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: vcpkg
+        with:
+          path: build/vcpkg-cache
+          key: vcpkg-windows-${{ hashFiles('app/vcpkg.json') }}-${{ steps.image.outputs.version }}
+          restore-keys: |
+            vcpkg-windows-${{ hashFiles('app/vcpkg.json') }}-
+            vcpkg-windows-
+
+      # The version that builds the releases (build.yml)
+      - name: Install Inno Setup 6.7.4
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile innosetup.exe
+          $hash = (Get-FileHash innosetup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw "Inno Setup checksum mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'innosetup'
+          $p = Start-Process -FilePath .\innosetup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe missing from $dir" }
+          "ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build, test and package
+        shell: cmd
+        run: call app\packaging\windows\build.bat --tests --no-pause
+
+      # Also after a failed test: OpenCV takes long to build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.vcpkg.outputs.cache-hit != 'true' && hashFiles('build/vcpkg-cache/**') != ''
+        with:
+          path: build/vcpkg-cache
+          key: ${{ steps.vcpkg.outputs.cache-primary-key }}
+
+      - name: Test the installer
+        shell: pwsh
+        timeout-minutes: 15
+        run: app/packaging/windows/test_installer.ps1 (Get-Item build/app/windows/EyeTrackVR-Setup-*.exe).FullName
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-installer
+          path: build/app/windows/EyeTrackVR-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-folder
+          path: build/app/windows/EyeTrackVR
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            runner: ubuntu-22.04
+            package: linux
+          - name: Linux arm64 and Steam Frame
+            runner: ubuntu-22.04-arm
+            package: steamframe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      PACKAGE: ${{ matrix.package }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+
+      - name: Install packages
+        id: image
+        run: |
+          lists=(app/packaging/linux/apt-packages.txt)
+          if [[ "$PACKAGE" == steamframe ]]; then lists+=(app/packaging/steamframe/apt-packages.txt); fi
+          sudo bash app/packaging/linux/packages.sh "${lists[@]}"
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+          echo "ETVR_BUILD_ROOT=$HOME/etvr-app-build" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: deps
+        with:
+          path: ~/etvr-app-build/deps
+          key: deps-${{ matrix.runner }}-${{ hashFiles('app/packaging/linux/deps.sh') }}-${{ steps.image.outputs.version }}
+          restore-keys: deps-${{ matrix.runner }}-${{ hashFiles('app/packaging/linux/deps.sh') }}-
+      - name: Build the libraries
+        run: bash app/packaging/linux/deps.sh "$ETVR_BUILD_ROOT/deps"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: ~/etvr-app-build/deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      # A test loads its OpenVR library; the package takes it from there too
+      - name: Download the calibration overlay
+        run: |
+          if [[ "$PACKAGE" == steamframe ]]; then platform=linux-arm64; else platform=linux; fi
+          python3 packaging/fetch_overlay.py "$platform"
+      - name: Build and run the tests
+        run: |
+          deps="$ETVR_BUILD_ROOT/deps"
+          export PKG_CONFIG_PATH="$deps/lib/pkgconfig" LD_LIBRARY_PATH="$deps/lib"
+          cd app
+          cmake --preset linux-release -DCMAKE_PREFIX_PATH="$deps" -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$deps/lib -Wl,-rpath-link,$deps/lib"
+          cmake --build --preset linux-release
+          ctest --preset linux-release
+
+      - name: Build the package
+        run: |
+          version="$(sed -n '1s/[[:space:]]*$//p' version.txt)"
+          bash "app/packaging/$PACKAGE/build.sh" "$version" "${version// /-}" "$PWD" "$PWD/dist"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.package }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+      - name: Install packages
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: brew install libsodium ninja opencv pkgconf
+      - name: Build and run the tests
+        working-directory: app
+        run: |
+          cmake --preset macos-release
+          cmake --build --preset macos-release
+          ctest --preset macos-release
+      - name: Collect the app folder
+        run: |
+          cmake --install build/app/macos-release --component EyeTrackVR --prefix dist/EyeTrackVR
+          tar -C dist -czf EyeTrackVR-macos-arm64.tar.gz EyeTrackVR
+      # For developers: it needs Homebrew's opencv and libsodium
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-needs-homebrew-opencv
+          path: EyeTrackVR-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

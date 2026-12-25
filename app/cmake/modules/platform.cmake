@@ -1,0 +1,7 @@
+if(WIN32)
+    target_link_libraries(etvr_platform PUBLIC ws2_32 winmm advapi32 shell32 ole32 user32 gdi32 dwmapi setupapi)
+elseif(APPLE)
+    target_link_libraries(etvr_platform PUBLIC "-framework Cocoa" "-framework WebKit" "-framework IOKit" "-framework SystemConfiguration")
+else()
+    target_link_libraries(etvr_platform PUBLIC ${CMAKE_DL_LIBS})
+endif()

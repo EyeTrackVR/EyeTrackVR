@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "eyetrackvr",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    {
+      "name": "curl",
+      "default-features": false,
+      "features": [
+        "ssl"
+      ]
+    },
+    "libsodium",
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": [
+        {
+          "name": "dshow",
+          "platform": "windows"
+        },
+        "fs",
+        "intrinsics",
+        "jpeg",
+        {
+          "name": "msmf",
+          "platform": "windows"
+        },
+        "png",
+        "thread"
+      ]
+    }
+  ]
+}

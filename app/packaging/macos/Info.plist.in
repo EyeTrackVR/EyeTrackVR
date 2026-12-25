@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.eyetrackvr.EyeTrackVR</string>
+    <key>CFBundleName</key>
+    <string>EyeTrackVR</string>
+    <key>CFBundleExecutable</key>
+    <string>EyeTrackVR</string>
+    <key>CFBundleIconFile</key>
+    <string>EyeTrackVR</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleAllowMixedLocalizations</key>
+    <true/>
+    <key>LSMinimumSystemVersion</key>
+    <string>@MIN_MACOS@</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>EyeTrackVR uses the cameras in your headset to track your eyes.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>EyeTrackVR receives pictures from wireless eye cameras and sends eye tracking data to VRChat.</string>
+</dict>
+</plist>

@@ -1,0 +1,7 @@
+#pragma once
+#cmakedefine01 ETVR_RELEASE_BUILD
+namespace etvr {
+inline constexpr const char* kVersion = "@ETVR_VERSION@";
+inline constexpr const char* kAppName = "EyeTrackApp @ETVR_VERSION@";
+inline constexpr bool kReleaseBuild = ETVR_RELEASE_BUILD != 0;
+}  // namespace etvr

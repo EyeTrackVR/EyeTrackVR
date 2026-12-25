@@ -1,0 +1,5 @@
+# On top of ../linux/apt-packages.txt: the voice prompts, shipped in tools/tts/
+espeak-ng
+# GTK 3 for the browser of the contribution check, shipped in tools/webview/. This package needs it and has one name on
+# 22.04 and 24.04, unlike GTK's own
+gir1.2-gtk-3.0

@@ -1,0 +1,17 @@
+# Ubuntu 22.04 packages for the Linux and Steam Frame builds
+build-essential
+ca-certificates
+curl
+file
+git
+libsodium-dev
+libssl-dev
+libx11-dev
+libgl-dev
+nasm
+ninja-build
+patchelf
+pkg-config
+python3
+xz-utils
+zlib1g-dev

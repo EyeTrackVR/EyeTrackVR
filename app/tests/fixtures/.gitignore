@@ -1,0 +1,2 @@
+# The repository ignores pictures; these are test inputs
+!*.png

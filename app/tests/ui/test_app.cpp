@@ -1,0 +1,462 @@
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/calibration_state.hpp"
+#include "core/clock.hpp"
+#include "core/log.hpp"
+#include "core/ui_thread.hpp"
+#include "doctest.h"
+#include "platform/os.hpp"
+#include "platform/private_files.hpp"
+#include "ui/app.hpp"
+#include "ui/dialogs.hpp"
+#include "ui/shot.hpp"
+
+using namespace etvr;
+using test::Shot;
+namespace fs = std::filesystem;
+
+namespace {
+
+// Before anything asks for the user's folder: the pages look at recordings, reports and the setup of VR there
+const bool home_moved = [] {
+    static const private_files::TempDir home("etvr-ui-");
+    for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE"})
+        os::set_env(name, paths::to_utf8(home.path()));
+    return true;
+}();
+
+struct Folder {
+    fs::path path;
+    explicit Folder(const char* name) : path(fs::temp_directory_path() / "etvr-ui-app" / name) {
+        fs::remove_all(path);
+        fs::create_directories(path);
+    }
+    ~Folder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+};
+
+// ---- The window's shell ----
+
+struct LoggedPage : Page {
+    std::vector<std::string>& log;
+    std::string name;
+    LoggedPage(std::vector<std::string>& log, std::string name) : log(log), name(std::move(name)) {}
+    ~LoggedPage() override { log.push_back("end " + name); }
+    const std::string& title() const override { return name; }
+    void on_show() override { log.push_back("show " + name); }
+    void on_hide() override { log.push_back("hide " + name); }
+    void tick() override { log.push_back("tick " + name); }
+    void frame(cui_ctx*) override { log.push_back("draw " + name); }
+};
+
+}  // namespace
+
+TEST_CASE("a hidden window goes on ticking without drawing") {
+    Folder folder("shell");
+    ConfigStore config(folder.path);
+    std::vector<std::string> log;
+    Shell shell(config, {.hidden = true});
+    shell.add_page("one", std::make_unique<LoggedPage>(log, "one"));
+    shell.set_tick([&] { log.push_back("tick"); });
+    shell.set_on_page([&](const std::string& page) { log.push_back("on page " + page); });
+    shell.set_on_first_visible([&] { log.push_back("first visible"); });
+    Shot shot;
+    const auto frame = [&] {
+        log.clear();
+        shot.raw_frames([&](cui_ctx* ctx) { shell.frame(ctx); });
+        return log;
+    };
+    using Log = std::vector<std::string>;
+    CHECK_FALSE(shell.visible());
+    CHECK(frame() == Log{"tick", "show one", "on page one", "tick one"});
+    CHECK(frame() == Log{"tick", "tick one"});
+    shell.show_window();
+    CHECK(shell.visible());
+    CHECK(frame() == Log{"first visible", "tick", "tick one", "draw one"});
+    shell.hide_window();
+    CHECK(frame() == Log{"tick", "tick one"});
+    shell.show_window();
+    CHECK(frame() == Log{"tick", "tick one", "draw one"});
+
+    log.clear();
+    shell.close_pages();
+    CHECK(log == Log{"hide one", "end one"});
+    CHECK(frame() == Log{"tick"});
+}
+
+// ---- Offers ----
+
+namespace {
+
+// AppOffers with a made-up PC, and the dialogs on a screen
+struct Offers {
+    Folder folder{"offers"};
+    ConfigStore config{folder.path};
+    std::optional<QuestSwitchOffer> quest;
+    std::vector<std::string> running;
+    bool missing = false;
+    double now = 100;
+    std::vector<std::pair<CaptureSource, CaptureSource>> set;
+    Shot shot;
+    AppOffers offers{config,
+                     [this](const CaptureSource& left, const CaptureSource& right) { set.emplace_back(left, right); },
+                     {.quest = [this] { return quest; },
+                      .running = [this](std::string_view name) { return std::find(running.begin(), running.end(), name) != running.end(); },
+                      .module_missing = [this] { return missing; },
+                      .clock = [this] { return now; }}};
+
+    Offers() {
+        ui_thread::drain();
+        dialogs::clear();
+    }
+    ~Offers() { dialogs::clear(); }
+
+    void frames(int count = 40) {
+        for (int i = 0; i < count; i++) {
+            ui_thread::drain();
+            shot.frames([](cui_ctx* ctx) { dialogs::frame(ctx); });
+        }
+    }
+    // Looks again after some time. True when a question is on the screen then
+    bool asks(double later = vrcft_app::kCheckIntervalS, bool tracking_page = true, bool visible = true, bool paused = false) {
+        now += later;
+        offers.tick(tracking_page, visible, paused);
+        sleep_s(0.05);  // the worker's look at the processes
+        frames();
+        return dialogs::active();
+    }
+    void answer(cui_key key) {
+        shot.key(key, [](cui_ctx* ctx) { dialogs::frame(ctx); });
+        frames();
+    }
+    // The left button of the two
+    void answer_no() {
+        shot.key(CUI_KEY_TAB, [](cui_ctx* ctx) { dialogs::frame(ctx); });
+        answer(CUI_KEY_ENTER);
+    }
+};
+
+QuestSwitchOffer quest_offer(const char* mode) {
+    QuestSwitchOffer offer;
+    offer.device.name = "Quest Pro";
+    offer.device.address = "192.168.0.7";
+    offer.device.mode = mode;
+    offer.left = std::string("hmd://left");
+    offer.right = std::string("hmd://right");
+    return offer;
+}
+
+}  // namespace
+
+TEST_CASE("a Quest's change is offered once, on the Tracking page") {
+    Offers t;
+    CHECK_FALSE(t.asks(1));
+    t.quest = quest_offer(kQuestModeTrack);
+    CHECK_FALSE(t.asks(1, false));             // another page
+    CHECK_FALSE(t.asks(1, true, true, true));  // cameras off in the background
+    REQUIRE(t.asks(1));
+    t.shot.keep("offer-quest");
+    t.answer(CUI_KEY_ESCAPE);
+    CHECK(t.set.empty());
+    CHECK_FALSE(t.asks(1));  // answered
+
+    t.quest = quest_offer(kQuestModeStream);
+    REQUIRE(t.asks(1));
+    t.answer(CUI_KEY_ENTER);
+    REQUIRE(t.set.size() == 1);
+    CHECK(source_text(t.set[0].first) == "hmd://left");
+    CHECK(source_text(t.set[0].second) == "hmd://right");
+
+    t.quest.reset();  // it was taken
+    CHECK_FALSE(t.asks(1));
+    t.quest = quest_offer(kQuestModeStream);
+    CHECK(t.asks(1));
+}
+
+TEST_CASE("VRCFaceTracking next to the built-in output: one of them should send") {
+    Offers t;
+    t.running = {vrcft_app::kProcessName};
+    t.missing = true;
+    CHECK_FALSE(t.asks(6, false));
+    CHECK_FALSE(t.asks(6, true, false));  // nobody would see it
+    REQUIRE(t.asks(6));
+    t.shot.keep("offer-vrcft");
+    t.answer(CUI_KEY_ESCAPE);
+    CHECK(t.config.get()->settings.gui_vrcft_offer);
+    CHECK_FALSE(t.asks(6));  // closed without an answer: not again before the next start
+
+    Offers yes;
+    yes.running = t.running;
+    REQUIRE(yes.asks());
+    yes.answer(CUI_KEY_ENTER);
+    CHECK_FALSE(yes.config.get()->settings.gui_pyvrcft);
+    CHECK(yes.config.get()->settings.gui_osc_vrcft_v2);
+    CHECK(yes.config.get()->settings.gui_use_module);
+    CHECK_FALSE(yes.asks());
+
+    Offers no;
+    no.running = t.running;
+    REQUIRE(no.asks());
+    no.answer_no();
+    CHECK(no.config.get()->settings.gui_pyvrcft);
+    CHECK_FALSE(no.config.get()->settings.gui_vrcft_offer);
+    CHECK(fs::exists(no.config.file()));
+    CHECK_FALSE(no.asks());
+}
+
+TEST_CASE("Babble's mouth tracking is offered, with VRCFaceTracking as a choice of two") {
+    Offers alone;
+    alone.running = {"Babble_App"};
+    REQUIRE(alone.asks());
+    alone.shot.keep("offer-babble");
+    alone.answer(CUI_KEY_ENTER);
+    CHECK(alone.config.get()->settings.gui_babble);
+
+    Offers both;
+    both.running = alone.running;
+    both.running.push_back(vrcft_app::kProcessName);
+    REQUIRE(both.asks());
+    both.shot.keep("offer-vrcft-babble");
+    both.answer(CUI_KEY_ENTER);  // use EyeTrackVR
+    CHECK(both.config.get()->settings.gui_babble);
+    CHECK(both.config.get()->settings.gui_pyvrcft);
+    CHECK_FALSE(both.config.get()->settings.gui_vrcft_offer);
+}
+
+// ---- The app ----
+
+namespace {
+
+struct SilentClient : OscClient {
+    bool send_message(const std::string&, const OscArgs&) override { return true; }
+};
+
+struct NoCompanion : dfr::Companion {
+    void ensure(bool) override {}
+    void stop() override {}
+    uint64_t connection() const override { return 0; }
+    bool send(const Json&) override { return false; }
+};
+
+// The service for contributions and bug reports is out of reach
+struct NoService : http::Client {
+    http::Response send(const http::Request&) override { throw http::Error(http::ErrorKind::Refused, "offline"); }
+    std::unique_ptr<http::Stream> open(const http::Request&) override { throw http::Error(http::ErrorKind::Refused, "offline"); }
+};
+
+// The real app without cameras, a network, VR or other programs
+struct Running {
+    Folder folder{"app"};
+    ConfigStore config{folder.path};
+    NoService service;
+    std::atomic<int> update_checks{0};
+    std::mutex mutex;
+    std::vector<std::string> errors;  // the shell's: a page that failed
+    Shot shot;
+    std::unique_ptr<App> app;
+
+    explicit Running(const std::function<void(Config&)>& change = {}, bool hidden = false, const test::ShotOptions& look = {})
+        : shot(look) {
+        ui_thread::drain();
+        dialogs::clear();
+        log::set_sink([this](log::Level level, std::string_view, std::string_view message) {
+            const std::lock_guard lock(mutex);
+            if (level >= log::Level::Error && message.find("Error in ") == 0) errors.emplace_back(message);
+        });
+        config.edit([&](Config& c) {
+            Settings& s = c.settings;
+            s.gui_setup_wizard_done = true;
+            s.gui_light_mode = look.light;
+            s.gui_language = look.language;
+            s.gui_update_check = s.gui_quest_link = s.gui_ROSC = s.gui_pyvrcft = s.gui_foveation_gaze = false;
+            if (change) change(c);
+        });
+        AppOptions options;
+        options.window.hidden = hidden;
+        options.tracking.searches = {.uvc = [] { return std::vector<UvcCamera>{}; },
+                                     .network = [] { return std::vector<std::string>{}; },
+                                     .serial = [](const std::vector<CaptureSource>&) {
+                                         return std::vector<std::pair<std::string, std::string>>{};
+                                     }};
+        options.tracking.steam_frame = false;
+        options.tracking.timer_resolution = [](bool) {};
+        options.osc.open_client = [](const std::string&, int) { return std::make_unique<SilentClient>(); };
+        options.dfr.registry = nullptr;
+        options.dfr.companion = [](dfr::Companion::OnMessage) { return std::make_unique<NoCompanion>(); };
+        options.dfr.steamvr_running = options.dfr.dfr_ui_running = options.dfr.steamvr_installed = [] { return false; };
+        options.offers.quest = [] { return std::optional<QuestSwitchOffer>(); };
+        options.offers.running = [](std::string_view) { return false; };
+        options.vr_integrations = false;
+        options.service = &service;
+        options.updates.check = [this](const std::string&, bool, const std::string&) {
+            update_checks++;
+            return std::optional<updater::Update>();
+        };
+        app = std::make_unique<App>(config, std::move(options));
+    }
+    ~Running() {
+        app.reset();
+        dialogs::clear();
+        log::set_sink(nullptr);
+    }
+
+    void frames(int count = 3) {
+        shot.raw_frames([this](cui_ctx* ctx) { app->shell().frame(ctx); }, count);
+    }
+    // Until done says so. False after some seconds
+    bool until(const std::function<bool()>& done) {
+        for (const double end = now_s() + 5; !done(); sleep_s(0.02)) {
+            if (now_s() > end) return false;
+            frames(1);
+        }
+        return true;
+    }
+    void show(const std::string& page) {
+        app->shell().show(page);
+        frames();
+        CHECK(app->shell().current() == page);
+    }
+    void check_no_errors() {
+        const std::lock_guard lock(mutex);
+        CHECK(errors == std::vector<std::string>{});
+    }
+};
+
+constexpr const char* kPages[] = {"tracking", "settings", "algo", "vrcft", "settings_advanced", "algo_advanced", "wizard", "data", "bug"};
+// Refuses the connection at once
+constexpr const char* kNoCamera = "http://127.0.0.1:9/";
+
+}  // namespace
+
+TEST_CASE("the first start opens the setup wizard") {
+    Running first([](Config& c) { c.settings.gui_setup_wizard_done = false; });
+    first.frames();
+    CHECK(first.app->shell().current() == "wizard");
+    first.show("tracking");
+    first.check_no_errors();
+}
+
+TEST_CASE("an older version's settings count as set up") {
+    Running run([](Config& c) {
+        c.settings.gui_setup_wizard_done = false;
+        c.eye(EyeId::Right).capture_source = std::string(kNoCamera);
+    });
+    run.frames();
+    CHECK(run.app->shell().current() == "tracking");
+    CHECK(run.config.get()->settings.gui_setup_wizard_done);
+}
+
+TEST_CASE("every page opens, in every size, look and language") {
+    struct Look {
+        int width, height;
+        bool light;
+        const char* language;
+    };
+    std::vector<Look> looks{{900, 760, false, "en"}};
+    if (std::getenv("ETVR_SHOTS")) {
+        looks.clear();
+        for (const char* language : {"en", "de", "ru", "ja"})
+            for (const auto& [width, height] : {std::pair(720, 540), std::pair(900, 760), std::pair(1400, 900)})
+                looks.push_back({width, height, width == 900, language});
+    }
+    for (const Look& look : looks) {
+        Running run([](Config& c) { c.settings.gui_osc_vrcft_v2 = true; }, false, {look.width, look.height, look.light, look.language});
+        for (const char* page : kPages) {
+            run.show(page);
+            run.frames(30);
+            run.shot.keep(fmt::format("app-{}-{}-{}", page, look.width, look.language));
+        }
+        run.show("settings");
+        cui_input_focus(run.shot.ctx(), false);
+        run.frames(30);
+        run.shot.keep(fmt::format("app-paused-{}-{}", look.width, look.language));
+        run.check_no_errors();
+        i18n::init("en");
+    }
+}
+
+TEST_CASE("changing the page connects the cameras typed in") {
+    Running run;
+    run.frames();
+    CHECK_FALSE(run.app->tracking().any_started());
+    run.app->tracking().set_field(EyeId::Left, kNoCamera);
+    run.show("settings");
+    run.frames();
+    CHECK(source_text(run.config.get()->eye(EyeId::Left).capture_source) == kNoCamera);
+    CHECK(run.app->tracking().any_started());
+    run.app->shutdown();
+    CHECK_FALSE(run.app->tracking().any_started());
+}
+
+TEST_CASE("the VRCFT page closes with its output") {
+    Running run([](Config& c) { c.settings.gui_osc_vrcft_v2 = true; });
+    run.show("vrcft");
+    run.config.edit([](Config& c) { c.settings.gui_osc_vrcft_v2 = false; });
+    run.frames();
+    CHECK(run.app->shell().current() == "settings");
+}
+
+TEST_CASE("started in the background, the cameras wait for the window") {
+    Running run([](Config& c) { c.settings.gui_background_mode = true; }, true);
+    run.app->tracking().set_field(EyeId::Right, kNoCamera);
+    run.frames();
+    CHECK_FALSE(run.app->shell().visible());
+    CHECK(run.app->tracking().paused());
+    CHECK_FALSE(run.app->tracking().any_started());
+    run.app->shell().show_window();
+    CHECK(run.until([&] { return !run.app->tracking().paused(); }));
+    CHECK(run.app->tracking().any_started());
+}
+
+TEST_CASE("the update check at the start waits for the window") {
+    Running run([](Config& c) { c.settings.gui_background_mode = c.settings.gui_update_check = true; }, true);
+    run.frames();
+    run.app->shell().hide_window();  // without a tray icon it went to the taskbar
+    const double start = now_s();
+    run.until([&] { return now_s() > start + 2.2; });
+    CHECK(run.update_checks == 0);
+    run.app->shell().show_window();
+    CHECK(run.until([&] { return run.update_checks > 0; }));
+    CHECK(run.update_checks == 1);
+}
+
+TEST_CASE("the engine's messages for the user become dialogs") {
+    Running run;
+    run.frames();
+    CHECK_FALSE(dialogs::active());
+    std::thread([] { calibration_state::notify_user("status.no_camera"); }).join();
+    run.frames(40);
+    CHECK(dialogs::active());
+    run.shot.keep("app-message");
+}
+
+TEST_CASE("the app shuts down once, quickly, with its settings saved") {
+    Running run([](Config& c) { c.settings.gui_pyvrcft = true; });
+    run.app->tracking().set_field(EyeId::Left, kNoCamera);
+    run.show("settings");
+    run.show("tracking");
+    run.app->tracking().save_soon();
+    fs::remove(run.config.file());
+    const double begin = now_s();
+    run.app->shutdown();
+    CHECK(now_s() - begin < 5);
+    CHECK(fs::exists(run.config.file()));
+    run.app->shutdown();
+    run.frames();  // what was posted before does nothing now
+    CHECK_FALSE(run.app->tracking().any_started());
+    calibration_state::notify_user("status.no_camera");
+    run.frames(10);
+    CHECK_FALSE(dialogs::active());
+}
