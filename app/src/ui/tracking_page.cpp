@@ -62,7 +62,7 @@ void TrackingPage::source_field(cui_ctx* ctx, EyeId eye, const char* label_key, 
     const auto field = ui::column(ctx, {.width = CUI_FILL, .gap = 4});
     ui::text(ctx, tr(label_key), {.width = CUI_FILL});
     const ui::Edit edit = ui::combo(ctx, eye == EyeId::Left ? "left source" : "right source", value, choices,
-                                    {.placeholder = none, .enabled = enabled, .tooltip = tr(tooltip_key)});
+                                    {.placeholder = none, .enabled = enabled, .tooltip = enabled ? ui::Text(tr(tooltip_key)) : ui::Text()});
     if (edit.changed) tracking_.set_field(eye, value == none ? std::string() : value);
     if (edit.submitted) action_ = [this] { tracking_.apply_sources(); };
 }

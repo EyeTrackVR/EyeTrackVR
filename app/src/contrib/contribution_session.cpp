@@ -163,15 +163,16 @@ struct ContributionSession::Impl {
         listener.status = guarded([this](const std::string& text) { state.capture_status = text; });
         listener.progress = guarded([this](int current, int total) { capture_progress(current, total); });
         listener.finished = guarded([this](const std::optional<fs::path>& zip) { capture_finished(zip); });
+        state.capture_status.clear();
         if (!engine.start(state.use_overlay, std::move(listener))) {
-            state.status = state.capture_status;
+            state.status = std::exchange(state.capture_status, {});
             return;
         }
         clear_recording();
         state.capturing = true;
         state.step = Step::Capture;
         state.capture_progress.reset();
-        state.capture_detail = tr("contributions.capture_starting");
+        state.capture_detail.clear();
         state.status.clear();
     }
 
@@ -207,7 +208,7 @@ struct ContributionSession::Impl {
 
     // ---- Operations. work runs on the worker thread; what it returns is done to the state afterwards, on the UI thread
 
-    void run(std::function<std::function<void()>()> work) {
+    void run(std::function<std::function<void()>()> work, bool checking_service = false) {
         if (blocked()) return;
         state.busy = true;
         const auto result = std::make_shared<std::function<void()>>();
@@ -216,14 +217,21 @@ struct ContributionSession::Impl {
                 const std::unique_ptr<FileLock> lock = client.exclusive();
                 *result = work();
             },
-            [this, result](const std::string& error) {
+            [this, result, checking_service](const std::string& error) {
                 state.busy = false;
                 state.updated_terms.reset();
                 question.reset();
                 if (!state.upload_progress) state.upload_progress = 0;  // the bar must not go on moving
                 refresh_history();
-                if (error.empty()) (*result)();
-                else failed(error);
+                if (error.empty()) {
+                    (*result)();
+                } else if (checking_service && error == tr("contributions.error_connection")) {
+                    // The header already explains the retry. No upload has failed.
+                    state.availability = tr("contributions.availability_offline");
+                    retry_config();
+                } else {
+                    failed(error);
+                }
                 changed();
             });
     }
@@ -242,7 +250,7 @@ struct ContributionSession::Impl {
     void load_config() {
         run([this]() -> std::function<void()> {
             return [this, loaded = client.config(&operation.stopping())] { use_config(loaded); };
-        });
+        }, /*checking_service=*/true);
     }
 
     void retry_config() {
@@ -336,7 +344,7 @@ struct ContributionSession::Impl {
             operation.post([this, sid] {
                 sealed = sid;
                 discard_recording();  // it is in the encrypted bundle now, from which uploads go on
-                state.capture_status = tr("contributions.capture_ready");
+                state.capture_status.clear();
                 refresh_history(sid);
                 changed();
             });
@@ -355,10 +363,8 @@ struct ContributionSession::Impl {
 ContributionSession::ContributionSession(CaptureEngine& engine, std::function<void()> on_change, Options options)
     : impl_(std::make_unique<Impl>(engine, std::move(on_change), std::move(options))) {
     State& state = impl_->state;
-    state.status = tr("contributions.status_checking");
     state.availability = tr("contributions.availability_connecting");
     state.selection = tr("contributions.selection_pending");
-    state.capture_status = tr("contributions.capture_ready");
     if (const auto notice = bundled_notice()) impl_->show_notice(*notice);
     else state.notice_error = tr("contributions.notice_unavailable");
     impl_->refresh_history();
@@ -461,7 +467,7 @@ void ContributionSession::start_over() {
     impl_->clear_recording();
     impl_->resumed.clear();
     impl_->state.upload = UploadState::Ready;
-    impl_->state.capture_status = tr("contributions.capture_ready");
+    impl_->state.capture_status.clear();
     impl_->state.step = Step::Setup;
     impl_->state.status.clear();
 }

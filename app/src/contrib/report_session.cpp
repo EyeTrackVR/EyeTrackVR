@@ -89,7 +89,7 @@ struct ReportSession::Impl {
                 if (error.empty()) {
                     (*result)();
                 } else {
-                    state.status = error;
+                    state.status = !config && error == tr("bug_report.error_unreachable") ? tr("bug_report.notice_unreachable") : error;
                     if (!config) show_line("bug_report.notice_unreachable");
                 }
                 if (on_change) on_change();
@@ -231,6 +231,7 @@ bool ReportSession::can_send() const {
 }
 
 std::string ReportSession::send_hint() const {
+    if (!impl_->config || !impl_->config->enabled) return "";
     if (impl_->description().empty()) return tr("bug_report.hint_describe");
     if (!impl_->consented()) return tr("bug_report.hint_tick_both");
     return "";

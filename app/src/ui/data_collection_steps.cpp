@@ -1,4 +1,4 @@
-// The Record & contribute tab: Setup, Capture, Agreement, Upload
+// The recording tab: Setup, Record, Agreement, Upload
 #include <array>
 #include <utility>
 
@@ -70,8 +70,11 @@ void DataCollectionPage::steps(cui_ctx* ctx) {
 
 void DataCollectionPage::setup_step(cui_ctx* ctx) {
     const bool low = is_low(ctx);
-    ui::heading(ctx, tr("contributions.setup_title"), kTitleSize);
-    ui::text(ctx, tr("contributions.setup_intro"), {.width = CUI_FILL});
+    {
+        const auto intro = ui::column(ctx, {.width = CUI_FILL, .gap = 4});
+        ui::heading(ctx, tr("contributions.setup_title"), kTitleSize);
+        ui::text(ctx, tr("contributions.setup_intro"), {.width = CUI_FILL});
+    }
     const auto sections = low ? ui::row(ctx, {.width = CUI_FILL, .gap = kGap, .align = CUI_ALIGN_STRETCH})
                               : ui::column(ctx, {.width = CUI_FILL, .gap = kGap});
     {
@@ -97,16 +100,23 @@ void DataCollectionPage::headset_field(cui_ctx* ctx, cui_size width) {
 
 void DataCollectionPage::capture_step(cui_ctx* ctx) {
     const Session::State& state = session_->state();
-    ui::heading(ctx, tr("contributions.capture_title"), kTitleSize);
-    ui::text(ctx, tr("contributions.capture_text"), {.width = CUI_FILL});
-    const auto box = ui::section(ctx, "", {.gap = 12});
-    ui::text(ctx, state.capture_status, {.size = 15, .bold = true, .width = CUI_FILL});
     if (state.capturing) {
+        const auto box = ui::section(ctx, tr("contributions.capture_title"), {.gap = 12});
+        ui::text(ctx, state.capture_status.empty() ? tr("contributions.capture_starting") : state.capture_status,
+                 {.size = 15, .bold = true, .width = CUI_FILL});
         ui::progress(ctx, state.capture_progress.value_or(-1));
-        ui::muted(ctx, state.capture_detail, {.tabular = true, .width = CUI_FILL});
+        if (!state.capture_detail.empty()) ui::muted(ctx, state.capture_detail, {.tabular = true, .width = CUI_FILL});
         if (ui::button(ctx, tr("contributions.stop_capture_btn"), {.look = ui::Look::Danger, .id = "stop"})) session_->stop_capture();
-    } else if (ui::button(ctx, tr("contributions.start_capture_btn"),
-                          {.look = ui::Look::Accent, .enabled = session_->can_start_capture(), .id = "start"})) {
+        return;
+    }
+    if (session_->shows_continue()) {
+        ui::heading(ctx, state.selection, kTitleSize);
+    } else {
+        if (!state.capture_status.empty()) ui::text(ctx, state.capture_status, {.width = CUI_FILL});
+        ui::text(ctx, tr("contributions.capture_text"), {.width = CUI_FILL});
+    }
+    if (ui::button(ctx, tr("contributions.start_capture_btn"),
+                   {.look = ui::Look::Accent, .enabled = session_->can_start_capture(), .id = "start"})) {
         session_->start_capture();
     }
 }

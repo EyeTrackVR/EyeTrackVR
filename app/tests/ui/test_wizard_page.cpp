@@ -173,7 +173,11 @@ TEST_CASE("wizard: a walk through setup with two named cameras") {
     w.back();  // off on the first step
     CHECK(w.step() == WizardStep::Language);
 
-    w.to_cameras();
+    w.next();
+    w.shot.keep("wizard-headset");
+    w.next();
+    REQUIRE(w.step() == WizardStep::Cameras);
+    w.shot.keep("wizard-cameras");
     CHECK(w.wait([&] {  // Next works once the scan has filled in the cameras
         w.next();
         return w.step() == WizardStep::Rotate;
@@ -181,9 +185,11 @@ TEST_CASE("wizard: a walk through setup with two named cameras") {
     CHECK(w.source(EyeId::Left) == kLeft);
     CHECK(w.source(EyeId::Right) == kRight);
     CHECK(w.page->style().refresh_hz > 0);
+    w.shot.keep("wizard-rotate");
 
     w.next();
     CHECK(w.step() == WizardStep::Done);  // no foveated rendering step here
+    w.shot.keep("wizard-done");
     CHECK(w.page->style().refresh_hz == 0);
     CHECK(!w.settings().gui_setup_wizard_done);
     w.next();

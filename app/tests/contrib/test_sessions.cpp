@@ -131,7 +131,7 @@ TEST_CASE_FIXTURE(Contribution, "a recording goes through setup, capture, agreem
     CHECK(page->state().notice.at(0).text == "18+ private test notice");
 
     CHECK_FALSE(page->next());  // no headset yet
-    CHECK(contains(page->state().status, "HMD"));
+    CHECK(page->state().status == tr("contributions.status_enter_hmd", {{"max", std::to_string(kMaxHmd)}}));
     page->set_hmd("Test HMD");
     CHECK(page->next());
     CHECK(page->state().step == Step::Capture);
@@ -204,7 +204,7 @@ TEST_CASE_FIXTURE(Contribution, "offline, the bundled agreement is shown and not
     CHECK(contains(text, "Fovea Labs LLC"));
     CHECK(contains(text, "support@fovea-labs.com"));
     CHECK(page->state().availability == tr("contributions.availability_offline"));
-    CHECK(page->state().status == tr("contributions.error_connection"));
+    CHECK(page->state().status.empty());  // the header is enough for a failed service check
     record();
     agree();
     CHECK_FALSE(page->can_upload());
@@ -403,7 +403,8 @@ TEST_CASE_FIXTURE(Report, "an unreachable service is asked again when the page o
     intercept([](const Seen&) { return Answer{0, {}, ""}; });
     open();
     CHECK(page->state().notice.at(0).text == tr("bug_report.notice_unreachable"));
-    CHECK(page->state().status == tr("bug_report.error_unreachable"));
+    CHECK(page->state().status == tr("bug_report.notice_unreachable"));
+    CHECK(page->send_hint().empty());
     intercept({});
     page->show();
     CHECK_FALSE(page->close());

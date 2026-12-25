@@ -12,6 +12,7 @@ import next_smartcal
 from calibration_state import request_overlay_stop, var
 from eye import EyeId
 from gaze_range_report import headset_report, log_report
+from localization import tr
 from next_smartcal import SMARTCAL_SPACE_ANGLE, next_smartcal_dot_tangents, smartcal_tangents_to_gaze
 from tests import interactive_overlay
 from tests.test_next_smartcal import GAZE_RANGE_LINE
@@ -191,11 +192,9 @@ def test_the_report_lists_every_direction(english):
         "Your gaze limits are 40° sideways, 15° up and 40° down.",
     ]
     assert len(headset_report(result)) <= 400
-    assert headset_report(None) == "The check stopped before it finished."
-    assert log_report(None, no_range=True) == (
-        "The check could not be scored: the overlay did not report where it showed the dots."
-    )
-    assert "No tracked gaze" in headset_report(check.score(points, {}, GAZE_RANGE, SETTINGS))
+    assert headset_report(None) == tr("range_check.stopped")
+    assert log_report(None, no_range=True) == tr("range_check.no_range")
+    assert tr("range_check.not_tracked") in headset_report(check.score(points, {}, GAZE_RANGE, SETTINGS))
 
 
 @pytest.fixture

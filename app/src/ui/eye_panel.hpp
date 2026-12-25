@@ -34,7 +34,7 @@ public:
     void end_cropping();
 
 private:
-    void picture(cui_ctx* ctx, float size, const std::string& status);  // status: on top of it, or in its place
+    void picture(cui_ctx* ctx, float size, const std::string& status, bool no_camera);
     void rotation_controls(cui_ctx* ctx, const CameraConfig& camera);
     void crop_box(cui_ctx* ctx, float width, float height);
     void change(const std::function<void(CameraConfig&)>& change);

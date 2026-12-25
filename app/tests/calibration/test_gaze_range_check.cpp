@@ -84,9 +84,8 @@ TEST_CASE("recorded gaze scores and reads as in Python") {
         }
     }
     i18n::init("en");
-    CHECK(range_check::headset_report(std::nullopt) == "The check stopped before it finished.");
-    CHECK(range_check::log_report(std::nullopt, true) ==
-          "The check could not be scored: the overlay did not report where it showed the dots.");
+    CHECK(range_check::headset_report(std::nullopt) == tr("range_check.stopped"));
+    CHECK(range_check::log_report(std::nullopt, true) == tr("range_check.no_range"));
 }
 
 TEST_CASE("a gaze that is not a number misses its dot, as in Python") {
@@ -157,7 +156,7 @@ TEST_CASE("the check says so when the overlay did not log its range") {
     tools.keep_going = [] { return true; };
     gaze_range_check_overlay(eyes, env.config.get()->settings, true, tools);
     REQUIRE(headset.commands.size() > 2);
-    CHECK(headset.commands[headset.commands.size() - 2].rfind("50 The check could not be scored", 0) == 0);
+    CHECK(headset.commands[headset.commands.size() - 2] == "50 " + tr("range_check.no_range"));
 }
 
 TEST_CASE("a stop ends the check and closes the overlay") {

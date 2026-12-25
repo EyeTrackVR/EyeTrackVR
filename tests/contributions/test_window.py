@@ -8,6 +8,7 @@ import tkinter as tk
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eyetrackapp"))
+from contributions.bundles import MAX_HMD
 from contributions.client import ContributionClient, save
 from contributions.window import ContributionWindow, dataset_consents, version_label
 from localization import tr, tr_english
@@ -109,7 +110,7 @@ def test_recording_advances_to_readable_agreement_before_upload(root, tmp_path):
     ui.capture_stopped(capture)
     assert ui.step == 2
     assert ui._capture_path == capture.resolve()
-    assert "Automatically attached" in ui.selection.get()
+    assert ui.selection.get() == tr("contributions.selection_attached", size="0.0")
     assert not hasattr(ui, "pick_source")
     assert not hasattr(ui, "choose")
     assert "Current 18+ terms" in ui.notice.get("1.0", "end")
@@ -233,7 +234,7 @@ def test_hmd_guidance_and_support_details_without_exposing_the_receipt(root, tmp
     ui.hmd.set("x" * 200)
     assert "at most" in ui.hmd_hint.cget("text")
     ui.continue_flow()
-    assert ui.step == 0 and "HMD" in ui.status.get()
+    assert ui.step == 0 and ui.status.get() == tr("contributions.status_enter_hmd", max=MAX_HMD)
     ui.hmd.set("Bigscreen Beyond‮  2e")
     assert "Encrypted" in ui.hmd_hint.cget("text")
     sid = "b" * 32
@@ -280,7 +281,7 @@ def test_full_daily_quota_is_announced_before_recording(root, tmp_path):
     ui = ContributionWindow(root, client=client)
     ui.window.withdraw()
     drain(root, lambda: ui.config is not None)
-    assert "upload limit reached" in ui.availability.get() and "prohurtz" in ui.availability.get()
+    assert ui.availability.get() == tr("contributions.availability_daily_limit")
     assert "prohurtz on Discord" in ui.status.get() and "Resume" in ui.status.get()
     ui.close()
 

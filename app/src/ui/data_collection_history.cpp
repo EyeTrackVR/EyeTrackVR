@@ -19,7 +19,7 @@ namespace {
 using HistoryRow = contrib::ContributionSession::HistoryRow;
 
 constexpr float kPad = 6, kGap = 12;
-constexpr float kHeaderHeight = 38, kTableSides = 18, kCellSides = 18;  // of CUI's table
+constexpr float kTableSides = 18, kCellSides = 18;  // of CUI's table
 
 std::string size_text(const HistoryRow& row) { return fmt::format("{:.1f} MiB", static_cast<double>(row.size) / (1024.0 * 1024.0)); }
 std::string short_id(const HistoryRow& row) { return row.id.substr(0, 8); }
@@ -33,15 +33,17 @@ const HistoryRow* find_row(const contrib::ContributionSession::State& state, con
 
 void DataCollectionPage::history(cui_ctx* ctx) {
     const auto id = ui::id_scope(ctx, "history");
+    if (session_->state().history.empty()) {
+        const auto centre = ui::column(ctx, {.width = CUI_FILL, .height = CUI_FILL, .pad_x = 24, .gap = 12,
+                                             .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER});
+        ui::text(ctx, tr("contributions.history_empty"), {.align = CUI_TEXT_CENTER, .width = CUI_FILL});
+        restore_button(ctx);
+        return;
+    }
     const cui_scroll_opts area{.id = "list", .width = CUI_FILL, .height = CUI_FILL, .fade_edges = true};
     cui_scroll_begin(ctx, &area);
     {
         const auto content = ui::column(ctx, {.width = CUI_FILL, .pad_y = kPad, .gap = kGap});
-        {
-            const auto top = ui::column(ctx, {.id = "top", .width = CUI_FILL, .gap = 4});
-            ui::heading(ctx, tr("contributions.history_title"));
-            ui::text(ctx, tr("contributions.history_intro"), {.color = CUI_COLOR_TEXT_MUTED, .width = CUI_FILL});
-        }
         history_table(ctx);
         const auto bottom = ui::column(ctx, {.id = "bottom", .width = CUI_FILL, .gap = kGap});
         history_buttons(ctx);
@@ -74,9 +76,8 @@ void DataCollectionPage::history_table(cui_ctx* ctx) {
         columns[i] = {.title = tr(titles[i]).c_str(), .width = i == 1 ? CUI_FILL : CUI_PX(widths[i])};
 
     const float headset_width = cui_get_rect(ctx, cui_make_id(ctx, "list")).w - widths[0] - widths[2] - widths[3] - widths[4] - kTableSides;
-    const float height = ui::height_left(ctx, "list", {"top", "bottom"}, 2 * kPad + 2 * kGap, 170);
-    const auto area = ui::stack(ctx, {.width = CUI_FILL, .height = CUI_PX(height)});
-    const cui_table_opts opts{.height = CUI_FILL, .compact = true, .selectable = true};
+    const float height = ui::height_left(ctx, "list", {"bottom"}, 2 * kPad + kGap, 170);
+    const cui_table_opts opts{.height = CUI_PX(height), .compact = true, .selectable = true};
     std::string picked;
     if (cui_table_begin_ex(ctx, "contributions", columns.data(), static_cast<int>(columns.size()), &opts)) {
         for (const HistoryRow& row : state.history) {
@@ -92,12 +93,6 @@ void DataCollectionPage::history_table(cui_ctx* ctx) {
             cell(short_id(row), true);
         }
         cui_table_end(ctx);
-    }
-    if (state.history.empty()) {
-        const auto centre = ui::column(ctx, {.width = CUI_FILL, .height = CUI_FILL, .pad_top = kHeaderHeight, .pad_right = 24,
-                                             .pad_left = 24, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER});
-        ui::text(ctx, tr("contributions.history_empty"),
-                 {.color = CUI_COLOR_TEXT_MUTED, .align = CUI_TEXT_CENTER, .width = CUI_FILL});
     }
     if (!picked.empty()) session_->select(picked);
 }
@@ -127,8 +122,13 @@ void DataCollectionPage::history_buttons(cui_ctx* ctx) {
         withdraw(sid);
     ui::spacer(ctx);
     const auto receipts = ui::row(ctx, {.gap = 8});  // these two stay together on a new line
-    if (ui::button(ctx, tr("contributions.save_receipt_btn"), {.enabled = free && !files_.open(), .id = "save"})) export_receipt(sid);
-    if (ui::button(ctx, tr("contributions.restore_receipt_btn"), {.enabled = free && !files_.open(), .id = "restore"})) import_receipt();
+    if (ui::button(ctx, tr("contributions.save_receipt_btn"), {.enabled = one && !files_.open(), .id = "save"})) export_receipt(sid);
+    restore_button(ctx);
+}
+
+void DataCollectionPage::restore_button(cui_ctx* ctx) {
+    if (ui::button(ctx, tr("contributions.restore_receipt_btn"), {.enabled = !blocked() && !files_.open(), .id = "restore"}))
+        import_receipt();
 }
 
 void DataCollectionPage::withdraw(const std::string& sid) {

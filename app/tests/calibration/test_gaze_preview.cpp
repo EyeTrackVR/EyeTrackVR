@@ -75,7 +75,7 @@ TEST_CASE("the preview shows the gaze until it is stopped") {
     run.join();
     const Strings commands = fake.commands();
     REQUIRE(commands.size() >= 3);
-    CHECK(commands.front() == "50 Follow the dot with your eyes|The ring shows where EyeTrackVR sees you looking");
+    CHECK(commands.front() == "50 Follow the dot with your eyes|The ring shows your gaze.");
     CHECK(commands[1] == "140 0.0000 0.0000 1.0000");
     CHECK(commands.back() == "200");
     CHECK(env.notices().empty());

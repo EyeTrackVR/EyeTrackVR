@@ -272,7 +272,7 @@ TEST_CASE("a recording that fails or gets no frames leaves nothing behind") {
         listener.progress = [](int, int) { throw std::runtime_error("exploded"); };
         CollectionRun(store, eyes, false, cancel, listener, tools).run();
         CHECK(cancel.is_set());
-        CHECK(said[1] == "Error during collection: exploded");
+        CHECK(said[1] == tr("data_collection.status_error", {{"error", "exploded"}}));
         CHECK(said.back() == tr("data_collection.status_cancelled"));
     }
     SUBCASE("labels that can't be written") {

@@ -259,7 +259,6 @@ WizardPage::Action WizardPage::footer(cui_ctx* ctx) {
 
 // Every language in plain sight, each in its own name
 void WizardPage::language_step(cui_ctx* ctx) {
-    ui::text(ctx, tr("wizard.language_intro"), {.width = CUI_FILL});
     int chosen = -1;
     for (size_t i = 0; i < run_->languages.size(); i++)
         if (run_->languages[i].code == i18n::active_language()) chosen = static_cast<int>(i);
@@ -273,7 +272,6 @@ void WizardPage::language_step(cui_ctx* ctx) {
 
 // One card each. Not CUI's radio cards, which only wrap at spaces: Japanese has none
 void WizardPage::headset_step(cui_ctx* ctx) {
-    ui::text(ctx, tr("wizard.headset_intro"), {.width = CUI_FILL});
     const auto list = ui::column(ctx, {.width = CUI_FILL, .gap = 8});
     int chosen = 0;
     for (size_t i = 0; i < run_->headsets.size(); i++)
@@ -321,7 +319,6 @@ void WizardPage::done_step(cui_ctx* ctx) {
         ui::text(ctx, tr("wizard.done_tracker", {{"tracker", std::string(tracker_name(config->settings))}}), {.width = CUI_FILL});
     }
     ui::text(ctx, tr("wizard.done_where", {{"calibrate", tr("tracking.start_calibration")}}), {.width = CUI_FILL});
-    ui::muted(ctx, tr("wizard.done_reopen", {{"button", tr("wizard.open_btn")}}), {.width = CUI_FILL});
 }
 
 }  // namespace etvr

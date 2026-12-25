@@ -175,15 +175,18 @@ void add_receipt(const fs::path& folder) {
 TEST_CASE("contribute: a headset is asked for, then a recording runs and can be ended by closing the page") {
     Screen screen;
     screen.settle();
+    screen.shot.keep("contribute-setup");
     screen.step("###next");  // refused, and the field has the keyboard now
     CHECK(screen.find({"data", "record"}, "###start").w <= 0);
     screen.shot.type("My HMD");
     screen.run(2);
     screen.step("###next");
+    screen.shot.keep("contribute-ready");
     screen.step("###start");
     CHECK(screen.engine.starts == 1);
     CHECK(screen.engine.overlay);
 
+    screen.engine.listener.status(tr("data_collection_prompts.look_left"));
     screen.engine.listener.progress(3, 12);
     screen.run(2);
     screen.shot.keep("contribute-recording");
@@ -289,6 +292,7 @@ TEST_CASE("contribute: a receipt is saved to a new file and restored on another 
         Screen screen;
         screen.settle();
         show_history(screen);
+        screen.shot.keep("contribute-history-empty");
         screen.past("###restore");
         type_path(screen, away / "receipt.json");
         screen.past("###copy");  // the restored one is selected

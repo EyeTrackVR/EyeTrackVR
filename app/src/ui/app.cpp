@@ -204,7 +204,8 @@ void App::tick() {
 }
 
 void App::help_buttons(cui_ctx* ctx) {
-    if (ui::button(ctx, tr("tracking.contribute_data_btn"), {.id = "contribute"}) && shell_.current() != "data") shell_.show("data");
+    if (shell_.current() != DataCollectionPage::kId && ui::button(ctx, tr("tracking.contribute_data_btn"), {.id = "contribute"}))
+        shell_.show(DataCollectionPage::kId);
     if (ui::button(ctx, tr("tracking.bug_report_btn"), {.id = "report"})) shell_.show("bug");
 }
 

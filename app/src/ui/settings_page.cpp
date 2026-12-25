@@ -79,7 +79,7 @@ void SettingsPage::general(cui_ctx* ctx) {
     check("gui_update_beta", "settings_general.update_beta", "settings_general.update_beta_tip");
     language(ctx);
     const auto cell = ui::row(ctx);
-    if (ui::button(ctx, tr("settings_general.check_now"), {.id = "check now", .tooltip = tr("settings_general.check_now_tip")})) {
+    if (ui::button(ctx, tr("settings_general.check_now"), {.id = "check now"})) {
         form_.flush();  // the beta tick may be newer than the last save
         update_dialog::check_now();
     }

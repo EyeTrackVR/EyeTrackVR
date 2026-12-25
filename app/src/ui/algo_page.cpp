@@ -379,7 +379,6 @@ void AlgoAdvancedPage::blink_section(cui_ctx* ctx) {
     }
     ui::separator(ctx);
     ui::text(ctx, tr("algo_blink.manual_tuning"), {.bold = true});
-    ui::muted(ctx, tr("algo_blink.hint"));
     {
         const auto columns = ui::row(ctx, {.width = CUI_FILL, .gap = kColumnGap, .align = CUI_ALIGN_START});
         eyelid_column(ctx, EyeId::Left);

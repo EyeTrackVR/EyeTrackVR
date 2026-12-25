@@ -58,6 +58,7 @@ private:
     void history(cui_ctx* ctx);
     void history_table(cui_ctx* ctx);
     void history_buttons(cui_ctx* ctx);
+    void restore_button(cui_ctx* ctx);
     void withdraw(const std::string& sid);
     void export_receipt(const std::string& sid);
     void import_receipt();

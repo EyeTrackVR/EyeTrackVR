@@ -72,9 +72,14 @@ float EyePanel::tracking_view_height(float size) {
     return kTitleHeight + kStatusHeight + size + ui::output_visualizer_height(size) + 3 * kGap;
 }
 
-void EyePanel::picture(cui_ctx* ctx, float size, const std::string& status) {
+void EyePanel::picture(cui_ctx* ctx, float size, const std::string& status, bool no_camera) {
     const auto square = ui::stack(ctx, {.width = CUI_PX(size), .height = CUI_PX(size), .align = CUI_ALIGN_CENTER,
                                         .justify = CUI_JUSTIFY_CENTER, .bg = theme::colors(ctx).surface, .radius = 8});
+    if (no_camera) {
+        // The source field already says that no camera is selected.
+        ui::icon(ctx, CUI_ICON_CAMERA, 24, CUI_COLOR_TEXT_MUTED);
+        return;
+    }
     const bool has_picture = preview_ && !preview_->picture.empty();
     if (has_picture) ui::image(ctx, "picture", preview_->picture, preview_version_, {.width = size, .height = size, .radius = 8});
     if (status.empty()) return;
@@ -114,7 +119,7 @@ void EyePanel::tracking_view(cui_ctx* ctx, float size, bool live) {
             ui::text(ctx, format_latency(*readout.latency_ms), {.nowrap = true, .tabular = true, .width = CUI_FILL});
         }
     }
-    picture(ctx, size, above ? std::string() : status);
+    picture(ctx, size, above ? std::string() : status, readout.status_key == "camera.status_no_camera");
     if (readout.needs_crop) {
         const auto box = ui::column(ctx, {.width = CUI_FILL, .height = CUI_PX(ui::output_visualizer_height(size)), .pad_x = 8,
                                           .justify = CUI_JUSTIFY_CENTER});

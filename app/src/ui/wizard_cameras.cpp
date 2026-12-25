@@ -229,8 +229,6 @@ void WizardCameras::frame(cui_ctx* ctx) {
     }
     if (headset_ == "psvr" && psvr2_supported_)
         ui::text(ctx, tr("wizard.cameras_intro_psvr2", {{"source", psvr2::kLabel}}), {.width = CUI_FILL});
-    else
-        ui::text(ctx, tr(one_camera() ? "wizard.cameras_intro_bigscreen" : "wizard.cameras_intro_etvr"), {.width = CUI_FILL});
     status_row(ctx);
     if (!scanning_ && found_.empty()) {
         ui::muted(ctx, tr(one_camera() ? "wizard.cameras_help_bigscreen" : "wizard.cameras_help_etvr"), {.width = CUI_FILL});
@@ -239,7 +237,7 @@ void WizardCameras::frame(cui_ctx* ctx) {
     fields(ctx);
     if (!scanning_ && !found_.empty() && guessed_ && Fields{trimmed(fields_.left), trimmed(fields_.right)} == autofilled_)
         ui::text(ctx, tr("wizard.cameras_guess"), {.size = 12, .width = CUI_FILL});
-    ui::muted(ctx, tr("wizard.cameras_manual_hint"), {.width = CUI_FILL});
+    if (!scanning_ && found_.empty()) ui::muted(ctx, tr("wizard.cameras_manual_hint"), {.width = CUI_FILL});
 }
 
 }  // namespace etvr
