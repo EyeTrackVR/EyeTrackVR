@@ -293,15 +293,13 @@ def test_coordinator_reset_eye_drops_only_that_eyes_history():
 
 
 @pytest.mark.parametrize("variant", HYBRID_VARIANTS)
-def test_pupil_head_only_on_etvr_exports(variant):
+def test_pupil_head_on_all_shipped_exports(variant):
     model = NEXT_Stereo_cls(stereo_model_file(variant))
     frame = model.chw(_Frame(1.0, _image()))
     model.forward(np.concatenate((frame, frame), axis=0)[None])
-    if variant.startswith("ETVR"):
-        assert model.last_raw_pupil.shape == (2,)
-        assert ((model.last_raw_pupil >= 0.0) & (model.last_raw_pupil <= 1.0)).all()
-    else:
-        assert model.pupil_index is None and model.last_raw_pupil is None
+    assert model.pupil_index is not None
+    assert model.last_raw_pupil.shape == (2,)
+    assert ((model.last_raw_pupil >= 0.0) & (model.last_raw_pupil <= 1.0)).all()
 
 
 def _expr(lid_l=0.8, lid_r=0.8):

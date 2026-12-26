@@ -8,7 +8,7 @@ val repoRoot: File = rootDir.parentFile.parentFile
 val appVersion = (findProperty("etvrVersion") as String?) ?: repoRoot.resolve("version.txt").readText().trim()
 val modelAssets = layout.buildDirectory.dir("generated/etvrAssets")
 
-val modelNames = listOf("NEXT_ETVR_122126.onnx")
+val modelNames = listOf("NEXT_ETVR_122626.onnx")
 // Sync, not Copy: a model that is no longer named must not stay in the APK.
 val copyModels = tasks.register<Sync>("copyModels") {
     val models = repoRoot.resolve("eyetrackapp/assets/models")
