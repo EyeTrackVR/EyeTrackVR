@@ -134,6 +134,16 @@ float take_float(std::string_view& data) {
 
 }  // namespace
 
+bool quest_tracks(const Config& config) {
+    bool any = false;
+    for (const CaptureSource* source : {&config.left_eye.capture_source, &config.right_eye.capture_source}) {
+        if (!has_source(*source)) continue;
+        if (!is_quest_source(*source)) return false;
+        any = true;
+    }
+    return any;
+}
+
 bool is_quest_source(const CaptureSource& source) { return source_address::after_scheme(source, kQuestSourcePrefix).has_value(); }
 std::optional<EyeId> quest_source_side(const CaptureSource& source) { return source_address::side(source, kQuestSourcePrefix); }
 

@@ -9,17 +9,6 @@ namespace {
 
 const log::Logger logger("vrcft_module_messenger");
 
-std::optional<OscArg> to_arg(const std::string& field, const Json& value) {
-    static const Json kDefaults = settings_to_json(Settings{});
-    if (value.is_boolean()) return OscArg(value.get<bool>());
-    if (value.is_string()) return OscArg(value.get<std::string>());
-    if (!value.is_number()) return std::nullopt;
-    // The module reads by type: 1 for a setting that holds fractions must go out as 1.0
-    const auto known = kDefaults.find(field);
-    if (value.is_number_float() || (known != kDefaults.end() && known->is_number_float())) return OscArg(value.get<double>());
-    return OscArg(value.get<int32_t>());
-}
-
 }  // namespace
 
 void send_module_message(const VrcftModuleMessage& message, OscClient& client) {
@@ -31,7 +20,15 @@ void send_module_message(const VrcftModuleMessage& message, OscClient& client) {
 }
 
 void queue_module_settings(OscQueue& queue, const Json& settings) {
-    for (const auto& [field, value] : settings.items()) queue.push_latest(VrcftModuleMessage{"set", field, to_arg(field, value)});
+    for (const auto& [field, value] : settings.items()) {
+        if (field == "gui_VRCFTModuleIPAddress" && value.is_string())
+            queue.push_latest(VrcftModuleMessage{"set", field, value.get<std::string>()});
+        else if (field == "gui_VRCFTModulePort" && value.is_number_integer())
+            queue.push_latest(VrcftModuleMessage{"set", field, value.get<int32_t>()});
+        else if ((field == "gui_ShouldEmulateEyeWiden" || field == "gui_ShouldEmulateEyeSquint" || field == "gui_ShouldEmulateEyebrows") &&
+                 value.is_boolean())
+            queue.push_latest(VrcftModuleMessage{"set", field, value.get<bool>()});
+    }
 }
 
 }  // namespace etvr

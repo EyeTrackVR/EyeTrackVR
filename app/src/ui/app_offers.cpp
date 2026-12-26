@@ -18,7 +18,9 @@ constexpr double kQuestIntervalS = 1.0;
 AppOffers::AppOffers(ConfigStore& config, SetSources set_sources, AppOfferChecks checks)
     : config_(config), set_sources_(std::move(set_sources)), checks_(std::move(checks)) {}
 
-AppOffers::~AppOffers() {
+AppOffers::~AppOffers() { wait_for_check(); }
+
+void AppOffers::wait_for_check() {
     if (face_check_.joinable()) face_check_.join();
 }
 
@@ -56,7 +58,7 @@ void AppOffers::check_face_apps() {
     face_next_ = now + vrcft_app::kCheckIntervalS;
     if (!tracking_page_ || !window_visible_) return;  // nobody would see the question
     face_busy_ = true;
-    if (face_check_.joinable()) face_check_.join();  // it has posted its result
+    wait_for_check();  // it has posted its result
     face_check_ = std::thread([this, alive = std::weak_ptr(alive_), config = config_.get(), checks = checks_] {
         log::set_thread_name("FaceApps");
         std::optional<Face> found;

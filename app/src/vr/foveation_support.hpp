@@ -1,4 +1,4 @@
-// Where "Foveated rendering support" can do anything, so the app only offers it there (ovr/foveation_support.py).
+// Where "Share gaze with games" can do anything, so the app only offers it there (ovr/foveation_support.py).
 // Any thread
 #pragma once
 #include <optional>

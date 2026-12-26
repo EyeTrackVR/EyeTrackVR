@@ -420,6 +420,10 @@ TEST_CASE("the app details name the setup and nothing personal") {
     settings.gui_NEXT = true;
     const std::string details = app_details(settings);
     CHECK(details.starts_with("App: "));
-    CHECK(contains(details, "\nTracker: NEXT"));
+    CHECK(contains(details, "\nTracker: NEXT\n"));
+    settings.gui_LEAP = true;
+    CHECK(contains(app_details(settings), "\nTracker: NEXT\n"));
+    settings.gui_NEXT = false;
+    CHECK(contains(app_details(settings), "\nTracker: LEAP\n"));
     CHECK(redact(details) == details);
 }

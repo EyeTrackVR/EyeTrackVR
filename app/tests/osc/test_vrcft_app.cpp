@@ -44,17 +44,17 @@ TEST_CASE("the ETVR module is missing only from a module folder that is there") 
 
 TEST_CASE("module settings become set commands with the type of the setting") {
     OscQueue queue(kOscQueueSize);
-    // The multiplier holds fractions, whatever whole number is typed
     queue_module_settings(queue, {{"gui_OutputMultiplier", 1}, {"gui_ShouldEmulateEyeWiden", true}, {"gui_VRCFTModuleIPAddress", "127.0.0.1"},
-                                  {"gui_VRCFTModulePort", 8889}, {"gui_WidenThresholdV1_max", 0.75}});
+                                  {"gui_VRCFTModulePort", 8889}, {"gui_WidenThresholdV1_max", 0.75}, {"gui_LEAP", true},
+                                  {"gui_ShouldEmulateEyeSquint", false}, {"gui_ShouldEmulateEyebrows", true}});
     osc_test::RecordingClient client;
     while (const auto message = queue.try_pop()) send_module_message(std::get<VrcftModuleMessage>(*message), client);
     CHECK(client.sent == std::vector<osc_test::Sent>{
-                             {"/command/set/gui_OutputMultiplier/", {1.0}},
+                             {"/command/set/gui_ShouldEmulateEyeSquint/", {false}},
                              {"/command/set/gui_ShouldEmulateEyeWiden/", {true}},
+                             {"/command/set/gui_ShouldEmulateEyebrows/", {true}},
                              {"/command/set/gui_VRCFTModuleIPAddress/", {"127.0.0.1"s}},
                              {"/command/set/gui_VRCFTModulePort/", {int32_t{8889}}},
-                             {"/command/set/gui_WidenThresholdV1_max/", {0.75}},
                          });
     // A command needs a name, a field and a value
     const osc_test::LogCapture log;

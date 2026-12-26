@@ -29,7 +29,7 @@ struct AppContext {
 // How the shell shows a page. Asked for every frame, so it may change
 struct PageStyle {
     const char* icon = nullptr;  // with one the page has a button in the top navigation
-    bool in_navigation = true;   // false hides that button (the VRCFT page while the module is off)
+    bool in_navigation = true;   // false hides that button
     bool navigation = true;      // false hides the whole top row (wizard, data collection, bug report, advanced settings)
     bool help_buttons = true;    // the buttons on the left of the bottom row (Shell::set_help_buttons)
     bool bottom_row = true;

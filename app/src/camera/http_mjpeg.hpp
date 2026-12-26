@@ -1,7 +1,6 @@
-// Plain MJPEG-over-HTTP reader, used when FFmpeg cannot read a camera address (http_mjpeg.py)
+// Plain MJPEG-over-HTTP reader (http_mjpeg.py)
 #pragma once
 #include <memory>
-#include <optional>
 #include <string>
 
 #include <opencv2/videoio.hpp>
@@ -10,30 +9,30 @@
 
 namespace etvr {
 
-// Cuts the last complete JPEG out of the buffer, with everything before it. nullopt, with the buffer unchanged, when there is none
-std::optional<std::string> take_newest_jpeg(std::string& buffer);
-
 // Stands in for a camera opened by OpenCV. One thread. open() is not for use: the connection is given
 class MjpegHttpCapture : public cv::VideoCapture {
 public:
-    explicit MjpegHttpCapture(std::unique_ptr<http::Stream> stream);
+    // The first try leaves colour to FFmpeg. The fallback accepts colour too.
+    explicit MjpegHttpCapture(std::unique_ptr<http::Stream> stream, bool monochrome_only = false);
 
     bool isOpened() const override;
     void release() override;  // drops the connection
-    // The newest picture, BGR. Blocks up to 5 s for it; false when none came, the server was silent for 3 s or the connection ended
+    // Up to 5 s for the newest picture, BGR. A monochrome-only reader closes on colour.
     bool read(cv::OutputArray image) override;
     double get(int) const override { return 0.0; }
     bool set(int, double) override { return false; }
     // Blocks like read(). The next read() returns that picture
     bool wait_first_picture();
+    bool received() const { return received_; }  // anything, also what was no picture
 
 private:
-    bool next_image(cv::Mat& image);
+    bool next_image(cv::Mat& image, bool probe = false);
 
     std::unique_ptr<http::Stream> stream_;
+    const bool monochrome_only_;
     std::string buffer_;
-    size_t scanned_ = 0;  // of buffer_, already searched for the end of a picture
     cv::Mat first_;
+    bool received_ = false;
 };
 
 struct OpenedMjpeg {

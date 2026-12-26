@@ -1,4 +1,4 @@
-// The classic trackers' region of interest (ROI): cutting it out of a frame, and drawing it in Cropping mode
+// LEAP's region of interest (ROI): cutting it out of a frame, and drawing it in Cropping mode
 // NEXT never uses it: it gets the whole picture
 #pragma once
 #include <optional>

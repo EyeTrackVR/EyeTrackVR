@@ -9,6 +9,7 @@
 #include "core/ui_thread.hpp"
 #include "osc/streaming_target.hpp"
 #include "pipeline/capture_sources.hpp"
+#include "pipeline/face_runtime.hpp"
 #include "platform/login_autostart.hpp"
 #include "platform/os.hpp"
 #include "platform/process.hpp"
@@ -17,9 +18,10 @@
 #include "ui/bug_report_page.hpp"
 #include "ui/data_collection_page.hpp"
 #include "ui/dialogs.hpp"
+#include "ui/face_page.hpp"
+#include "ui/settings_advanced_page.hpp"
 #include "ui/settings_page.hpp"
 #include "ui/tracking_page.hpp"
-#include "ui/vrcft_page.hpp"
 #include "ui/widgets.hpp"
 #include "ui/wizard_page.hpp"
 #include "vr/integrations.hpp"
@@ -163,12 +165,17 @@ void App::add_pages(http::Client* service) {
     });
     const AppContext context = shell_.context();
     auto wizard = std::make_unique<WizardPage>(context, tracking_, dfr_);
-    shell_.add_page("tracking", std::make_unique<TrackingPage>(context, tracking_, actions_, [w = wizard.get()] { return w->paused(); }));
-    shell_.add_page("settings", std::make_unique<SettingsPage>(context, osc_, dfr_));
-    shell_.add_page("algo", std::make_unique<AlgoPage>(context, tracking_, runs_));
-    shell_.add_page("vrcft", std::make_unique<VrcftPage>(context, queue_));
-    shell_.add_page("settings_advanced", std::make_unique<SettingsAdvancedPage>(context));
-    shell_.add_page("algo_advanced", std::make_unique<AlgoAdvancedPage>(context, tracking_));
+    auto advanced = std::make_unique<SettingsAdvancedPage>(context, tracking_, queue_, dfr_);
+    shell_.add_page("tracking", std::make_unique<TrackingPage>(context, tracking_, actions_, *advanced, [w = wizard.get()] { return w->paused(); }));
+    shell_.add_page("settings", std::make_unique<SettingsPage>(context, osc_, *advanced));
+    shell_.add_page("algo", std::make_unique<AlgoPage>(context, tracking_, runs_, *advanced));
+    if (config_.get()->face_camera) {
+        face_ = std::make_unique<FaceRuntime>(config_, tracking_.camera_deps(), [this](const FaceShapes& shapes, bool active) {
+            osc_.output_camera_face(shapes, active);
+        });
+        shell_.add_page("face", std::make_unique<FacePage>(config_, tracking_, *face_));
+    }
+    shell_.add_page(SettingsAdvancedPage::kId, std::move(advanced));
     shell_.add_page("wizard", std::move(wizard));
     shell_.add_page("data", std::make_unique<DataCollectionPage>(context, *recorder_, std::move(data)));
     shell_.add_page("bug", std::make_unique<BugReportPage>(context, std::move(report)));
@@ -197,14 +204,15 @@ void App::tick() {
     }
     tracking_.tick();
     background_tick(false);
-    if (shell_.current() == "vrcft" && !config_.get()->settings.gui_osc_vrcft_v2) shell_.show("settings");
+    if (face_) face_->tick(tracking_.paused(), shell_.visible() && shell_.current() == "face");
     offers_.tick(shell_.current() == "tracking", shell_.visible(), tracking_.paused());
 }
 
 void App::help_buttons(cui_ctx* ctx) {
-    if (shell_.current() != DataCollectionPage::kId && ui::button(ctx, tr("tracking.contribute_data_btn"), {.id = "contribute"}))
+    const bool small = ui::small_footer(ctx);
+    if (shell_.current() != DataCollectionPage::kId && ui::button(ctx, tr("tracking.contribute_data_btn"), {.small = small, .id = "contribute"}))
         shell_.show(DataCollectionPage::kId);
-    if (ui::button(ctx, tr("tracking.bug_report_btn"), {.id = "report"})) shell_.show("bug");
+    if (ui::button(ctx, tr("tracking.bug_report_btn"), {.small = small, .id = "report"})) shell_.show("bug");
 }
 
 // Not on top of the first-run setup wizard. Started in the background: once the user opens the window
@@ -282,6 +290,7 @@ void App::shutdown() {
         recorder_.reset();
     });
     guarded("Saving the camera settings", [&] {
+        if (face_) face_->request_stop();
         tracking_.request_stop();
         tracking_.flush_save();
     });
@@ -304,6 +313,8 @@ void App::shutdown() {
     dfr.join();
     osc.join();
     if (openvr_) guarded("OpenVR shutdown", [&] { openvr_->shutdown(); });
+    if (face_ && !face_->stop(0.2)) (void)face_.release();  // the process ends anyway
+    face_.reset();
     if (leaves_model_copies()) guarded("Removing copies of the models", remove_model_copies_later);
 }
 

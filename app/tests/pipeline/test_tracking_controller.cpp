@@ -29,7 +29,7 @@ struct Rig {
     std::vector<bool> timer;
     std::unique_ptr<TrackingController> tracking;
 
-    Rig() { use_ahrac(store); }
+    Rig() { use_leap(store); }
     ~Rig() {
         cameras.released.set();
         tracking.reset();
@@ -39,6 +39,7 @@ struct Rig {
     TrackingController& start(bool paused = false) {
         TrackingControllerDeps deps;
         deps.eye.camera = cameras.deps();
+        deps.eye.processor.onnx = fake_leap;
         deps.searches = {[this] { return *found.uvc; }, [this] { return *found.network; }, [this](const auto&) { return *found.serial; }};
         deps.steam_frame = steam_frame;
         deps.psvr2_supported = psvr2;
@@ -387,6 +388,20 @@ TEST_CASE("cropping is for one eye at a time, and ends when NEXT is selected") {
     tracking.tick();
     CHECK_FALSE(tracking.cropping());
     CHECK_FALSE(tracking.eye(EyeId::Right).in_roi_mode());
+}
+
+TEST_CASE("choosing NEXT ends LEAP's calibration on the screen") {
+    Rig rig;
+    TrackingController& tracking = rig.start();
+    rig.connect("a.mp4", "b.mp4");
+    tracking.start_calibration();
+    REQUIRE(wait_until([&] { return tracking.calibration_running(); }));
+    tracking.tick();
+    CHECK(tracking.calibration_running());
+    rig.store.update({{"gui_NEXT", true}, {"gui_LEAP", false}});
+    tracking.tick();
+    CHECK_FALSE(tracking.calibration_running());
+    CHECK(tracking.recenter_available());
 }
 
 TEST_CASE("an eye being cropped still gets camera pictures after its source changed") {

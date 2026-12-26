@@ -94,6 +94,8 @@ Scope field(cui_ctx* ctx, Text label, const FieldOpts& opts = {});
 void spacer(cui_ctx* ctx);  // takes the free space of a row or column
 void gap(cui_ctx* ctx, float size);
 void separator(cui_ctx* ctx);
+// Keep the two groups of footer buttons on one line in longer languages.
+inline bool small_footer(cui_ctx* ctx) { return cui_viewport_size(ctx).x < 780; }
 
 // ---- Text ----
 

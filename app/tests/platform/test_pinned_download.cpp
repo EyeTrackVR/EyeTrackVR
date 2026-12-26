@@ -11,7 +11,7 @@
 #include "platform/zip.hpp"
 
 using namespace etvr;
-using namespace etvr::webview;
+using namespace etvr::pinned;
 namespace fs = paths::fs;
 
 namespace {
@@ -34,14 +34,14 @@ struct FakeClient final : http::Client {
 };
 
 struct Setup {
-    private_files::TempDir folder{"etvr-engine-"};
+    private_files::TempDir folder{"etvr-download-"};
     fs::path home = folder.path() / "data" / "webview";
     FakeClient client;
-    EngineRelease release;
+    Release release;
     Event cancel;
 
     Setup() {
-        const fs::path archive = folder.path() / "engine.zip";
+        const fs::path archive = folder.path() / "browser.zip";
         zip::Writer writer(archive);
         writer.add("browser", std::string("\x7f" "ELF") + std::string(500, 'x'));
         writer.add("LICENSE", "terms");
@@ -50,7 +50,7 @@ struct Setup {
         client.body = paths::read_file(archive);
         release = {"browser-v2", "https://example.invalid/browser.zip", sha256_hex(client.body), client.body.size(), "browser"};
     }
-    void install() { install_engine(release, home, cancel, {}, client); }
+    void install() { pinned::install(release, home, cancel, {}, client); }
     // Nothing of a failed installation stays, whatever was there before
     bool empty() const {
         return std::all_of(fs::directory_iterator(home), fs::directory_iterator(),
@@ -64,16 +64,16 @@ TEST_CASE("the browser is downloaded once, with its license, and takes the place
     Setup setup;
     fs::create_directories(setup.home / "browser-v1");
     fs::create_directories(setup.home / "download-killed");
-    CHECK(installed_engine(setup.release, setup.home).empty());
+    CHECK(installed(setup.release, setup.home).empty());
     uint64_t last = 0;
-    install_engine(setup.release, setup.home, setup.cancel, [&](uint64_t done, uint64_t total) {
+    pinned::install(setup.release, setup.home, setup.cancel, [&](uint64_t done, uint64_t total) {
         CHECK(total == setup.release.size);
         CHECK(done > last);
         last = done;
     }, setup.client);
     CHECK(last == setup.release.size);
 
-    const fs::path program = installed_engine(setup.release, setup.home);
+    const fs::path program = installed(setup.release, setup.home);
     CHECK(program == setup.home / "browser-v2" / "browser");
     CHECK(paths::read_file(setup.home / "browser-v2" / "LICENSE") == "terms");
     CHECK(paths::read_file(setup.home / "browser-v2" / "locales" / "en.pak") == "words");
@@ -94,14 +94,14 @@ TEST_CASE("a download that is not the pinned file is never installed") {
     for (const std::string& body :
          {genuine + "x", genuine.substr(0, genuine.size() - 1), std::string(genuine.size(), 'x'), std::string()}) {
         setup.client.body = body;
-        CHECK_THROWS_AS(setup.install(), BadEngine);
+        CHECK_THROWS_AS(setup.install(), BadDownload);
         CHECK(setup.empty());
     }
     // The right file, but broken
     setup.client.body = "no archive";
     setup.release.sha256 = sha256_hex(setup.client.body);
     setup.release.size = setup.client.body.size();
-    CHECK_THROWS_AS(setup.install(), BadEngine);
+    CHECK_THROWS_AS(setup.install(), BadDownload);
     CHECK(setup.empty());
 }
 
@@ -118,10 +118,10 @@ TEST_CASE("a refused or cancelled download leaves nothing") {
 
 TEST_CASE("both kinds of Linux computer have a browser, from the project that makes it") {
     for (const char* machine : {"x86_64", "aarch64"}) {
-        const auto release = engine_release(machine);
+        const auto release = webview::engine_release(machine);
         REQUIRE(release);
         CHECK(release->url.starts_with("https://github.com/electron/electron/releases/download/"));
         CHECK(release->sha256.size() == 64);
     }
-    CHECK_FALSE(engine_release("riscv64"));
+    CHECK_FALSE(webview::engine_release("riscv64"));
 }

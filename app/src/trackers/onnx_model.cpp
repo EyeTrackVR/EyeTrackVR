@@ -25,7 +25,7 @@ constexpr uint32_t kNumber = 0, kFixed64 = 1, kBytes = 2, kFixed32 = 5;
 namespace model { constexpr uint32_t kGraph = 7, kOperators = 8; }
 namespace graph { constexpr uint32_t kNode = 1, kConstant = 5, kInput = 11, kOutput = 12; }
 namespace node { constexpr uint32_t kInput = 1, kOutput = 2, kOp = 4, kAttribute = 5, kDomain = 7; }
-namespace attribute { constexpr uint32_t kName = 1, kFloat = 2, kInt = 3, kText = 4, kTensor = 5, kGraph = 6, kInts = 8, kGraphs = 11, kType = 20; }
+namespace attribute { constexpr uint32_t kName = 1, kFloat = 2, kInt = 3, kTensor = 5, kGraph = 6, kInts = 8, kGraphs = 11, kType = 20; }
 namespace tensor { constexpr uint32_t kDims = 1, kType = 2, kName = 8, kRaw = 9, kLocation = 14; }
 
 [[noreturn]] void fail(const std::string& why) { throw std::runtime_error("The ONNX model can't be taken apart: " + why); }
@@ -228,12 +228,6 @@ std::optional<float> Node::number(std::string_view name) const {
     return result;
 }
 
-std::string_view Node::text(std::string_view name) const {
-    const auto found = attributes.find(name);
-    const auto value = found == attributes.end() ? std::nullopt : find(found->second, attribute::kText);
-    return value ? value->bytes : std::string_view{};
-}
-
 std::vector<int64_t> Node::integers(std::string_view name) const {
     std::vector<int64_t> result;
     const auto found = attributes.find(name);
@@ -301,12 +295,6 @@ std::vector<int64_t> Model::integers(std::string_view tensor) const {
     return numbers;
 }
 
-std::vector<std::string> Model::constants() const {
-    std::vector<std::string> names;
-    for (const auto& [name, bytes] : constants_) names.push_back(name);
-    return names;
-}
-
 void Model::set_constant(const std::string& tensor, const Constant& value) { constants_[tensor] = keep(write_constant(tensor, value)); }
 
 void Model::set_integer(Node& node, const std::string& name, int64_t value) {
@@ -314,14 +302,6 @@ void Model::set_integer(Node& node, const std::string& name, int64_t value) {
     put(out, attribute::kName, name);
     put(out, attribute::kInt, static_cast<uint64_t>(value));
     put(out, attribute::kType, uint64_t{2});
-    node.attributes[name] = keep(std::move(out));
-}
-
-void Model::set_integers(Node& node, const std::string& name, const std::vector<int64_t>& values) {
-    std::string out;
-    put(out, attribute::kName, name);
-    for (const int64_t value : values) put(out, attribute::kInts, static_cast<uint64_t>(value));
-    put(out, attribute::kType, uint64_t{7});
     node.attributes[name] = keep(std::move(out));
 }
 
@@ -342,8 +322,8 @@ bool Model::has_halves() const {
 }
 
 void Model::use_float32() {
-    for (const std::string& name : constants()) {
-        if (is_half(constants_.at(name))) set_constant(name, to_float32(constant(name)));
+    for (auto& [name, bytes] : constants_) {
+        if (is_half(bytes)) bytes = keep(write_constant(name, to_float32(read_constant(bytes))));
     }
     for (Node& changed : nodes) {
         for (auto& [name, bytes] : changed.attributes) {

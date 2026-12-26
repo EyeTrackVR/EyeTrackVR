@@ -33,6 +33,7 @@ public:
     AppOffers(ConfigStore& config, SetSources set_sources, AppOfferChecks checks = {});
     ~AppOffers();  // waits for the process list
     AppOffers(const AppOffers&) = delete;
+    void wait_for_check();
 
     // Every frame. It asks on the Tracking page only. paused: cameras are off in the background
     void tick(bool tracking_page, bool window_visible, bool paused);

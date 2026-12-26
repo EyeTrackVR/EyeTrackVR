@@ -3,12 +3,14 @@
 #include "core/runtime_state.hpp"
 #include "doctest.h"
 #include "ui/algo_page.hpp"
+#include "ui/settings_advanced_page.hpp"
 #include "ui/eyelid_tuning.hpp"
 #include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 
 using namespace etvr;
 using test::Shot;
+using Group = SettingsAdvancedPage::Group;
 using test::widget_rect;
 
 namespace {
@@ -19,18 +21,17 @@ struct Algo {
     OscQueue queue{kOscQueueSize};
     TrackingController tracking{temp.config, queue};
     OverlayRuns runs{temp.config};
-    AlgoPage page{{temp.config, navigator}, tracking, runs, [](const auto&) {}};
-    AlgoAdvancedPage advanced{{temp.config, navigator}, tracking, [](const auto&) {}};
+    DfrController dfr{temp.config};
+    SettingsAdvancedPage advanced{{temp.config, navigator}, tracking, queue, dfr, {.restart = [](const auto&) {}, .steamvr = true}};
+    AlgoPage page{{temp.config, navigator}, tracking, runs, advanced};
     Page* shown = &page;
     std::optional<Shot> shot;  // new for each page: CUI remembers where widgets were that are gone
     Shot::Build build = [this](cui_ctx* ctx) { shown->frame(ctx); };
 
-    Algo() {
-        temp.config.edit([](Config& c) { c.settings.gui_advanced_acknowledged = true; });
-    }
-    void open(Page& next) {
+    void open(Page& next, Group group = Group::Eyelids) {
         shown->on_hide();
         shown = &next;
+        if (shown == &advanced) advanced.open(group);
         next.on_show();
         shot.emplace(test::ShotOptions{.width = 900, .height = 1200});
         shot->frames(build, 3);
@@ -93,17 +94,21 @@ TEST_CASE("the tracker is picked on the advanced page, and NEXT's options are on
     const auto has = [&](std::initializer_list<test::ScopeId> scopes, const char* id, cui_id salt = 0) {
         return widget_rect(t.shot->ctx(), scopes, id, salt).w > 0;
     };
-    CHECK(has({}, "##model size"));
+    CHECK(has({}, "model size"));
     CHECK_FALSE(has({}, "###redo"));
 
     t.temp.config.edit([](Config& c) {
         c.settings.gui_NEXT = false;
-        c.settings.gui_LEAP = c.settings.gui_DADDY = true;  // LEAP wins
+        c.settings.gui_LEAP = true;
     });
     t.open(t.page);
     t.shot->frames(t.build, 3);
-    CHECK_FALSE(has({}, "##model size"));
+    CHECK_FALSE(has({}, "model size"));
     t.shot->keep("algo leap");
+    CHECK_FALSE(has({}, "###redo"));
+    t.open(t.advanced);
+    CHECK(has({}, "calibration_duration"));
+    CHECK_FALSE(has({}, "###gui_NEXT_calib_lids_brows", test::kCheckboxId));
     t.click({}, "###redo");
     const ConfigPtr config = t.temp.config.get();
     CHECK(config->left_eye.leap_calib_request_seq == 1);
@@ -113,12 +118,49 @@ TEST_CASE("the tracker is picked on the advanced page, and NEXT's options are on
 
     t.open(t.advanced);
     CHECK(t.settings().gui_LEAP);
-    CHECK_FALSE(t.settings().gui_DADDY);  // only what the page shows
+    CHECK_FALSE(t.settings().gui_NEXT);
     CHECK_FALSE(has({}, "###gui_NEXT_lid", test::kCheckboxId));
-    t.temp.config.update({{"gui_LEAP", false}, {"gui_AHRAC", true}});
-    t.shot->frames(t.build, 2);
-    CHECK(has({}, "###gui_NEXT_lid", test::kCheckboxId));
+    CHECK_FALSE(has({}, "###gui_pupil_dilation", test::kCheckboxId));
+    CHECK_FALSE(has({"gui_thresh_add", "more"}, CUI_ICON_PLUS));
     t.shot->keep("algo advanced");
+
+    t.open(t.advanced, Group::Tracking);
+    CHECK(has({}, "###gui_use_overlay_cal", test::kCheckboxId));
+    CHECK_FALSE(has({}, "###gui_NEXT_squint_y_hold", test::kCheckboxId));
+    const auto choose = [&](cui_key key) {
+        t.click({}, "tracker");
+        t.shot->frames(t.build, 20);
+        t.shot->key(key, t.build);
+        t.shot->key(CUI_KEY_ENTER, t.build);
+        t.shot->frames(t.build, 30);
+    };
+    choose(CUI_KEY_UP);
+    CHECK(t.temp.saved().gui_NEXT);
+    CHECK_FALSE(t.temp.saved().gui_LEAP);
+    t.open(t.advanced, Group::Tracking);
+    CHECK_FALSE(has({}, "###gui_use_overlay_cal", test::kCheckboxId));
+    CHECK(has({}, "###gui_NEXT_squint_y_hold", test::kCheckboxId));
+    choose(CUI_KEY_DOWN);
+    CHECK_FALSE(t.temp.saved().gui_NEXT);
+    CHECK(t.temp.saved().gui_LEAP);
+}
+
+TEST_CASE("only the non-fused NEXT modes need a dominant eye") {
+    Algo t;
+    for (const std::string mode : {"fused", "independent", "dominant"}) {
+        t.temp.config.update({{"gui_NEXT_gaze_mode", mode}});
+        t.open(t.page);
+        CHECK((widget_rect(t.shot->ctx(), {}, "dominant eye").w > 0) == (mode != "fused"));
+        CHECK(t.page.style().refresh_hz == 0);
+    }
+    t.open(t.advanced);
+    CHECK(widget_rect(t.shot->ctx(), {}, "calibration_duration").w == 0);
+    CHECK(widget_rect(t.shot->ctx(), {}, "###gui_NEXT_calib_lids_brows", test::kCheckboxId).w > 0);
+    CHECK(widget_rect(t.shot->ctx(), {}, "###redo").w == 0);
+    t.temp.config.edit([](Config& c) { c.left_eye.capture_source = "hmd://left"; });
+    t.open(t.advanced, Group::Tracking);
+    for (const char* id : {"camera group", "tracker", "tracking device"})
+        CHECK(widget_rect(t.shot->ctx(), {}, id).w == 0);
 }
 
 TEST_CASE("values of an older settings file are stored as the page shows them") {
@@ -163,6 +205,7 @@ TEST_CASE("eyelid points act at once and are saved after") {
     t.advanced.on_hide();
     CHECK(t.temp.saved().leap_lid_close_threshold_left == 0.155);
 
+    t.open(t.advanced);
     t.click({}, "###reset lids");
     CHECK(t.settings().leap_lid_close_threshold_left == kDefaultLidCloseThreshold);
 }
@@ -173,6 +216,7 @@ TEST_CASE("the sync sliders step by 5 and keep a value between") {
     t.open(t.advanced);
     t.advanced.on_hide();
     CHECK(t.settings().gui_NEXT_lid_sync == 57);
+    t.open(t.advanced);
     t.click({"gui_NEXT_lid_sync", "more"}, CUI_ICON_PLUS);
     t.advanced.on_hide();
     CHECK(t.settings().gui_NEXT_lid_sync == 62);
@@ -184,6 +228,6 @@ TEST_CASE("the advanced page's title follows a new language") {
     const std::string english = t.advanced.title();
     i18n::init("de");  // as the setup wizard does
     CHECK(t.advanced.title() != english);
-    CHECK(t.advanced.title() == tr("algo_widget.advanced_popup_title"));
+    CHECK(t.advanced.title() == tr("settings_base.advanced_page_title"));
     i18n::init("en");
 }

@@ -11,6 +11,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
+#include "../next/next_helpers.hpp"
 #include "camera/camera.hpp"
 #include "core/clock.hpp"
 #include "core/sync.hpp"
@@ -28,6 +29,7 @@ struct FakeCameras {
     std::atomic<int> clashes = 0;          // opens of a camera that was still held: a real one would have refused
     Event released;
     std::vector<UvcCamera> webcams;
+    cv::Mat picture;  // optional fixture, set before opening a camera
     UvcCameras uvc{{[this] { return webcams; }, [] { return std::vector<int>(); }}, now_s};
     UvcStreams streams;
 
@@ -87,6 +89,10 @@ public:
             --cameras_.hanging;
         }
         sleep_s(0.005);
+        if (!cameras_.picture.empty()) {
+            cameras_.picture.copyTo(out);
+            return on_;
+        }
         cv::Mat frame(240, 240, CV_8UC3, cv::Scalar::all(170));
         cv::circle(frame, {120, 120}, 30, cv::Scalar::all(20), cv::FILLED);
         frame.copyTo(out);
@@ -111,17 +117,22 @@ private:
 inline CameraDeps FakeCameras::deps() {
     CameraDeps out;
     out.new_capture = [this] { return std::make_unique<FakeVideo>(*this); };
+    out.probe_http = {};
     out.uvc = &uvc;
     out.uvc_streams = &streams;
     out.directshow = false;
     return out;
 }
 
-// A tracker without a model, and its crop area set for both eyes
-inline void use_ahrac(ConfigStore& store) {
+// A fresh worker for each eye, with the pupil at the centre of the crop.
+inline std::unique_ptr<OnnxSession> fake_leap(const std::filesystem::path&, const OnnxOptions&, bool, std::string_view, const log::Logger&) {
+    return std::make_unique<next_test::FakeSession>(next_test::fake_model(1, 112, std::vector<float>(14, 0.5f)));
+}
+
+inline void use_leap(ConfigStore& store) {
     store.edit([](Config& config) {
         config.settings.gui_NEXT = false;
-        config.settings.gui_AHRAC = true;
+        config.settings.gui_LEAP = true;
         config.settings.gui_max_tracking_speed = 0;
         set_roi(config.left_eye, {0, 0, 240, 240});
         set_roi(config.right_eye, {0, 0, 240, 240});

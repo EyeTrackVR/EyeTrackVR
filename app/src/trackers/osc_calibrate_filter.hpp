@@ -1,4 +1,4 @@
-// The pixel trackers' calibrated output: calibration run, recenter, falloff and One Euro filter (cal_osc in
+// LEAP's calibrated output: calibration run, recenter and One Euro filter (cal_osc in
 // osc_calibrate_filter.py, with the calibration state it kept on EyeProcessor)
 #pragma once
 #include <array>
@@ -14,7 +14,6 @@
 #include "core/config.hpp"
 #include "core/eye.hpp"
 #include "trackers/calibration_elipse.hpp"
-#include "trackers/eye_falloff.hpp"
 #include "trackers/one_euro_filter.hpp"
 
 namespace etvr {
@@ -22,7 +21,6 @@ namespace etvr {
 struct ClassicGaze {
     double x = 0;  // -1..1 with the user's flips, filtered
     double y = 0;
-    double velocity = 0;             // the eye's average speed, only measured while a falloff or dominant eye is on
     std::optional<cv::Point2d> dfr;  // unfiltered and not limited to -1..1. Empty: keep the last one
 };
 
@@ -33,16 +31,16 @@ public:
     // center_overlay: shows the centre dot in the headset (calibration/overlay_calibration, center_overlay_calibrate) when a
     // recenter finishes with gui_use_overlay_cal on. Called on the tracking thread with no lock held, so it must return at
     // once and run in the background; that run calls cancel_run() when it ends. Empty: no dot.
-    // pair: shared by both eyes. clock: seconds
+    // clock: seconds
     ClassicCalibration(EyeId eye, ConfigStore& store, std::function<void()> center_overlay = {},
-                       EyeFalloff& pair = EyeFalloff::shared(), std::function<double()> clock = now_s);
+                       std::function<double()> clock = now_s);
     ClassicCalibration(const ClassicCalibration&) = delete;
     ClassicCalibration& operator=(const ClassicCalibration&) = delete;
 
     // The gaze for a pupil centre in pixels of the cropped frame. config: this frame's snapshot. Without a pupil it repeats
-    // the last output. eye_openness: 0..1. Takes a sample while a run is on, ends the run after calibration_duration and
+    // the last output. Takes a sample while a run is on, ends the run after calibration_duration and
     // answers a recenter request; when one of those finishes it saves the store (blocks, may throw) and plays completed.wav
-    ClassicGaze update(const Config& config, std::optional<cv::Point2d> pupil, double eye_openness);
+    ClassicGaze update(const Config& config, std::optional<cv::Point2d> pupil);
 
     // -- the on-screen run: samples every frame for calibration_duration seconds, then fits and saves --
     void start_run();   // drops the old samples. The caller plays start.wav
@@ -81,7 +79,6 @@ private:
     const EyeId eye_;
     ConfigStore& store_;
     const std::function<void()> center_overlay_;
-    EyeFalloff& pair_;
     const std::function<double()> clock_;
 
     mutable std::mutex mutex_;  // the four below; never held while the store saves or center_overlay_ runs

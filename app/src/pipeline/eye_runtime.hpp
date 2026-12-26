@@ -36,8 +36,8 @@ struct EyeStatusInput {
 // The lang key of what the eye is doing ("camera.status_..."), or "" while it simply tracks: then show the numbers
 std::string_view eye_status_key(const EyeStatusInput& in);
 
-std::string format_fps(double fps);              // "60 FPS"
-std::string format_latency(double latency_ms);   // "4.2 ms lat", without a decimal from 10 ms
+std::string format_fps(double fps);              // "60 fps"
+std::string format_latency(double latency_ms);   // "4.2 ms", without a decimal from 10 ms
 
 // What the UI shows under an eye's picture
 struct EyeReadout {

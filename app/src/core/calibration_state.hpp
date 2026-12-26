@@ -55,10 +55,10 @@ using Schedule = std::function<void(double seconds, std::function<void()> work)>
 void request_recenter(ConfigStore& store, const Schedule& schedule = ui_thread::post_after);
 // Counts the requests, so an eye can tell a new one from one it stopped seeing frames in the middle of
 int recenter_id();
-// A pixel tracker's eye is still answering a request
+// An eye tracked by LEAP is still answering a request
 bool recenter_in_progress();
 
-// Pixel trackers (trackers/osc_calibrate_filter), called on each eye's tracking thread:
+// LEAP (trackers/osc_calibrate_filter), called on each eye's tracking thread:
 void recenter_arm(EyeId eye);  // the eye's first frame of a request: waited for, not done
 bool recenter_done(EyeId eye);
 void recenter_mark_done(EyeId eye);

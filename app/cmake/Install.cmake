@@ -6,7 +6,8 @@ set(ETVR_RESOURCES "${ETVR_REPO}/eyetrackapp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ETVR_REPO}/version.txt")
 
 # Models live in Git LFS: a clone without it has small text files in their place
-file(GLOB ETVR_MODELS "${ETVR_RESOURCES}/assets/models/*.onnx")
+file(GLOB ETVR_MODELS CONFIGURE_DEPENDS "${ETVR_RESOURCES}/assets/models/NEXT_*.onnx")
+list(APPEND ETVR_MODELS "${ETVR_RESOURCES}/assets/models/pfld-sim.onnx")
 install(CODE "
     set(models \"${ETVR_MODELS}\")
     foreach(model IN LISTS models)

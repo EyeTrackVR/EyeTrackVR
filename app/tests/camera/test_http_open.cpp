@@ -106,8 +106,8 @@ struct Rig {
     CameraDeps deps() {
         CameraDeps deps;
         deps.new_capture = [this] { return std::make_unique<NetworkCapture>(network); };
-        deps.http_answers = [](const std::string& address, const Event& cancelled) {
-            return address == kGood || cancelled.wait_for(10);
+        deps.probe_http = [](const std::string& address, const Event& cancelled) {
+            return HttpProbe{address == kGood || cancelled.wait_for(10)};
         };
         deps.open_mjpeg = [](const std::string&, const Event&) { return OpenedMjpeg{nullptr, "no answer"}; };
         return deps;
@@ -115,7 +115,7 @@ struct Rig {
     // Without asking first: every address goes to OpenCV
     CameraDeps hanging() {
         CameraDeps with = deps();
-        with.http_answers = [](const std::string&, const Event&) { return true; };
+        with.probe_http = {};
         return with;
     }
 };
@@ -176,16 +176,19 @@ TEST_CASE("an eye whose tracker does not answer never keeps the other one waitin
     CHECK(right.stop() < 1.0);
 }
 
-TEST_CASE("a camera alone, or one for both eyes, is not asked first") {
+TEST_CASE("a camera alone, or one for both eyes, can also use the probe's picture") {
     for (const std::string& other : {std::string("COM5"), kGood}) {
         CAPTURE(other);
         Rig rig(kGood, other);
         CameraDeps deps = rig.deps();
-        std::atomic<bool> asked = false;
-        deps.http_answers = [&](const std::string&, const Event&) { return asked = true; };
+        deps.probe_http = [&](const std::string&, const Event&) {
+            auto capture = std::make_unique<NetworkCapture>(rig.network);
+            capture->open(kGood, cv::CAP_ANY);
+            return HttpProbe{true, std::move(capture)};
+        };
         Eye left(rig.store, EyeId::Left, std::move(deps));
         CHECK(wait_until([&] { return left.camera.status() == CameraState::Connected; }));
-        CHECK_FALSE(asked);
+        CHECK(rig.network.addresses() == std::vector<std::string>{kGood});
     }
 }
 
@@ -194,10 +197,10 @@ TEST_CASE("asking first hardly delays a tracker with room for one client") {
     CameraDeps deps = rig.deps();
     std::atomic<int> asked = 0;
     // The tracker notices only a while later that the question has left
-    deps.http_answers = [&](const std::string&, const Event&) {
+    deps.probe_http = [&](const std::string&, const Event&) {
         ++asked;
         rig.network.busy_until = now_s() + 0.05;
-        return true;
+        return HttpProbe{true};
     };
     const double started = now_s();
     Eye left(rig.store, EyeId::Left, std::move(deps));
@@ -211,7 +214,7 @@ TEST_CASE("a tracker that kept OpenCV waiting is asked again before the next try
     CameraDeps deps = rig.deps();
     deps.now = [] { return now_s() * 100; };  // 0.05 s are 5
     std::atomic<int> asked = 0;
-    deps.http_answers = [&](const std::string&, const Event&) { return ++asked == 1; };
+    deps.probe_http = [&](const std::string&, const Event&) { return HttpProbe{++asked == 1}; };
     Eye left(rig.store, EyeId::Left, std::move(deps));
     REQUIRE(wait_until([&] { return rig.network.opening == 1; }));
     sleep_s(0.05);
@@ -256,19 +259,19 @@ TEST_CASE("a camera that is opening stops at once, and its thread leaves nothing
 TEST_CASE("what counts as an answer") {
     const Event never;
     const QuietServer silent(""), alive("HTTP/1.1 401 Unauthorized\r\n\r\nno"), stream(stream_start());
-    CHECK(http_camera_answers(stream.url(), never));
-    CHECK(http_camera_answers(alive.url(), never));  // the password is for FFmpeg to send
+    CHECK(probe_http_camera(stream.url(), never).answered);
+    CHECK(probe_http_camera(alive.url(), never).answered);  // the password is for FFmpeg to send
     uint16_t closed_port = 0;
     {
         const net::TcpListener closed;
         closed_port = closed.port();
     }
-    CHECK_FALSE(http_camera_answers("http://127.0.0.1:" + std::to_string(closed_port) + "/", never));
+    CHECK_FALSE(probe_http_camera("http://127.0.0.1:" + std::to_string(closed_port) + "/", never).answered);
 
     const double started = now_s();
     Event cancelled;
     const CancelSoon soon(cancelled);
-    CHECK_FALSE(http_camera_answers(silent.url(), cancelled));
+    CHECK_FALSE(probe_http_camera(silent.url(), cancelled).answered);
     CHECK(now_s() - started < 2.0);
 }
 
@@ -292,3 +295,13 @@ TEST_CASE("the plain reader can be cancelled while it connects and while it read
     }
     CHECK(now_s() - started < 2.0);
 }
+
+#ifdef ETVR_HAVE_JPEG
+TEST_CASE("a probe that became a camera can still be cancelled during a stalled read") {
+    const QuietServer server(stream_start());
+    Rig rig(server.url(), "");
+    Eye left(rig.store, EyeId::Left, {});
+    REQUIRE(left.output->pop_for(2));
+    CHECK(left.stop() < 0.5);
+}
+#endif

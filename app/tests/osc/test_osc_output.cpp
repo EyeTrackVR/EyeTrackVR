@@ -34,8 +34,10 @@ TEST_CASE("every classic output mode and the foveation port send the packets of 
     const osc_test::TestConfig test;
     for (const Json& golden : osc_test::golden().at("cases")) {
         CAPTURE(golden.at("name").get<std::string>());
+        Json settings = golden.at("settings");
+        settings["gui_outer_side_falloff"] = true;  // old files must still send exactly these packets
         const Config config = config_from_json(
-            {{"version", kConfigVersion}, {"settings", golden.at("settings")}, {"eye_display_id", golden.at("display")}});
+            {{"version", kConfigVersion}, {"settings", settings}, {"eye_display_id", golden.at("display")}});
         set_headset_projection(std::vector<double>{0, 0, 0, 0});
         if (golden.at("headset").is_array()) set_headset_projection(golden.at("headset").get<std::vector<double>>());
         set_vertical_flip(golden.at("flip"));

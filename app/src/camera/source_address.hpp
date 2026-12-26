@@ -11,6 +11,12 @@
 
 namespace etvr::source_address {
 
+inline std::string http_url(std::string_view address) {
+    std::string url(ascii::trimmed(address));
+    for (size_t at = url.find(' '); at != std::string::npos; at = url.find(' ', at + 3)) url.replace(at, 1, "%20");
+    return url;
+}
+
 // What follows the scheme ("frame://"), or nullopt for another source
 inline std::optional<std::string_view> after_scheme(const CaptureSource& source, std::string_view scheme) {
     const auto* address = std::get_if<std::string>(&source);

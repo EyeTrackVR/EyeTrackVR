@@ -198,12 +198,10 @@ NextSession load_next_session(const std::string& model_path, bool use_gpu, const
     OnnxOptions options;
     options.intra_threads = intra_threads;
     options.mem_pattern = false;
-    // DirectML and the other accelerators run the whole model
-    if (const std::vector<std::string> providers = wanted_providers(use_gpu); runs_parts(providers)) {
-        if (std::optional<NextSession> session = load_parts(model_path, options, providers)) {
-            logger.info("{} ONNX providers: ['{}']", component, fmt::join(providers, "', '"));
-            return std::move(*session);
-        }
+    const std::vector<std::string> providers = wanted_providers(use_gpu);
+    if (std::optional<NextSession> session = load_parts(model_path, options, providers)) {
+        logger.info("{} ONNX providers: ['{}']", component, fmt::join(providers, "', '"));
+        return std::move(*session);
     }
     return {model_path, create_inference_session(paths::resource(model_path), options, use_gpu, component, logger)};
 }

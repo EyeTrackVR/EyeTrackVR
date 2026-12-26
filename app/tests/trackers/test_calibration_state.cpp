@@ -50,7 +50,7 @@ TEST_CASE("one overlay run at a time, and only some can be asked to stop") {
     CHECK(overlay_keep_going());
 }
 
-TEST_CASE("pupil trackers: the eye that finishes first waits for the other") {
+TEST_CASE("LEAP: the eye that finishes first waits for the other") {
     Request request;
     request.press();
     const int id = recenter_id();
@@ -71,7 +71,7 @@ TEST_CASE("pupil trackers: the eye that finishes first waits for the other") {
     CHECK_FALSE(recenter_leave(EyeId::Left));
 }
 
-TEST_CASE("pupil trackers: a missing eye is waited for a second, a single eye for nobody") {
+TEST_CASE("LEAP: a missing eye is waited for a second, a single eye for nobody") {
     Request request;
     request.press();
     recenter_arm(EyeId::Left);

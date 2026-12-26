@@ -25,6 +25,7 @@ inline constexpr const char* kQuestModeTrack = "pc";       // the Quest tracks a
 inline constexpr const char* kQuestModeStream = "stream";  // the Quest streams its cameras
 
 bool is_quest_source(const CaptureSource& source);  // any hmd:// address
+bool quest_tracks(const Config& config);  // all selected sources are model outputs
 std::optional<EyeId> quest_source_side(const CaptureSource& source);  // Left or Right; nullopt for anything else
 
 struct QuestDevice {

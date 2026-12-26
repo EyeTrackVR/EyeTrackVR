@@ -12,13 +12,11 @@ namespace etvr {
 
 namespace {
 
-constexpr float kTitleHeight = 18, kStatusHeight = 20, kGap = 6;
+constexpr float kTitleHeight = 18;
 constexpr float kStatusSize = 13;
 constexpr float kHandleReach = 10;  // points around the crop box that take hold of it
 constexpr float kMargin = 6;        // around the camera picture, for the half of a handle that sticks out
 constexpr float kControlsWidth = 360;
-constexpr float kRatesGap = 12;
-constexpr float kRatesShift = 8;  // latencies are longer than frame rates: together they are centred this far left of the middle
 constexpr double kFrameWaitS = 1;
 
 struct Box {
@@ -68,8 +66,8 @@ EyePanel::EyePanel(EyeId eye, ConfigStore& store, TrackingController& tracking) 
 
 const std::string& EyePanel::name() const { return tr(eye_ == EyeId::Left ? "tracking.left_eye_btn" : "tracking.right_eye_btn"); }
 
-float EyePanel::tracking_view_height(float size) {
-    return kTitleHeight + kStatusHeight + size + ui::output_visualizer_height(size) + 3 * kGap;
+float EyePanel::tracking_view_height(float size, bool small) {
+    return kTitleHeight + size + ui::output_visualizer_height(size) + (small ? 12 : 20);
 }
 
 void EyePanel::picture(cui_ctx* ctx, float size, const std::string& status, bool no_camera) {
@@ -90,7 +88,7 @@ void EyePanel::picture(cui_ctx* ctx, float size, const std::string& status, bool
                            .align = CUI_TEXT_CENTER, .width = CUI_FILL});
 }
 
-void EyePanel::tracking_view(cui_ctx* ctx, float size, bool live) {
+void EyePanel::tracking_view(cui_ctx* ctx, float width, bool live, bool side_by_side) {
     EyeRuntime& eye = tracking_.eye(eye_);
     const EyeReadout readout = eye.readout();
     if (live)
@@ -102,30 +100,29 @@ void EyePanel::tracking_view(cui_ctx* ctx, float size, bool live) {
     // The camera runs, but the tracker has no result yet: it still loads its model
     const bool starting = readout.status_key.empty() && readout.show_output && !readout.needs_crop && !preview_ && !readout.fps.value_or(0);
     const std::string status = starting ? tr("camera.status_connecting") : readout.status_key.empty() ? std::string() : tr(readout.status_key);
-    // Above the picture when it fits on one line there, else in its place or on top of it: both eyes stay level
-    const bool above = preview_ && !preview_->picture.empty() &&
-                       cui_measure_text(ctx, CUI_FONT_BODY, kStatusSize, status.c_str(), -1).width < size;
-
     const auto scope = ui::id_scope(ctx, static_cast<int>(eye_));
-    const auto column = ui::column(ctx, {.width = CUI_PX(size), .gap = kGap});
-    ui::text(ctx, name(), {.align = CUI_TEXT_CENTER, .bold = true, .width = CUI_FILL});
+    const bool small = cui_viewport_size(ctx).y < 680;
+    const auto column = ui::column(ctx, {.width = CUI_PX(width), .gap = small ? 6.0f : 10.0f});
     {
-        const auto line = ui::row(ctx, {.width = CUI_FILL, .min_height = kStatusHeight, .gap = kRatesGap});
-        if (above && !status.empty()) {
-            ui::muted(ctx, status, {.size = kStatusSize, .align = CUI_TEXT_CENTER, .width = CUI_FILL});
-        } else if (!starting && readout.fps && readout.latency_ms) {
-            ui::text(ctx, format_fps(*readout.fps),
-                     {.align = CUI_TEXT_RIGHT, .nowrap = true, .tabular = true, .width = CUI_PX(size / 2 - kRatesGap / 2 - kRatesShift)});
-            ui::text(ctx, format_latency(*readout.latency_ms), {.nowrap = true, .tabular = true, .width = CUI_FILL});
+        const auto line = ui::row(ctx, {.width = CUI_FILL, .min_height = kTitleHeight, .gap = 8});
+        ui::text(ctx, name(), {.bold = true, .nowrap = true});
+        if (!starting && readout.fps && readout.latency_ms) {
+            ui::spacer(ctx);
+            ui::muted(ctx, format_fps(*readout.fps) + "  " + format_latency(*readout.latency_ms),
+                      {.size = width < 235 ? 12.0f : kStatusSize, .nowrap = true, .tabular = true});
         }
     }
-    picture(ctx, size, above ? std::string() : status, readout.status_key == "camera.status_no_camera");
+    const float size = side_by_side ? std::floor((width - 12) * 0.3976f) : width;
+    const float plot = side_by_side ? width - 12 - size : size;
+    const auto display = side_by_side ? ui::row(ctx, {.width = CUI_FILL, .gap = 12})
+                                      : ui::column(ctx, {.width = CUI_FILL, .gap = small ? 6.0f : 10.0f});
+    picture(ctx, size, status, readout.status_key == "camera.status_no_camera");
     if (readout.needs_crop) {
-        const auto box = ui::column(ctx, {.width = CUI_FILL, .height = CUI_PX(ui::output_visualizer_height(size)), .pad_x = 8,
+        const auto box = ui::column(ctx, {.width = CUI_FILL, .height = CUI_PX(ui::output_visualizer_height(plot)), .pad_x = 8,
                                           .justify = CUI_JUSTIFY_CENTER});
         ui::text(ctx, tr("camera.roi_prompt"), {.align = CUI_TEXT_CENTER, .width = CUI_FILL});
     } else {
-        ui::output_visualizer(ctx, "output", preview_ ? &preview_->info : nullptr, size);
+        ui::output_visualizer(ctx, "output", preview_ ? &preview_->info : nullptr, plot);
     }
 }
 
@@ -159,6 +156,15 @@ void EyePanel::rotation_controls(cui_ctx* ctx, const CameraConfig& camera) {
     if (turned && degrees != camera.rotation_angle) change([&](CameraConfig& c) { c.rotation_angle = degrees; });
     bool padding = camera.gui_rotation_ui_padding;
     if (ui::checkbox(ctx, tr("camera.widget_padding"), padding)) change([&](CameraConfig& c) { c.gui_rotation_ui_padding = padding; });
+}
+
+// Says why, where the picture will be
+void EyePanel::no_picture(cui_ctx* ctx, const EyeReadout& readout, float side) {
+    const auto margin = ui::column(ctx, {.pad_y = kMargin});
+    const auto empty = ui::column(ctx, {.width = CUI_PX(side), .height = CUI_PX(side), .pad_x = 14, .justify = CUI_JUSTIFY_CENTER,
+                                        .bg = theme::colors(ctx).surface, .radius = 8});
+    ui::muted(ctx, tr(readout.status_key.empty() ? "camera.status_connecting" : readout.status_key),
+              {.size = kStatusSize, .align = CUI_TEXT_CENTER, .width = CUI_FILL});
 }
 
 void EyePanel::crop_box(cui_ctx* ctx, float width, float height) {
@@ -231,26 +237,13 @@ void EyePanel::cropping_view(cui_ctx* ctx, const CameraConfig& camera, float wid
     }
 
     const auto scope = ui::id_scope(ctx, static_cast<int>(eye_));
-    const auto column = ui::column(ctx, {.width = CUI_FILL, .gap = 10, .align = CUI_ALIGN_CENTER});
-    constexpr float kControlsHeight = 26 + 8 + 24 + 10;
-    height = std::max(height - kControlsHeight, 220.0f);
-    {
-        // As wide as a square picture
-        const auto controls = ui::column(ctx, {.width = CUI_PX(std::min(width, std::max(height - 2 * kMargin, kControlsWidth))), .gap = 8});
-        rotation_controls(ctx, camera);
-    }
-    if (!turned_.empty()) {
-        crop_box(ctx, width, height);
-        return;
-    }
-    // No picture yet: says why, where it will be
-    const EyeReadout readout = eye.readout();
-    const float side = std::min(width, height) - 2 * kMargin;
-    const auto margin = ui::column(ctx, {.pad_y = kMargin});
-    const auto empty = ui::column(ctx, {.width = CUI_PX(side), .height = CUI_PX(side), .pad_x = 14, .justify = CUI_JUSTIFY_CENTER,
-                                        .bg = theme::colors(ctx).surface, .radius = 8});
-    ui::muted(ctx, tr(readout.status_key.empty() ? "camera.status_connecting" : readout.status_key),
-              {.size = kStatusSize, .align = CUI_TEXT_CENTER, .width = CUI_FILL});
+    constexpr float kGap = 24;
+    const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = kGap});
+    width = std::max(width - kControlsWidth - kGap, 120.0f);
+    if (turned_.empty()) no_picture(ctx, eye.readout(), std::min(width, height) - 2 * kMargin);
+    else crop_box(ctx, width, height);
+    const auto controls = ui::column(ctx, {.width = CUI_PX(kControlsWidth), .gap = 12});
+    rotation_controls(ctx, camera);
 }
 
 void EyePanel::end_cropping() {

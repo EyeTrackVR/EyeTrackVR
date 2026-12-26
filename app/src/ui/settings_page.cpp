@@ -1,7 +1,6 @@
 #include "ui/settings_page.hpp"
 
-#include <cmath>
-
+#include "ui/settings_advanced_page.hpp"
 #include "ui/settings_outputs.hpp"
 #include "ui/update_dialog.hpp"
 #include "ui/widgets.hpp"
@@ -24,119 +23,134 @@ const char* babble_status_key(BabbleState state) {
 
 }  // namespace
 
-SettingsPage::SettingsPage(AppContext app, const OscManager& osc, DfrController& dfr, SettingsPageDeps deps)
-    : app_(app),
-      osc_(osc),
-      restart_(deps.restart ? std::move(deps.restart) : settings::restart_with(app.navigator)),
-      foveation_(deps.foveation),
-      form_(app.config),
-      dfr_(
-          dfr, app.config, [this] { return form_.get<bool>("gui_foveation_gaze"); },
-          [this] {
-              form_.set("gui_foveation_gaze", true);
-              form_.flush();
-          },
-          std::move(deps.dfr)) {}
+SettingsPage::SettingsPage(AppContext app, const OscManager& osc, SettingsAdvancedPage& advanced)
+    : app_(app), osc_(osc), advanced_(advanced), form_(app.config) {}
 
 PageStyle SettingsPage::style() const {
-    const Settings& now = app_.config.get()->settings;
-    const bool live = now.gui_babble || (foveation_ && now.gui_foveation_gaze);
+    const auto config = app_.config.get();
+    const bool live = config->settings.gui_pyvrcft && config->settings.gui_babble;
     return {.icon = icons::kSettings, .refresh_hz = live ? 2.0f : 0.0f};
-}
-
-void SettingsPage::on_show() {
-    // Settings without an output, or with several, become the one that is shown
-    settings::set_output_mode(form_, settings::output_mode(form_));
 }
 
 void SettingsPage::frame(cui_ctx* ctx) {
     const auto page = settings::page(ctx, "settings");
     general(ctx);
-    smoothing(ctx);
-    osc(ctx);
-    if (foveation_) foveation(ctx);
+    output(ctx);
+    if (advanced_.foveation()) {
+        const auto box = settings::section(ctx, tr("preferences.foveation"), 12);
+        form_.checkbox(ctx, "gui_foveation_gaze", tr("dfr.support"), {.tooltip = tr("dfr.support_tip")});
+        if (form_.get<bool>("gui_foveation_gaze")) settings::hint(ctx, tr("preferences.game_hint"));
+    }
+    updates(ctx);
 }
 
-void SettingsPage::bottom_row(cui_ctx* ctx) { settings::bottom_buttons(ctx, app_, SettingsAdvancedPage::kId, restart_); }
+void SettingsPage::bottom_row(cui_ctx* ctx) { advanced_.open_button(ctx); }
 
 void SettingsPage::general(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_general"));
-    const auto body = settings::body(ctx, 12);
-    const auto grid = settings::check_columns(
-        ctx, {tr("settings_general.start_stop_steamvr"), tr("settings_general.use_gpu"), tr("settings_general.vr_dashboard"),
-              tr("settings_general.check_updates"), tr("settings_general.light_mode"), tr("settings_general.update_beta")});
-    const auto check = [&](const char* key, const char* label, const char* tip) { form_.checkbox(ctx, key, tr(label), {.tooltip = tr(tip)}); };
-    check("gui_openvr_autostart", "settings_general.start_stop_steamvr", "settings_general.start_stop_steamvr_tip");
-    check("gui_use_gpu", "settings_general.use_gpu", "settings_general.use_gpu_tip");
-    check("gui_vr_dashboard", "settings_general.vr_dashboard", "settings_general.vr_dashboard_tip");
-    check("gui_update_check", "settings_general.check_updates", "settings_general.check_updates_tip");
-    bool light = app_.config.get()->settings.gui_light_mode;
-    if (ui::checkbox(ctx, tr("settings_general.light_mode"), light, {.id = "gui_light_mode", .tooltip = tr("settings_general.light_mode_tip")}))
-        settings::change_and_restart(app_, "gui_light_mode", light, "settings_general.light_mode_restart_title",
-                                     "settings_general.light_mode_restart_note", restart_);
-    check("gui_update_beta", "settings_general.update_beta", "settings_general.update_beta_tip");
-    language(ctx);
-    const auto cell = ui::row(ctx);
-    if (ui::button(ctx, tr("settings_general.check_now"), {.id = "check now"})) {
-        form_.flush();  // the beta tick may be newer than the last save
+    const auto box = settings::section(ctx, tr("preferences.app"));
+    const auto config = app_.config.get();
+    const bool small = settings::short_window(ctx);
+    {
+        const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 20});
+        {
+            const auto& tip = tr("settings_general.language_tip");
+            const auto option = settings::option(ctx, tr("settings_general.language"), tip, small);
+            std::vector<std::string> names;
+            int index = -1;
+            std::string current = config->settings.gui_language;
+            if (current.empty()) current = "en";
+            for (const auto& language : languages_) {
+                if (language.code == current) index = static_cast<int>(names.size());
+                names.push_back(language.native_name);
+            }
+            if (ui::select(ctx, "language", names, index, {.placeholder = current, .tooltip = tip})) {
+                form_.flush();
+                settings::change_and_restart(app_, {{"gui_language", languages_[static_cast<size_t>(index)].code}},
+                                             "settings_general.language_restart_title", "settings_general.language_restart_note", advanced_.restart());
+            }
+        }
+        const auto& tip = tr("preferences.theme_tip");
+        const auto option = settings::option(ctx, tr("preferences.theme"), tip, small);
+        int theme = config->settings.gui_light_mode ? 1 : 0;
+        if (ui::select(ctx, "theme", {tr("preferences.dark"), tr("preferences.light")}, theme, {.tooltip = tip})) {
+            form_.flush();
+            settings::change_and_restart(app_, {{"gui_light_mode", theme == 1}}, "settings_general.light_mode_restart_title",
+                                         "settings_general.light_mode_restart_note", advanced_.restart());
+        }
+    }
+    if (advanced_.steamvr())
+        form_.checkbox(ctx, "gui_openvr_autostart", tr("settings_general.start_stop_steamvr"),
+                       {.tooltip = tr("settings_general.start_stop_steamvr_tip")});
+}
+
+void SettingsPage::output(cui_ctx* ctx) {
+    const auto box = settings::section(ctx, "VRChat", 12);
+    OutputMode mode = settings::output_mode(form_);
+    const auto tip = [&]() -> const std::string& {
+        switch (mode) {
+            case OutputMode::PyVrcft: return tr("preferences.direct_hint");
+            case OutputMode::VrcftV2: return tr("osc.mode_vrcft_tip");
+            case OutputMode::Native: return tr("osc.mode_native_tip");
+            case OutputMode::VrcftV1: return tr("preferences.legacy");
+            default: return tr("preferences.no_output");
+        }
+    };
+    {
+        const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 20});
+        {
+            const auto option = settings::option(ctx, tr("preferences.output"), tip(), true);
+            const std::vector<std::string> names{tr("osc.mode_pyvrcft"), tr("osc.mode_vrcft"), tr("osc.mode_native")};
+            int index = static_cast<int>(mode);
+            if (index >= static_cast<int>(names.size())) index = -1;
+            if (ui::select(ctx, "output", names, index, {.placeholder = tip(), .tooltip = tip()})) {
+                form_.flush();
+                mode = static_cast<OutputMode>(index);
+                settings::set_output_mode(app_.config, mode);
+            }
+        }
+        const auto cell = ui::column(ctx, {.width = CUI_FILL});
+        if (mode == OutputMode::PyVrcft)
+            form_.checkbox(ctx, "gui_babble", tr("osc.babble"), {.tooltip = tr("osc.babble_tip")});
+        else if (mode == OutputMode::VrcftV2 &&
+                 ui::button(ctx, tr("preferences.module"), {.icon = CUI_ICON_SLIDERS_HORIZONTAL, .id = "module"}))
+            advanced_.open(SettingsAdvancedPage::Group::Connection);
+    }
+    if (!settings::short_window(ctx)) settings::hint(ctx, tip());
+    if (mode == OutputMode::PyVrcft && form_.get<bool>("gui_babble"))
+        if (const char* key = babble_status_key(osc_.babble_state()))
+            settings::hint(ctx, tr(key, {{"port", std::to_string(app_.config.get()->settings.gui_babble_port)}}));
+}
+
+void SettingsPage::updates(cui_ctx* ctx) {
+    const auto box = settings::section(ctx, tr("preferences.updates"), 12);
+    const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = settings::short_window(ctx) ? 20.0f : 36.0f, .wrap = true});
+    form_.checkbox(ctx, "gui_update_check", tr("preferences.check_start"), {.tooltip = tr("settings_general.check_updates_tip")});
+    form_.checkbox(ctx, "gui_update_beta", tr("settings_general.update_beta"), {.tooltip = tr("settings_general.update_beta_tip")});
+    ui::spacer(ctx);
+    if (ui::button(ctx, tr("settings_general.check_now"), {.icon = CUI_ICON_REFRESH_CW, .id = "check now"})) {
+        form_.flush();
         update_dialog::check_now();
     }
 }
 
-void SettingsPage::language(cui_ctx* ctx) {
-    const auto row = ui::row(ctx, {.gap = 12});
-    ui::text(ctx, tr("settings_general.language"), {.tooltip = tr("settings_general.language_tip")});
-    std::vector<std::string> names;
-    int index = -1;
-    std::string current = app_.config.get()->settings.gui_language;
-    if (current.empty()) current = "en";
-    for (const auto& language : languages_) {
-        if (language.code == current) index = static_cast<int>(names.size());
-        names.push_back(language.native_name);
+void SettingsAdvancedPage::application(cui_ctx* ctx) {
+    if (steamvr_)
+        form_.checkbox(ctx, "gui_vr_dashboard", tr("settings_general.vr_dashboard"), {.tooltip = tr("settings_general.vr_dashboard_tip")});
+    form_.checkbox(ctx, "gui_background_mode", tr("settings_general.background_mode"), {.tooltip = tr("settings_general.background_mode_tip")});
+    bool gpu = app_.config.get()->settings.gui_gpu_drawing;
+    if (ui::checkbox(ctx, tr("settings_general.gpu_drawing"), gpu, {.id = "gui_gpu_drawing", .tooltip = tr("settings_general.gpu_drawing_tip")})) {
+        form_.flush();
+        settings::change_and_restart(app_, {{"gui_gpu_drawing", gpu}}, "settings_general.gpu_drawing_restart_title",
+                                     "settings_general.gpu_drawing_restart_note", restart_);
     }
-    if (ui::select(ctx, "language", names, index,
-                   {.placeholder = current, .width = CUI_PX(180), .tooltip = tr("settings_general.language_tip")}))
-        settings::change_and_restart(app_, "gui_language", languages_[static_cast<size_t>(index)].code,
-                                     "settings_general.language_restart_title", "settings_general.language_restart_note", restart_);
-}
-
-void SettingsPage::smoothing(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_oneeuro"));
-    const auto body = settings::body(ctx, 12);
-    const auto width = ui::column(ctx, {.width = CUI_FILL, .max_width = 560});
-    float intensity = static_cast<float>(form_.get<int>("gui_smoothing_intensity"));
-    if (!settings::stepper(ctx, "intensity", tr("oneeuro.smoothing_intensity"), intensity, 0, 100,
-                           {.tooltip = tr("oneeuro.smoothing_intensity_tip")}))
-        return;
-    form_.set("gui_smoothing_intensity", static_cast<int>(std::lround(intensity)));
-    // With the override on, the typed filter values stay as they are
-    if (!form_.get<bool>("gui_one_euro_manual")) settings::derive_one_euro(form_);
-}
-
-void SettingsPage::osc(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_osc"));
-    const auto body = settings::body(ctx, 12);
-    {
-        // VRC Native is the same choice, on the Advanced page
-        const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 20, .wrap = true});
-        settings::output_radio(ctx, form_, OutputMode::PyVrcft, tr("osc.mode_pyvrcft"), tr("osc.mode_pyvrcft_tip"));
-        settings::output_radio(ctx, form_, OutputMode::VrcftV2, tr("osc.mode_vrcft"), tr("osc.mode_vrcft_tip"));
-        ui::gap(ctx, 4);
-        form_.checkbox(ctx, "gui_ROSC", tr("osc.receive"), {.tooltip = tr("osc.receive_tip")});
+    if (next_selected(app_.config.get()->settings))
+        form_.checkbox(ctx, "gui_NEXT_smartcal_recording", tr("algo_tracking.next_smartcal_recording"),
+                       {.tooltip = tr("algo_tracking.next_smartcal_recording_tip")});
+    ui::separator(ctx);
+    if (ui::button(ctx, tr("tracking.delete_config_btn"), {.look = ui::Look::Danger, .id = "clear"})) {
+        form_.flush();
+        settings::clear_settings(app_, restart_);
     }
-    const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 16, .wrap = true});
-    // Only the pyVRCFT output can send a mouth
-    const bool can_send = settings::output_mode(form_) == OutputMode::PyVrcft;
-    form_.checkbox(ctx, "gui_babble", tr("osc.babble"), {.enabled = can_send, .tooltip = tr("osc.babble_tip")});
-    if (const char* key = babble_status_key(osc_.babble_state()))
-        ui::muted(ctx, tr(key, {{"port", std::to_string(app_.config.get()->settings.gui_babble_port)}}));
-}
-
-void SettingsPage::foveation(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("dfr.section"));
-    const auto body = settings::body(ctx, 12);
-    form_.checkbox(ctx, "gui_foveation_gaze", tr("dfr.support"), {.tooltip = tr("dfr.support_tip")});
-    if (form_.get<bool>("gui_foveation_gaze")) dfr_.frame(ctx);
 }
 
 }  // namespace etvr

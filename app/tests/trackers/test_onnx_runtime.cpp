@@ -92,21 +92,18 @@ TEST_CASE("a half precision model takes float32 and half pixels, and answers in 
 #ifndef __APPLE__  // test_core_ml_mac.cpp has it with the cache
 TEST_CASE("the accelerated session agrees with the CPU one") {
     // Without an accelerator this compares two CPU sessions
-    check_like_the_cpu(*pfld(true), *daddy(true));
+    check_near(landmarks(*pfld(true)), landmarks(*pfld(false)), 0.01);
 }
 #endif
 
 TEST_CASE("a model for Core ML gives the same on the CPU") {
-    const auto prepared = [](const std::string& name) {
-        const auto make = [=] {
-            onnx::Model model = onnx::Model::read(paths::resource("assets/models/" + name));
-            prepare_for_core_ml(model, OnnxOptions{}.exact_from);
-            return std::vector<OnnxStep>{{model.file()}};
-        };
-        return open_onnx_parts({"prepared for Core ML: " + name, make, {}}, {}, wanted_providers(false));
+    const auto make = [] {
+        onnx::Model model = onnx::Model::read(paths::resource("assets/models/pfld-sim.onnx"));
+        prepare_for_core_ml(model);
+        return std::vector<OnnxStep>{{model.file()}};
     };
-    check_near(landmarks(*prepared("pfld-sim.onnx")), landmarks(*pfld(false)), 1e-5);
-    check_near(heatmaps(*prepared("daddy230210.onnx"), "eye_open.png"), heatmaps(*daddy(false), "eye_open.png"), 1e-4);
+    const auto prepared = open_onnx_parts({"prepared for Core ML", make, {}}, {}, wanted_providers(false));
+    check_near(landmarks(*prepared), landmarks(*pfld(false)), 1e-5);
 }
 
 TEST_CASE("the steps of a model run one after the other") {

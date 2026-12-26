@@ -23,6 +23,8 @@
 
 namespace etvr {
 
+class FaceRuntime;
+
 // The seams for tests; the defaults are the real things
 struct AppOptions {
     ShellOptions window;  // hidden: the app starts in the background, with the cameras off
@@ -85,6 +87,7 @@ private:
     TrackingController tracking_;
     CalibrationActions actions_;
     OscManager osc_;
+    std::unique_ptr<FaceRuntime> face_;
     ChangesWorker osc_changes_{"OSC", [this](const Json& changes) { osc_.update(changes); }};  // that may take a second
     DfrController dfr_;
     std::unique_ptr<contrib::DataCollection> recorder_;

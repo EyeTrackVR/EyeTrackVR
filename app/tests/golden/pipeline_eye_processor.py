@@ -13,7 +13,6 @@ import numpy as np
 
 import calibration_state
 import eye_processor
-import leap
 import next_processing
 import next_stereo_model
 import one_euro_filter
@@ -22,7 +21,6 @@ from config import EyeTrackConfig
 from eye import EyeId
 from eye_processor import EyeProcessor
 from osc.osc_message import OSCMessageType
-from utils.user_data import user_data_path
 
 FIXTURES = pathlib.Path(__file__).resolve().parent.parent / "fixtures"
 L, R = EyeId.LEFT, EyeId.RIGHT
@@ -89,8 +87,6 @@ def number(value):
 
 def run(case):
     # case: settings and camera fields to start with, and [time, eye, picture, changes] per frame
-    for eye in ("LEFT", "RIGHT"):
-        pathlib.Path(user_data_path(f"EBPD_{eye}.png")).unlink(missing_ok=True)
     next_stereo_model._coordinator_key = None  # a fresh one, on the case's clock
     config = EyeTrackConfig()
     config.eye_display_id = EyeId[case["display"]]
@@ -206,49 +202,19 @@ def leap_case():
     return run({"display": "RIGHT", "settings": settings, "cameras": {"right": camera}, "frames": frames})
 
 
-def daddy_case():
-    camera = {
-        **CLASSIC, "calib_XOFF": 95.0, "calib_YOFF": 85.0, "rotation_angle": 350, "roi_window_x": 45, "roi_window_y": 10,
-        "roi_window_w": 200, "roi_window_h": 200,
-    }  # fmt: skip
-    frames = [[round(500 + i * 0.011, 4), "left", pose, {}] for i, pose in enumerate(pupil_poses(50))]
-    frames[25][3] = {"gui_NEXT_lid": True}
-    settings = {"gui_NEXT": False, "gui_DADDY": True, "gui_pupil_dilation": True}
-    return run({"display": "LEFT", "settings": settings, "cameras": {"left": camera}, "frames": frames})
-
-
-def ahrac_case():
-    camera = {
-        **CLASSIC, "calib_XOFF": 95.0, "calib_YOFF": 85.0, "roi_window_x": 50, "roi_window_y": 25, "roi_window_w": 190,
-        "roi_window_h": 185,
-    }  # fmt: skip
-    frames = [[round(600 + i * 0.011, 4), "left", pose, {}] for i, pose in enumerate(pupil_poses(40))]
-    frames[20][3] = {"recenter": True}
-    settings = {"gui_NEXT": False, "gui_AHRAC": True, "gui_flip_y_axis": True}
-    return run({"display": "LEFT", "settings": settings, "cameras": {"left": camera}, "frames": frames})
-
-
-def ransac_case():
-    camera = {
-        **CLASSIC, "calib_XOFF": 95.0, "calib_YOFF": 85.0, "roi_window_x": 50, "roi_window_y": 25, "roi_window_w": 190,
-        "roi_window_h": 185,
-    }  # fmt: skip
-    frames = [[round(700 + i * 0.011, 4), "left", pose, {}] for i, pose in enumerate(pupil_poses(40))]
-    frames[20][3] = {"recenter": True}
-    settings = {"gui_NEXT": False, "gui_RANSAC3D": True}
-    return run({"display": "LEFT", "settings": settings, "cameras": {"left": camera}, "frames": frames})
-
-
 def switch_case():
     # What one tracker leaves for the next
     camera = {**CLASSIC, "calib_XOFF": 95.0, "calib_YOFF": 85.0, "roi_window_x": 50, "roi_window_y": 25, "roi_window_w": 190,
               "roi_window_h": 185}  # fmt: skip
-    frames = [[round(800 + i * 0.011, 4), "left", pose, {}] for i, pose in enumerate(pupil_poses(60))]
-    frames[12][3] = {"gui_NEXT": False, "gui_DADDY": True}
-    frames[24][3] = {"gui_NEXT": True}
-    frames[36][3] = {"gui_DADDY": False}
-    frames[48][3] = {"gui_NEXT": False, "gui_DADDY": True, "gui_NEXT_lid": True}
-    settings = {"gui_NEXT": True, "gui_pupil_dilation": True}
+    # As in leap_case, let the lid filter settle after each switch to LEAP.
+    frames = []
+    for i, pose in enumerate(pupil_poses(60)):
+        elapsed = (i >= 13) * 9e6 + (i >= 49) * 9e6
+        frames.append([round(800 + elapsed + i * 0.011, 4), "left", pose, {}])
+    frames[12][3] = {"gui_NEXT": False, "gui_LEAP": True}
+    frames[24][3] = {"gui_NEXT": True, "gui_LEAP": False}
+    frames[48][3] = {"gui_NEXT": False, "gui_LEAP": True}
+    settings = {"gui_NEXT": True}
     return run({"display": "LEFT", "settings": settings, "cameras": {"left": camera}, "frames": frames})
 
 
@@ -256,8 +222,7 @@ if __name__ == "__main__":
     np.random.seed(1)
     calibration_state.threading.Timer = NoTimer
     time.perf_counter = time.monotonic = time.time = lambda: clock[0]
-    cases = {"stereo": stereo(), "leap": leap_case(), "daddy": daddy_case(), "ahrac": ahrac_case()}
-    cases |= {"ransac": ransac_case(), "switch": switch_case()}
+    cases = {"stereo": stereo(), "leap": leap_case(), "switch": switch_case()}
     eye_processor.get_stereo_coordinator = next_processing.get_stereo_coordinator = lambda *_: None
     cases["mono"] = mono()
     text = json.dumps(cases, separators=(",", ":"))

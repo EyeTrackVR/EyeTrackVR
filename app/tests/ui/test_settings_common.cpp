@@ -3,7 +3,7 @@
 
 #include "doctest.h"
 #include "platform/relaunch.hpp"
-#include "ui/settings_common.hpp"
+#include "ui/settings_advanced_page.hpp"
 #include "ui/settings_outputs.hpp"
 #include "ui/settings_screen.hpp"
 
@@ -14,12 +14,6 @@ using test::SettingsScreen;
 namespace {
 
 constexpr double kDelay = 0.03;
-
-struct PlainPage final : settings::AdvancedPage {
-    using AdvancedPage::AdvancedPage;
-    int drawn = 0;
-    void content(cui_ctx*) override { drawn++; }
-};
 
 }  // namespace
 
@@ -145,9 +139,13 @@ TEST_CASE("one output at a time") {
     SettingsScreen screen;
     SettingsForm form(screen.config);
     CHECK(settings::output_mode(form) == OutputMode::PyVrcft);
+    std::vector<Json> changes;
+    screen.config.add_listener([&](const Json& update) { changes.push_back(update); });
     for (const OutputMode mode : {OutputMode::VrcftV2, OutputMode::Native, OutputMode::VrcftV1, OutputMode::PyVrcft}) {
-        settings::set_output_mode(form, mode);
-        form.flush();
+        changes.clear();
+        settings::set_output_mode(screen.config, mode);
+        REQUIRE(changes.size() == 1);
+        CHECK(changes.front().size() == 5);
         const Settings& s = screen.settings();
         CHECK(settings::output_mode(form) == mode);
         CHECK(s.gui_pyvrcft + s.gui_vrc_native + s.gui_osc_vrcft_v1 + s.gui_osc_vrcft_v2 == 1);
@@ -155,32 +153,20 @@ TEST_CASE("one output at a time") {
     }
 }
 
-TEST_CASE("the advanced notice is asked once, for every advanced page") {
-    SettingsScreen screen;
-    PlainPage first(screen.app, "settings", "First", screen.restart), second(screen.app, "algo", "Second", screen.restart);
-    screen.show(first);
-    CHECK(first.drawn == 0);
-    screen.click(screen.button("back"));
-    CHECK(screen.pages.page == "settings");
-    screen.click(screen.button("accept"));
-    CHECK(screen.settings().gui_advanced_acknowledged);
-    CHECK(first.drawn > 0);
-    screen.show(second);
-    CHECK(second.drawn > 0);
-    screen.click(screen.button("back"));
-    CHECK(screen.pages.page == "algo");
-}
-
 TEST_CASE("clearing the settings asks, deletes them for good and restarts") {
     SettingsScreen screen;
-    screen.config.update({{"gui_advanced_acknowledged", true}, {"gui_osc_port", 9100}}, true);
+    screen.config.update({{"gui_osc_port", 9100}}, true);
     screen.config.update({{"gui_osc_port", 9200}}, true);
     REQUIRE(paths::fs::exists(screen.config.backup_file()));
     std::vector<std::vector<std::string>> restarts;
-    PlainPage page(screen.app, "settings", "Advanced", [&](const std::vector<std::string>& args) {
+    OscQueue queue{kOscQueueSize};
+    TrackingController tracking(screen.config, queue);
+    DfrController dfr(screen.config);
+    SettingsAdvancedPage page(screen.app, tracking, queue, dfr, {.restart = [&](const std::vector<std::string>& args) {
         restarts.push_back(args);
         screen.config.update({{"gui_osc_port", 9300}}, true);  // shutting down saves once more
-    });
+    }});
+    page.open(SettingsAdvancedPage::Group::App);
     screen.show(page);
     screen.click(screen.button("clear"));
     screen.frames(30);

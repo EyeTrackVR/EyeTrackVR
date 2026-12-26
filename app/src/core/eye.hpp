@@ -6,7 +6,8 @@
 namespace etvr {
 
 enum class EyeId : int { Right = 0, Left = 1, Both = 2, Settings = 3, AlgoSettings = 4, VrcftModuleSettings = 5, GuiOff = 6, Bsb2e = 7 };
-enum class EyeInfoOrigin : int { Ransac = 1, Failure = 3, Hsf = 4, Hsrac = 5, Daddy = 6, Leap = 7, Next = 8 };
+// Keep Python's numbers, including the initial value before the first Quest result.
+enum class EyeInfoOrigin : int { Failure = 3, Pending = 5, Leap = 7, Next = 8 };
 
 struct EyeInfo {
     EyeInfoOrigin info_type = EyeInfoOrigin::Failure;

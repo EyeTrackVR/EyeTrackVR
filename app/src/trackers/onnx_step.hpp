@@ -22,8 +22,14 @@
 namespace etvr {
 
 inline constexpr const char* kCpu = "CPUExecutionProvider";
+inline constexpr const char* kCuda = "CUDAExecutionProvider";
 inline constexpr const char* kDirectMl = "DmlExecutionProvider";
 inline constexpr const char* kCoreMl = "CoreMLExecutionProvider";
+// Of plugin libraries
+inline constexpr const char* kWebGpu = "WebGpuExecutionProvider";
+inline constexpr const char* kOpenVino = "OpenVINOExecutionProvider";
+// What the library for the tracking_device() finds, first choice first, such as "OpenVINOExecutionProvider/NPU"
+std::vector<std::string> plugin_providers();
 
 size_t element_count(const std::vector<int64_t>& shape);
 
@@ -37,7 +43,7 @@ auto with_errors(F&& f) {
     }
 }
 
-// One model, or a part of one. On the CPU and Core ML any number of threads may run it at once
+// One model, or a part of one. Any number of threads may run it at once
 class ModelStep {
 public:
     virtual ~ModelStep() = default;
@@ -67,7 +73,7 @@ private:
     template <class Open>
     OrtModel(const OnnxOptions& options, const Providers& providers, const std::string& core_ml_cache, Open&& open);
 
-    bool directml_;
+    bool one_at_a_time_;
     Ort::Session session_{nullptr};
     std::vector<TensorInfo> inputs_;
     std::vector<TensorInfo> outputs_;

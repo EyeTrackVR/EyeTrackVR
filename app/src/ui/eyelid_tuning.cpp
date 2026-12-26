@@ -96,7 +96,7 @@ LidPoints drag_lid_point(LidPoints points, LidPoint which, double value) {
     return points;
 }
 
-bool eyelid_bar(cui_ctx* ctx, const char* id, LidPoints& points, std::optional<double> raw) {
+bool eyelid_bar(cui_ctx* ctx, const char* id, LidPoints& points, std::optional<double> raw, bool next) {
     const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 10});
     Bar& bar = *static_cast<Bar*>(cui_frame_alloc(ctx, sizeof(Bar)));  // painted at the end of the frame
     cui_canvas_result area;
@@ -118,7 +118,10 @@ bool eyelid_bar(cui_ctx* ctx, const char* id, LidPoints& points, std::optional<d
     bar = {points, raw};
 
     std::optional<double> adjusted;
-    if (raw) adjusted = remap_lid_openness(*raw, {points.close, points.widen});
+    if (raw) {
+        const LidThresholds thresholds{points.close, points.widen};
+        adjusted = !next || custom_lid_thresholds(thresholds) ? remap_lid_openness(*raw, thresholds) : *raw;
+    }
     float widest = 0;  // of the numbers, so that the bar does not move with them
     for (const char* key : {"algo_blink.readout_raw", "algo_blink.readout_adj"})
         for (const std::optional<double> value : {std::optional(0.88), std::optional<double>()})

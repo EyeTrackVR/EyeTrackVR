@@ -20,11 +20,11 @@ struct Rig {
     ConfigStore store{dir.path()};
     OscQueue osc{kOscQueueSize};
     FakeCameras cameras;
-    EyeRuntime left{EyeId::Left, store, osc, {cameras.deps(), {}}};
-    EyeRuntime right{EyeId::Right, store, osc, {cameras.deps(), {}}};
+    EyeRuntime left{EyeId::Left, store, osc, {cameras.deps(), {.onnx = fake_leap}}};
+    EyeRuntime right{EyeId::Right, store, osc, {cameras.deps(), {.onnx = fake_leap}}};
 
     Rig() {
-        use_ahrac(store);
+        use_leap(store);
         set_source(EyeId::Left, "left.mp4");
         set_source(EyeId::Right, "right.mp4");
     }
@@ -89,9 +89,9 @@ TEST_CASE("the status line says what an eye waits for") {
 }
 
 TEST_CASE("the numbers under the picture") {
-    CHECK(format_fps(59.6) == "60 FPS");
-    CHECK(format_latency(4.24) == "4.2 ms lat");
-    CHECK(format_latency(10.4) == "10 ms lat");
+    CHECK(format_fps(59.6) == "60 fps");
+    CHECK(format_latency(4.24) == "4.2 ms");
+    CHECK(format_latency(10.4) == "10 ms");
 }
 
 TEST_CASE("the readout follows the eye: connecting, tracking, waiting for a crop area") {

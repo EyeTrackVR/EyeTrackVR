@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "camera/http_mjpeg.hpp"
+#include "core/ascii.hpp"
 #include "core/paths.hpp"
 #include "platform/http.hpp"
 
@@ -31,34 +33,58 @@ std::timed_mutex& open_lock() {
 
 }  // namespace
 
-bool http_camera_answers(const std::string& address, const Event& cancelled) {
-    if (!paths::env("http_proxy").empty()) return true;  // FFmpeg goes through it
+HttpProbe probe_http_camera(const std::string& address, const Event& cancelled) {
+    if (!paths::env("http_proxy").empty()) return {true};  // FFmpeg goes through it
     http::Request request;
     request.url = address;
+    // Let FFmpeg negotiate authentication, including Digest.
+    const size_t host = address.find("://") + 3;
+    const size_t at = address.rfind('@', address.find_first_of("/?#", host));
+    if (at != std::string::npos && at >= host) request.url.erase(host, at - host + 1);
     request.connect_timeout_s = request.read_timeout_s = kTimeoutMs / 1000.0;
     request.use_proxy = false;
+    request.follow_redirects = false;
     request.cancel = &cancelled;
     try {
-        http::default_client().open(request)->read();
-        return true;
+        auto stream = http::default_client().open(request);
+        if (stream->status() < 200 || stream->status() >= 300) return {true};
+#ifdef ETVR_HAVE_JPEG
+        const std::string type = stream->header("Content-Type");
+        const std::string_view mime = ascii::trimmed(std::string_view(type).substr(0, type.find(';')));
+        if (request.url == address && ascii::equals(mime, "multipart/x-mixed-replace")) {
+            auto capture = std::make_unique<MjpegHttpCapture>(std::move(stream), true);
+            if (capture->wait_first_picture()) return {true, std::move(capture)};
+            // Colour, or pictures that only FFmpeg may read. A silent camera stays out of the lock.
+            return {!capture->isOpened() || capture->received()};
+        }
+#endif
+        stream->read();  // a silent stream must not hold the lock while the other eye opens
+        return {true};
     } catch (const http::Error& e) {
         // Anything else is for FFmpeg to judge, like a certificate
-        return e.kind != http::ErrorKind::Timeout && e.kind != http::ErrorKind::HostNotFound && e.kind != http::ErrorKind::Refused &&
-               e.kind != http::ErrorKind::Cancelled;
+        return {e.kind != http::ErrorKind::Timeout && e.kind != http::ErrorKind::HostNotFound && e.kind != http::ErrorKind::Refused &&
+                e.kind != http::ErrorKind::Cancelled};
     }
 }
 
 struct HttpOpening::State {
+    Event abandoned, done;
     std::unique_ptr<cv::VideoCapture> capture;
     const std::string address;
     const std::function<double()> now;
-    const std::function<bool(const Event&)> answers;
+    const ProbeHttp probe;
     std::exception_ptr error;
     bool failed_fast = false;
-    Event abandoned, done;
 
     void open() {
-        if (answers && !answers(abandoned)) return;
+        if (probe) {
+            HttpProbe result = probe(address, abandoned);
+            if (!result.answered) return;
+            if (result.capture) {
+                capture = std::move(result.capture);
+                return;
+            }
+        }
         std::unique_lock lock(open_lock(), std::defer_lock);
         while (!lock.try_lock_for(std::chrono::milliseconds(20)))
             if (abandoned.is_set()) return;
@@ -71,9 +97,10 @@ struct HttpOpening::State {
     }
 };
 
-HttpOpening::HttpOpening(std::unique_ptr<cv::VideoCapture> capture, std::string address, std::function<double()> now,
-                         std::function<bool(const Event&)> answers)
-    : state_(new State{std::move(capture), std::move(address), std::move(now), std::move(answers), {}, {}, {}, {}}) {
+HttpOpening::HttpOpening(std::unique_ptr<cv::VideoCapture> capture, std::string address, std::function<double()> now, ProbeHttp probe,
+                         const Event& cancelled)
+    : state_(new State{{}, {}, std::move(capture), std::move(address), std::move(now), std::move(probe), {}, {}}),
+      stopped_(&cancelled, [this] { state_->abandoned.set(); }) {
     std::thread([state = state_] {
         try {
             state->open();

@@ -37,7 +37,7 @@ public:
 
     void output_eye_info(EyeId eye, const EyeInfo& info, const Config& config);
     void output_eyebrow_info(EyeId eye, double brow, const Config& config);
-    // active turns false once Babble stops sending
+    // active turns false when the mouth input stops
     void output_face(const FaceShapes& shapes, bool active);
 
     // A copy of the values held now

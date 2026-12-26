@@ -9,22 +9,18 @@ namespace etvr::settings {
 
 OutputMode output_mode(SettingsForm& form) {
     if (form.get<bool>("gui_pyvrcft")) return OutputMode::PyVrcft;
-    if (form.get<bool>("gui_vrc_native")) return OutputMode::Native;
+    if (form.get<bool>("gui_osc_vrcft_v2")) return OutputMode::VrcftV2;
     if (form.get<bool>("gui_osc_vrcft_v1")) return OutputMode::VrcftV1;
-    return OutputMode::VrcftV2;
+    if (form.get<bool>("gui_vrc_native")) return OutputMode::Native;
+    return OutputMode::None;
 }
 
-void set_output_mode(SettingsForm& form, OutputMode mode) {
-    form.set("gui_vrc_native", mode == OutputMode::Native);
-    form.set("gui_use_module", mode == OutputMode::VrcftV1 || mode == OutputMode::VrcftV2);
-    form.set("gui_osc_vrcft_v1", mode == OutputMode::VrcftV1);
-    form.set("gui_osc_vrcft_v2", mode == OutputMode::VrcftV2);
-    form.set("gui_pyvrcft", mode == OutputMode::PyVrcft);
-}
-
-void output_radio(cui_ctx* ctx, SettingsForm& form, OutputMode mode, ui::Text label, ui::Text tooltip) {
-    int chosen = static_cast<int>(output_mode(form));
-    if (ui::radio(ctx, label, chosen, static_cast<int>(mode), {.id = "output", .tooltip = tooltip})) set_output_mode(form, mode);
+void set_output_mode(ConfigStore& config, OutputMode mode) {
+    config.update({{"gui_vrc_native", mode == OutputMode::Native},
+                   {"gui_use_module", mode == OutputMode::VrcftV1 || mode == OutputMode::VrcftV2},
+                   {"gui_osc_vrcft_v1", mode == OutputMode::VrcftV1},
+                   {"gui_osc_vrcft_v2", mode == OutputMode::VrcftV2},
+                   {"gui_pyvrcft", mode == OutputMode::PyVrcft}}, true);
 }
 
 std::pair<std::string, std::string> one_euro_params(int intensity) {

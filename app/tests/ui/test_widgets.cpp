@@ -62,6 +62,25 @@ TEST_CASE("buttons click, and only when enabled") {
     CHECK(clicks == 101);
 }
 
+TEST_CASE("tab skips busy and disabled controls and shows focus on a selected flip") {
+    Shot shot({.width = 260, .height = 80, .light = true});
+    bool clicked = false;
+    const Shot::Build build = [&](cui_ctx* ctx) {
+        const auto row = ui::row(ctx, {.pad = 12, .gap = 8});
+        ui::button(ctx, "Scan", {.busy = true});
+        ui::icon_button(ctx, "turn", icons::Drawn::TurnLeft, {.enabled = false});
+        if (ui::icon_button(ctx, "flip", icons::Drawn::FlipVertical, {.look = ui::Look::Accent})) clicked = true;
+    };
+    shot.frames(build, 2);
+    const auto white = [&] { return count_color(shot.pixels(), theme::palette(true).on_accent); };
+    const int before = white();
+    shot.key(CUI_KEY_TAB, build);
+    CHECK(cui_focus_visible(shot.ctx(), cui_make_id(shot.ctx(), "flip")));
+    CHECK(white() > before + 40);
+    shot.key(CUI_KEY_SPACE, build);
+    CHECK(clicked);
+}
+
 TEST_CASE("an entry edits a string and says when it is left") {
     Shot shot;
     std::string value = "12";

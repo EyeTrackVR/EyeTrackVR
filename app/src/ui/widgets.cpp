@@ -312,7 +312,7 @@ void tooltip_for(cui_ctx* ctx, Text text, bool enabled) {
 
 cui_button_opts button_opts(cui_ctx* ctx, const ButtonOpts& opts) {
     cui_button_opts o{.variant = CUI_BUTTON_SECONDARY, .size = opts.small ? CUI_SIZE_SM : CUI_SIZE_MD, .icon = opts.icon,
-                      .disabled = !opts.enabled, .loading = opts.busy, .width = opts.width};
+                      .disabled = !opts.enabled || opts.busy, .loading = opts.busy, .width = opts.width};
     if (theme::is_light(ctx)) o.variant = CUI_BUTTON_OUTLINE;
     if (opts.look == Look::Accent) o.variant = CUI_BUTTON_PRIMARY;
     if (opts.look == Look::Quiet) o.variant = CUI_BUTTON_GHOST;
@@ -333,15 +333,24 @@ void paint_drawn_button(cui_ctx* ctx, cui_rect rect, void* user) {
     const float dim = cui_is_disabled(ctx) ? 0.45f : 1.0f;
     const cui_corners corners = CUI_CORNERS(cui_theme_get(ctx)->radius_control);
     const bool light = theme::is_light(ctx);
-    const float rest = b.quiet || light ? 0.0f : 0.065f;
-    cui_color bg = cui_alpha(fg, (b.pressed ? 0.13f : b.hovered ? 0.10f : rest) * dim);
-    if (b.accent) bg = cui_alpha(cui_token_color(ctx, CUI_TOKEN_ACCENT), (b.hovered ? 0.86f : 1.0f) * dim);
-    if (light && !b.accent && !b.quiet)
-        cui_draw_rect_border(ctx, rect, corners, bg, cui_alpha(cui_token_color(ctx, CUI_TOKEN_BORDER), dim), 1);
+    const theme::Palette& p = theme::colors(ctx);
+    cui_color bg;
+    if (b.accent)
+        bg = cui_mix(p.accent, p.bg, b.pressed ? 0.06f : b.hovered ? 0.14f : 0.0f);
+    else if (b.quiet || light)
+        bg = b.pressed ? cui_token_color(ctx, CUI_TOKEN_ACTIVE) : b.hovered ? cui_token_color(ctx, CUI_TOKEN_HOVER) : CUI_TRANSPARENT;
     else
+        bg = cui_alpha(fg, b.pressed ? 0.13f : b.hovered ? 0.10f : 0.065f);
+    bg = cui_alpha(bg, dim);
+    if (light && !b.accent && !b.quiet) {
+        const cui_color edge = cui_mix(p.border, cui_token_color(ctx, CUI_TOKEN_BORDER_STRONG), b.hovered ? 1.0f : 0.35f);
+        cui_draw_rect_border(ctx, rect, corners, bg, cui_alpha(edge, dim), 1);
+    } else {
         cui_draw_rect(ctx, rect, corners, bg);
+    }
     if (cui_focus_visible(ctx, b.id))
-        cui_draw_rect_border(ctx, rect, corners, CUI_TRANSPARENT, cui_token_color(ctx, CUI_TOKEN_FOCUS_RING), 2);
+        cui_draw_rect_border(ctx, {rect.x + 2, rect.y + 2, rect.w - 4, rect.h - 4}, CUI_CORNERS(cui_theme_get(ctx)->radius_control - 2),
+                             CUI_TRANSPARENT, b.accent ? p.on_accent : p.accent, 2);
     icons::draw(ctx, b.icon, rect, b.size, cui_alpha(fg, dim));
 }
 
@@ -376,11 +385,11 @@ bool icon_button(cui_ctx* ctx, const char* id, icons::Drawn icon, const ButtonOp
             .accent = opts.look == Look::Accent,
             .quiet = opts.look == Look::Quiet,
             .hovered = result.hovered,
-            .pressed = result.pressed,
+            .pressed = result.pressed && result.hovered,
             .size = opts.small ? 14.0f : 16.0f};
     cui_pop_disabled(ctx);
     if (result.hovered) cui_set_cursor(ctx, CUI_CURSOR_HAND);
-    tooltip_for(ctx, opts.tooltip, opts.enabled);
+    tooltip_for(ctx, opts.tooltip, opts.enabled && !opts.busy);
     return result.clicked;
 }
 
@@ -397,6 +406,7 @@ bool checkbox(cui_ctx* ctx, Text label, bool& value, const CheckOpts& opts) {
             value = !value;
             changed = true;
         }
+        tooltip(ctx, opts.tooltip);
         text(ctx, label, {.color = cui_is_disabled(ctx) ? CUI_COLOR_TEXT_MUTED : cui_color{}, .width = CUI_FILL});
         return changed;
     }

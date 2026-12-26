@@ -1,6 +1,5 @@
 #include <algorithm>
-#include <memory>
-#include <opencv2/imgproc.hpp>
+#include <opencv2/core.hpp>
 #include <optional>
 #include <string>
 
@@ -9,47 +8,25 @@
 #include "core/clock.hpp"
 #include "core/ui_thread.hpp"
 #include "doctest.h"
+#include "pipeline/fake_tracking.hpp"
 #include "platform/private_files.hpp"
 #include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 #include "ui/tracking_page.hpp"
+#include "ui/settings_advanced_page.hpp"
 
 using namespace etvr;
 using test::Shot;
 
 namespace {
 
-// Gives the same drawn picture for ever, for a source that looks like a video file
-struct DrawnCamera final : cv::VideoCapture {
-    bool on = false;
-    bool open(const cv::String&, int) override { return on = true; }
-    bool open(const cv::String&, int, const std::vector<int>&) override { return on = true; }
-    bool isOpened() const override { return on; }
-    void release() override { on = false; }
-    bool grab() override { return on; }
-    bool retrieve(cv::OutputArray out, int) override { return read(out); }
-    bool read(cv::OutputArray out) override {
-        sleep_s(0.01);
-        cv::Mat frame(240, 240, CV_8UC3, cv::Scalar::all(170));
-        cv::circle(frame, {120, 120}, 30, cv::Scalar::all(20), cv::FILLED);
-        frame.copyTo(out);
-        return on;
-    }
-    double get(int) const override { return 0; }
-    bool set(int, double) override { return true; }
-};
-
-TrackingControllerDeps no_hardware() {
-    TrackingControllerDeps deps;
-    deps.eye.camera.new_capture = [] { return std::make_unique<DrawnCamera>(); };
+TrackingControllerDeps no_hardware(pipeline_test::FakeCameras& cameras) {
+    auto deps = pipeline_test::simulated_tracking(cameras);
     deps.searches = {.uvc = [] { return std::vector<UvcCamera>{}; },
                      .network = [] { return std::vector<std::string>{}; },
                      .serial = [](const std::vector<CaptureSource>&) {
                          return std::vector<std::pair<std::string, std::string>>{{"found camera", "found.mp4"}};
                      }};
-    deps.steam_frame = false;
-    deps.psvr2_supported = false;
-    deps.timer_resolution = [](bool) {};
     return deps;
 }
 
@@ -58,24 +35,38 @@ struct Window {
     ConfigStore store{folder.path()};
     OscQueue queue{kOscQueueSize};
     OverlayRuns runs{store};
-    TrackingController tracking{store, queue, no_hardware()};
+    pipeline_test::FakeCameras cameras;
+    TrackingController tracking{store, queue, no_hardware(cameras)};
     CalibrationActions actions{store, tracking, runs};
     test::FakeNavigator nav;
     bool setup_paused = false;
-    TrackingPage page{{store, nav}, tracking, actions, [this] { return setup_paused; }};
+    DfrController dfr{store};
+    SettingsAdvancedPage advanced{{store, nav}, tracking, queue, dfr};
+    TrackingPage page{{store, nav}, tracking, actions, advanced, [this] { return setup_paused; }};
     Shot shot{{.width = 900, .height = 700}};
     Shot::Build build = [this](cui_ctx* ctx) {
         ui_thread::drain();
         tracking.tick();
-        page.frame(ctx);
+        if (nav.page == SettingsAdvancedPage::kId)
+            advanced.frame(ctx);
+        else
+            page.frame(ctx);
     };
 
     explicit Window(bool next = false, std::optional<EyeId> cropping = std::nullopt) {
-        store.edit([&](Config& c) { c.settings.gui_NEXT = next; });
+        store.edit([&](Config& c) {
+            c.settings.gui_NEXT = next;
+            c.settings.gui_LEAP = !next;
+        });
         tracking.set_cropping(cropping);
         shot.frames(build, 3);
     }
     ~Window() { runs.stop(); }
+
+    void edit_crop() {
+        advanced.open(SettingsAdvancedPage::Group::Camera);
+        shot.frames(build, 12);
+    }
 
     // Zero-sized when it was never on the page
     cui_rect rect(const char* id, const char* scope = nullptr) {
@@ -107,21 +98,18 @@ struct Window {
         }
         return true;
     }
-    // The crop box's canvas of the left eye. Waits for its picture
+    // CUI remembers the last rectangle after switching eyes. Wait for a live resize handle.
     cui_rect crop_area() {
         cui_rect area{};
-        const auto shown = [&] {
-            shot.frames([&](cui_ctx* ctx) {
-                build(ctx);
-                cui_push_id_int(ctx, static_cast<int>(EyeId::Left));
-                area = cui_get_rect(ctx, cui_make_id(ctx, "crop"));
-                cui_pop_id(ctx);
-            });
-            return area.w > 0;
-        };
-        REQUIRE(wait(shown));
-        shot.frames(build, 3);
-        shown();
+        const cv::Rect box = roi_of(store.get()->left_eye);
+        REQUIRE(wait([&] {
+            area = test::widget_rect(shot.ctx(), {static_cast<int>(EyeId::Left)}, "crop");
+            if (area.w <= 0) return false;
+            const float scale = (area.w - 12) / 240;
+            shot.move(area.x + 6 + static_cast<float>(box.x + box.width / 2) * scale, area.y + 6 + static_cast<float>(box.y) * scale);
+            shot.frames(build);
+            return cui_get_cursor(shot.ctx()) == CUI_CURSOR_RESIZE_NS;
+        }));
         return area;
     }
     // Presses at one point of the 240 by 240 camera picture and moves to another. It lies 6 points inside the area
@@ -181,37 +169,46 @@ TEST_CASE("a source picked from the list connects at once") {
     CHECK(w.source(EyeId::Right) == CaptureSource("found.mp4"));
 }
 
-TEST_CASE("each mode shows its own buttons") {
-    SUBCASE("tracking") {
+TEST_CASE("LEAP shows a shortcut to a missing crop, and NEXT has no LEAP editor") {
+    SUBCASE("a set crop needs no shortcut") {
         Window w;
-        CHECK(w.rect("###cropping mode").w > 0);
+        w.tracking.set_sources("left.mp4", std::monostate{});
+        CHECK(w.rect("###crop").w == 0);
         CHECK(w.rect("###crop left").w == 0);
         CHECK(w.rect("###calibrate").w > 0);
     }
-    SUBCASE("cropping") {
-        Window w(false, EyeId::Right);
-        CHECK(w.rect("###cropping mode").w > 0);
+    SUBCASE("a missing right crop opens that eye") {
+        Window w;
+        w.tracking.set_sources(std::monostate{}, "right.mp4");
+        w.store.edit([](Config& c) { set_roi(c.right_eye, {}); });
+        w.click("###crop");
+        CHECK(w.nav.page == SettingsAdvancedPage::kId);
+        CHECK(w.tracking.cropping() == EyeId::Right);
         CHECK(w.rect("###crop left").w > 0);
-        CHECK(w.rect("###calibrate").w == 0);
+        w.advanced.on_hide();
+        CHECK_FALSE(w.tracking.cropping());
     }
-    SUBCASE("NEXT has no cropping") {
+    SUBCASE("NEXT has no LEAP cropping mode") {
         Window w(true, EyeId::Right);
         CHECK_FALSE(w.tracking.cropping());
-        CHECK(w.rect("###cropping mode").w == 0);
+        CHECK(w.rect("###crop").w == 0);
         CHECK(w.rect("###calibrate").w > 0);
+        w.edit_crop();
+        CHECK(w.rect("###crop left").w == 0);
+        CHECK_FALSE(w.tracking.cropping());
     }
 }
 
 TEST_CASE("cropping: one eye at a time, and the drawn box is stored") {
     Window w;
     w.tracking.set_sources("left.mp4", std::monostate{});
-    w.click("###cropping mode");
+    w.edit_crop();
     CHECK(w.tracking.cropping() == EyeId::Left);
     w.click("###crop right");
     CHECK(w.tracking.cropping() == EyeId::Right);
-    w.click("###tracking mode");
+    w.advanced.on_hide();
     CHECK_FALSE(w.tracking.cropping());
-    w.click("###cropping mode");  // the eye chosen last
+    w.edit_crop();
     CHECK(w.tracking.cropping() == EyeId::Right);
     w.click("###crop left");
 
@@ -223,7 +220,7 @@ TEST_CASE("cropping: one eye at a time, and the drawn box is stored") {
 TEST_CASE("the crop box on the picture is the stored one, also when something else stored it") {
     Window w;
     w.tracking.set_sources("left.mp4", std::monostate{});
-    w.click("###cropping mode");
+    w.edit_crop();
     w.drag({30, 30}, {90, 90});
     w.drop();
     w.store.edit([](Config& c) { set_roi(c.left_eye, {60, 60, 60, 60}); });
@@ -236,10 +233,11 @@ TEST_CASE("a crop box being drawn when the page goes away is not stored") {
     Window w;
     w.tracking.set_sources("left.mp4", std::monostate{});
     w.store.edit([](Config& c) { set_roi(c.left_eye, {100, 100, 60, 60}); });
-    w.click("###cropping mode");
+    w.edit_crop();
     w.drag({20, 20}, {80, 80});
-    w.page.on_hide();
+    w.advanced.on_hide();
     w.shot.release();
+    w.edit_crop();
     w.crop_area();
     check_roi(w, {100, 100, 60, 60});
 }

@@ -8,10 +8,6 @@
 
 namespace etvr {
 
-// The part of img from (x, y) to (x2, y2), clipped to the image. Always a copy. keep_size stretches a clipped part back to
-// the requested size. Empty when nothing of it is inside the image
-cv::Mat safe_crop(const cv::Mat& img, int x, int y, int x2, int y2, bool keep_size = false);
-
 // What NEXT's picture gets besides the rotation. Which one applies is decided by next/next_view
 struct NextView {
     std::optional<std::array<double, 4>> crop;  // x, y, w, h as fractions of the picture, already cleaned

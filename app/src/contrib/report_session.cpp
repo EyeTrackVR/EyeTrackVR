@@ -21,18 +21,10 @@ const log::Logger logger("report_session");
 }  // namespace
 
 std::string app_details(const Settings& settings) {
-    const std::pair<const char*, bool> trackers[] = {{"NEXT", settings.gui_NEXT},
-                                                     {"LEAP", settings.gui_LEAP},
-                                                     {"DADDY", settings.gui_DADDY},
-                                                     {"AHRAC", settings.gui_AHRAC},
-                                                     {"RANSAC3D", settings.gui_RANSAC3D}};
-    std::string on;
-    for (const auto& [name, enabled] : trackers)
-        if (enabled) on += (on.empty() ? "" : ", ") + std::string(name);
     const auto yes_no = [](bool value) { return value ? "True" : "False"; };
     return fmt::format("App: {}\nOS: {} ({})\nBuild: C++{}\nSetup mode: {}\nTracker: {}\nNEXT model: {}\nGPU: {}\npyVRCFT: {}", kAppName,
-                       os::description(), os::machine(), kReleaseBuild ? " release" : "", settings.gui_setup_mode, on.empty() ? "none" : on,
-                       variant_from_settings(settings), yes_no(settings.gui_use_gpu), yes_no(settings.gui_pyvrcft));
+                       os::description(), os::machine(), kReleaseBuild ? " release" : "", settings.gui_setup_mode, tracker_name(settings),
+                       variant_from_settings(settings), settings.gui_use_gpu ? settings.gui_tracking_device : "off", yes_no(settings.gui_pyvrcft));
 }
 
 struct ReportSession::Impl {

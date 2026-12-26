@@ -223,8 +223,8 @@ struct LeapTracker::Impl {
 
     // -- tracking thread --
 
-    LeapFrame run(const Config& config, const cv::Mat& gray, const cv::Mat& clean) {
-        cv::resize(clean, resized, {kInputSize, kInputSize});
+    LeapFrame run(const Config& config, const cv::Mat& gray) {
+        cv::resize(gray, resized, {kInputSize, kInputSize});
         bool fresh = false;
         {
             std::lock_guard lock(mutex);
@@ -238,8 +238,8 @@ struct LeapTracker::Impl {
         cv_changed.notify_one();
         if (!fresh) return {gray, last_result};
 
-        const float width = static_cast<float>(clean.cols);
-        const float height = static_cast<float>(clean.rows);
+        const float width = static_cast<float>(gray.cols);
+        const float height = static_cast<float>(gray.rows);
         cv::Mat preview = gray.clone();
         for (const cv::Point2f& point : points) {
             const cv::Point centre(static_cast<int>(point.x * width), static_cast<int>(point.y * height));
@@ -287,6 +287,6 @@ LeapTracker::LeapTracker(ConfigStore& store, EyeId eye, OnnxSessionFactory facto
 
 LeapTracker::~LeapTracker() = default;
 
-LeapFrame LeapTracker::run(const Config& config, const cv::Mat& gray, const cv::Mat& clean) { return impl_->run(config, gray, clean); }
+LeapFrame LeapTracker::run(const Config& config, const cv::Mat& gray) { return impl_->run(config, gray); }
 
 }  // namespace etvr

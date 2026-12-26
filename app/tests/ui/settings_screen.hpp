@@ -81,14 +81,22 @@ struct SettingsScreen {
         const cui_rect r = cui_get_rect(shot.ctx(), id);
         return r.w > 0 && r.h > 0;
     }
+    void choose(const std::string& id, int moves) {
+        REQUIRE(shown(control(id)));
+        click(control(id));
+        frames(20);
+        for (int i = 0; i < std::abs(moves); ++i) shot.key(moves > 0 ? CUI_KEY_DOWN : CUI_KEY_UP, build);
+        shot.key(CUI_KEY_ENTER, build);
+        frames(30);
+    }
     // Replaces the text of an entry
     void type(const std::string& id, const std::string& text) {
         click(control(id));
-        for (int i = 0; i < 40; i++) {
-            cui_input_key(shot.ctx(), CUI_KEY_DELETE, true, 0);
-            cui_input_key(shot.ctx(), CUI_KEY_BACKSPACE, true, 0);
-            shot.frames(build);
-        }
+        cui_input_key(shot.ctx(), CUI_KEY_A, true, CUI_MOD_PRIMARY);
+        shot.frames(build);
+        cui_input_key(shot.ctx(), CUI_KEY_A, false, 0);
+        cui_input_key(shot.ctx(), CUI_KEY_NONE, false, 0);
+        if (text.empty()) shot.key(CUI_KEY_BACKSPACE, build);
         if (!text.empty()) shot.type(text.c_str());
         frames(2);
     }

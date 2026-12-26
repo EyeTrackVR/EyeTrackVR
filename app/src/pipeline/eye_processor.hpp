@@ -1,4 +1,4 @@
-// One eye's tracking: takes camera frames, runs the enabled trackers and sends the result to the OSC queue
+// One eye's tracking: takes camera frames, runs the selected tracker and sends the result to the OSC queue
 // (eye_processor.py). NEXT's part is in next_processing.hpp, the ROI cut in roi_crop.hpp
 #pragma once
 #include <cstddef>
@@ -7,7 +7,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -24,29 +23,6 @@
 #include "trackers/onnx_runtime.hpp"
 
 namespace etvr {
-
-// ---- Which trackers run ----
-
-enum class Tracker { Ahrac, Daddy, Next, Leap, Ransac3d };
-std::vector<Tracker> enabled_trackers(const Settings& settings);  // in the order they are tried
-// For the setup wizard's summary: "NEXT", "LEAP", "DADDY", "AHRAC" or "RANSAC3D", the first enabled one. "NEXT" when none is
-std::string_view tracker_name(const Settings& settings);
-
-// Picks the tracker of each frame. A tracker that fails hands the frame to the next enabled one, round to the first again,
-// each at most once. The one that worked goes first on the next frame. One thread
-class TrackerChain {
-public:
-    enum class Outcome {
-        Done,
-        Failed,
-        DoneRestart,  // worked, but the next frame starts at the first tracker again (RANSAC 3D and AHRAC)
-    };
-    // track may throw: then the same tracker goes first on the next frame. False when all failed or none is enabled
-    bool run(const std::vector<Tracker>& enabled, const std::function<Outcome(Tracker)>& track);
-
-private:
-    std::size_t first_ = 0;
-};
 
 // ---- Numbers ----
 
@@ -101,11 +77,6 @@ private:
 
 // The user's gaze multiplier: value * scale, kept in -1..1. NaN stays NaN
 double scale_gaze(double value, double scale);
-// Pupil axes in pixels for EllipseBasedPupilDilation. measured counts for RANSAC 3D and AHRAC only, and when both are above
-// 0.001; else the diameter of radius, which is 10 when below 1
-cv::Size2d dilation_axes(EyeInfoOrigin tracker, cv::Size2d measured, double radius);
-// Its filter window in frames: the calibration duration at the camera's rate (60 when fps is not above 0), at least 30
-int dilation_filter_samples(double fps, double calibration_duration_s);
 
 // ---- One eye ----
 
@@ -121,7 +92,7 @@ struct EyeProcessorDeps {
     // Called on the tracking thread: it must return at once. Empty: no dot
     std::function<void(CalibrationEye& eye)> center_overlay;
     NextModels next = NextModels::real();
-    OnnxSessionFactory onnx = create_inference_session;  // for DADDY and LEAP
+    OnnxSessionFactory onnx = create_inference_session;  // for LEAP
     std::function<double()> clock = now_s;
 };
 
@@ -155,7 +126,7 @@ public:
     // The whole camera frame last tracked, before rotation and ROI: CV_8UC3. Shared: don't draw on it. Empty before the first
     cv::Mat raw_frame() const;
 
-    // The on-screen calibration of the pixel trackers. Starting drops the old samples; it ends by itself after
+    // LEAP's on-screen calibration. Starting drops the old samples; it ends by itself after
     // calibration_duration. The caller plays start.wav (EyeRuntime::recalibrate_eyes does both)
     void start_calibration();
     bool calibration_running() const;

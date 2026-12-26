@@ -264,10 +264,13 @@ TEST_CASE("contribute: an upload can be paused and resumed, and ends with a rece
     screen.run(30);
     CHECK(service.submissions.begin()->second.status == "pending");
     screen.shot.keep("contribute-upload-complete");
-    screen.step("###new");
-    screen.step("###next");  // the headset is still filled in
-    screen.step("###start");
-    CHECK(screen.engine.starts == 2);
+    // The headset is still filled in. A button does nothing while the session is busy, so click again
+    CHECK(screen.wait([&] {
+        for (const char* button : {"###new", "###next", "###start"}) {
+            if (screen.engine.starts < 2) screen.step(button);
+        }
+        return screen.engine.starts == 2;
+    }));
 }
 
 TEST_CASE("contribute: a past contribution's ID is copied, and withdrawing asks first") {

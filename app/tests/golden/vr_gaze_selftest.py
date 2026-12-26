@@ -192,7 +192,8 @@ def main():
         checks = st.run_checks(SimpleNamespace(gui_foveation_gaze=case["setting"]), probes(case))
         crashed = [c for c in checks if "crashed" in c.message]
         assert not crashed, (name, crashed)
-        out[name] = {"change": change, "report": st.format_report(checks, WHEN)}
+        report = st.format_report(checks, WHEN).replace("Foveated rendering support", "Share gaze with games")  # its name in the C++ app
+        out[name] = {"change": change, "report": report}
     data = {"now_ns": NOW, "base": BASE, "cases": out}
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -1,4 +1,4 @@
-// What the settings pages share: edits that save themselves, the Advanced page behind its notice, and Clear settings
+// What the settings pages share: edits that save themselves, layout and restart actions
 // (settings/base_settings.py, settings/modules/base_module.py, settings/modules/common_field_validators.py)
 #pragma once
 #include <functional>
@@ -25,7 +25,6 @@ Json parse_port(const std::string& typed);  // 1 to 65535
 Json parse_int(const std::string& typed);
 Json parse_float(const std::string& typed);  // finite, as Python's float() reads it
 Json parse_ipv4(const std::string& typed);
-Json parse_text(const std::string& typed);  // anything
 
 // ---- Edits
 
@@ -90,16 +89,13 @@ private:
 
 // The width of the widest one, so that labels line up
 float widest(cui_ctx* ctx, std::initializer_list<ui::Text> labels);
+inline bool short_window(cui_ctx* ctx) { return cui_viewport_size(ctx).y < 680; }
 // The scrolling area of a settings page. Its edges line up with the shell's rows
 ui::Scope page(cui_ctx* ctx, const char* id);
-ui::Scope section(cui_ctx* ctx, ui::Text title);
-// The content of a section, not so wide that a label gets far from its control
-inline constexpr float kBodyWidth = 960;
-ui::Scope body(cui_ctx* ctx, float gap = 12);
-// Two equal columns, one where they would get narrower than min_width
-ui::Scope columns(cui_ctx* ctx, float min_width = 290);
-// Two columns of checkboxes with these labels, one where a label would not fit
-ui::Scope check_columns(cui_ctx* ctx, std::initializer_list<ui::Text> labels);
+ui::Scope section(cui_ctx* ctx, ui::Text title, float gap = 16);
+ui::Scope option(cui_ctx* ctx, ui::Text title, ui::Text tip, bool inline_label = false);
+void hint(cui_ctx* ctx, ui::Text text);
+bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text detail, bool active);
 
 struct StepperOpts {
     float step = 1;
@@ -123,39 +119,7 @@ using Restart = std::function<void(const std::vector<std::string>& extra_args)>;
 Restart restart_with(Navigator& navigator);
 
 // Saves a setting that applies at startup, tells the user and restarts. title, note: for tr()
-void change_and_restart(AppContext app, const char* key, const Json& value, const char* title, const char* note, Restart restart);
+void change_and_restart(AppContext app, const Json& changes, const char* title, const char* note, Restart restart);
 // Asks, then deletes the settings files and restarts on the defaults
 void clear_settings(AppContext app, Restart restart);
-// The settings pages' buttons in the bottom row: Advanced settings, which shows that page, and Clear settings.
-// Without an advanced page the first one is left out
-void bottom_buttons(cui_ctx* ctx, AppContext app, const char* advanced_page, const Restart& restart);
-
-// The page behind a settings page. The first time it shows a notice, which is asked once for all of them
-class AdvancedPage : public Page {
-public:
-    // owner: the id of the page its Back button leads to. title_key: for tr(), as the wizard can change the language
-    AdvancedPage(AppContext app, std::string owner, std::string title_key, Restart restart = {});
-
-    const std::string& title() const override;
-    PageStyle style() const override { return {.navigation = false}; }
-    void on_hide() override { form_.flush(); }
-    void frame(cui_ctx* ctx) final;
-    void bottom_row(cui_ctx* ctx) override;
-
-protected:
-    virtual void content(cui_ctx* ctx) = 0;  // the page's sections
-    virtual void footer(cui_ctx*) {}         // beside Open Logs
-    // False while the notice is shown instead of the content
-    bool acknowledged() const { return app_.config.get()->settings.gui_advanced_acknowledged; }
-
-    AppContext app_;
-    SettingsForm form_;
-    Restart restart_;
-
-private:
-    void notice(cui_ctx* ctx);
-
-    std::string owner_, title_key_;
-};
-
 }  // namespace etvr::settings

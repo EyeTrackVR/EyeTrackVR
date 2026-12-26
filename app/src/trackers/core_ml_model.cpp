@@ -1,7 +1,6 @@
 #include "trackers/core_ml_model.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -13,10 +12,11 @@
 
 #include <opencv2/core.hpp>
 
-#include "trackers/fast_operators.hpp"
-
 namespace etvr {
 namespace {
+
+// Rounding weights of this size to half precision can visibly shift the gaze.
+constexpr double kExactFrom = 4.0;
 
 std::string scalar(onnx::Model& model, float value) {
     const std::string name = "core_ml_" + std::to_string(value);
@@ -216,125 +216,14 @@ private:
     std::map<std::string, std::string> renamed_;  // pictures of one pixel made of rows
 };
 
-// The places a filter stops at along one side of a picture. ceil: also where only a part of it is in the picture
-int64_t filter_stops(const onnx::Node& node, int64_t size, int64_t kernel, size_t side, bool ceil) {
-    const std::vector<int64_t> strides = node.integers("strides"), pads = node.integers("pads");
-    const int64_t stride = strides.empty() ? 1 : strides.at(side), pad = pads.empty() ? 0 : pads.at(side) + pads.at(side + 2);
-    return (size + pad - kernel + (ceil ? stride - 1 : 0)) / stride + 1;
-}
-
-// Operators whose result has the size of their first input, Concat when it joins channels
-constexpr std::array<std::string_view, 7> kSameSize = {"Relu", "Clip", "Mul", "Div", "Add", "Sum", "Concat"};
-
-struct PictureSize {
-    int64_t height = 0, width = 0;
-};
-
-// The sizes of the pictures in a model, as far as they are easy to tell
-std::map<std::string, PictureSize> picture_sizes(const onnx::Model& model) {
-    std::map<std::string, PictureSize> sizes;
-    for (const onnx::Value& input : model.inputs) {
-        if (input.shape.size() == 4 && input.shape[2] > 0 && input.shape[3] > 0) sizes[input.name] = {input.shape[2], input.shape[3]};
-    }
-    for (const onnx::Node& node : model.nodes) {
-        if (node.inputs.empty()) continue;
-        const auto found = sizes.find(node.inputs[0]);
-        if (found == sizes.end()) continue;
-        PictureSize size = found->second;
-        if (node.op == "ResizeLinear") {
-            size = {*node.integer("height"), *node.integer("width")};
-        } else if (node.op == "Conv" || node.op == "MaxPool") {
-            const std::vector<int64_t> kernel = node.integers("kernel_shape");
-            const std::vector<int64_t> dilations = node.integers("dilations");
-            if (kernel.size() != 2 || std::any_of(dilations.begin(), dilations.end(), [](int64_t step) { return step != 1; })) continue;
-            const bool ceil = node.integer("ceil_mode").value_or(0) != 0;
-            size = {filter_stops(node, size.height, kernel[0], 0, ceil), filter_stops(node, size.width, kernel[1], 1, ceil)};
-        } else if (std::find(kSameSize.begin(), kSameSize.end(), node.op) == kSameSize.end() || node.integer("axis").value_or(1) != 1) {
-            continue;
-        }
-        sizes[node.outputs[0]] = size;
-    }
-    return sizes;
-}
-
-// The filters that scale rows or columns between their ends: one per target, with a weight for every source
-std::string scale_filters(onnx::Model& model, int64_t from, int64_t to) {
-    const std::string name = "core_ml_scale_" + std::to_string(from) + "_" + std::to_string(to);
-    if (model.is_constant(name)) return name;
-    std::vector<float> weights(static_cast<size_t>(from * to), 0.0f);
-    for (int64_t target = 0; target < to; ++target) {
-        const double at = to == 1 ? 0.0 : static_cast<double>(target * (from - 1)) / static_cast<double>(to - 1);
-        const int64_t first = std::min(static_cast<int64_t>(at), from - 1);
-        const float share = static_cast<float>(at - static_cast<double>(first));
-        weights[static_cast<size_t>(target * from + first)] = 1.0f - share;
-        if (share > 0) weights[static_cast<size_t>(target * from + first + 1)] = share;
-    }
-    const std::string data(reinterpret_cast<const char*>(weights.data()), weights.size() * sizeof(float));
-    model.set_constant(name, {onnx::kFloat, {to, from, 1, 1}, data});
-    return name;
-}
-
-// ONNX Runtime has no Core ML version of a resize that keeps the corners. Rows take the place of the channels for a 1 x 1
-// filter that mixes them, then columns
-void add_resize(onnx::Model& model, std::vector<onnx::Node>& nodes, const onnx::Node& node, PictureSize from) {
-    const std::string &x = node.inputs[0], &y = node.outputs[0];
-    const auto transpose = [&](const std::string& input, const std::string& output, const std::vector<int64_t>& order) {
-        nodes.push_back({"Transpose", {input}, {output}, {}});
-        model.set_integers(nodes.back(), "perm", order);
-    };
-    transpose(x, y + "_rows", {0, 2, 1, 3});
-    nodes.push_back({"Conv", {y + "_rows", scale_filters(model, from.height, *node.integer("height"))}, {y + "_high"}, {}});
-    transpose(y + "_high", y + "_columns", {0, 3, 2, 1});
-    nodes.push_back({"Conv", {y + "_columns", scale_filters(model, from.width, *node.integer("width"))}, {y + "_wide"}, {}});
-    transpose(y + "_wide", y, {0, 2, 3, 1});
-}
-
-void add_sum(std::vector<onnx::Node>& nodes, const onnx::Node& node) {
-    std::string sum = node.inputs[0];
-    for (size_t i = 1; i < node.inputs.size(); ++i) {
-        const std::string next = i + 1 == node.inputs.size() ? node.outputs[0] : node.outputs[0] + "_" + std::to_string(i);
-        nodes.push_back({"Add", {sum, node.inputs[i]}, {next}, {}});
-        sum = next;
-    }
-}
-
-// Rounding the size up is the same as more padding at the end
-void round_down(onnx::Model& model, onnx::Node& pool, PictureSize from) {
-    const std::vector<int64_t> kernel = pool.integers("kernel_shape"), strides = pool.integers("strides");
-    std::vector<int64_t> pads = pool.integers("pads");
-    if (pads.empty()) pads.assign(4, 0);
-    for (size_t side = 0; side < 2; ++side) {
-        const int64_t size = side == 0 ? from.height : from.width, stride = strides.empty() ? 1 : strides[side];
-        const int64_t covered = (filter_stops(pool, size, kernel[side], side, true) - 1) * stride + kernel[side];
-        pads[side + 2] += std::max<int64_t>(0, covered - size - pads[side] - pads[side + 2]);
-    }
-    pool.attributes.erase("ceil_mode");
-    model.set_integers(pool, "pads", pads);
-}
-
 }  // namespace
 
-void prepare_for_core_ml(onnx::Model& model, double exact_from) {
+void prepare_for_core_ml(onnx::Model& model) {
     model.use_float32();
     LayersToFilters(model).run();
-    join_operators(model);
-    model.add_domain(kFastOperators);
-    const std::map<std::string, PictureSize> sizes = picture_sizes(model);
     std::vector<onnx::Node> nodes;
     nodes.reserve(model.nodes.size() * 2);
     for (onnx::Node& node : model.nodes) {
-        const auto size = node.inputs.empty() ? sizes.end() : sizes.find(node.inputs[0]);
-        if (node.op == "ResizeLinear" && size != sizes.end()) {
-            add_resize(model, nodes, node, size->second);
-            continue;
-        }
-        if (node.op == "Sum" && node.inputs.size() > 1) {
-            add_sum(nodes, node);
-            continue;
-        }
-        if (node.op == "MaxPool" && node.integer("ceil_mode").value_or(0) != 0 && sizes.contains(node.outputs[0])) {
-            round_down(model, node, size->second);
-        }
         if (node.op == "HardSwish" || (node.op == "HardSigmoid" && is_usual_hard_sigmoid(node))) {
             add_hard_activation(model, nodes, node);
             continue;
@@ -342,7 +231,7 @@ void prepare_for_core_ml(onnx::Model& model, double exact_from) {
         if (node.op == "Conv" && model.is_constant(node.inputs.at(1))) {
             onnx::Constant weights = model.constant(node.inputs[1]);
             const cv::Mat all(1, static_cast<int>(weights.data.size() / sizeof(float)), CV_32F, weights.data.data());
-            if (weights.type == onnx::kFloat && cv::norm(all, cv::NORM_INF) >= exact_from) {
+            if (weights.type == onnx::kFloat && cv::norm(all, cv::NORM_INF) >= kExactFrom) {
                 add_exact_filter(model, nodes, node, std::move(weights));
                 continue;
             }

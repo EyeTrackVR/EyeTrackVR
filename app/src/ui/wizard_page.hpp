@@ -65,7 +65,6 @@ private:
     void back();
     void end();
     bool bigscreen_mode() const;
-    bool quest_tracks() const;
     bool skipped(WizardStep step) const;
     void pick_language(const std::string& code);
 

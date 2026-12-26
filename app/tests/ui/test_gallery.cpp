@@ -22,7 +22,6 @@ TEST_CASE("gallery pictures") {
         shell.add_page("tracking", std::make_unique<test::GalleryPage>());
         shell.add_page("settings", std::make_unique<test::GalleryPage>("nav.settings", icons::kSettings));
         shell.add_page("algo", std::make_unique<test::GalleryPage>("nav.algo", icons::kConfig));
-        shell.add_page("vrcft", std::make_unique<test::GalleryPage>("nav.vrcft", icons::kFace));
         Shot shot({.width = 900, .height = 760, .light = look.light, .language = look.language, .scale = 2});
         shot.raw_frames([&](cui_ctx* ctx) { shell.frame(ctx); }, 40);
         shot.keep(std::string("gallery-") + look.language + (look.light ? "-light" : "-dark"));

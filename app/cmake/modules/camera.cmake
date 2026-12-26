@@ -1,3 +1,22 @@
 if(WIN32)
     target_link_libraries(etvr_camera PUBLIC ole32 oleaut32)
 endif()
+
+# Static OpenCV has its own libjpeg ABI. Only use the matching headers from the same build.
+if(TARGET libjpeg-turbo)
+    find_path(ETVR_JPEG_INCLUDE jpeglib.h PATHS ${OpenCV_INCLUDE_DIRS} PATH_SUFFIXES etvr-jpeg NO_DEFAULT_PATH)
+    if(ETVR_JPEG_INCLUDE)
+        target_include_directories(etvr_camera PRIVATE "${ETVR_JPEG_INCLUDE}")
+        set(camera_jpeg libjpeg-turbo)
+    endif()
+else()
+    set(CMAKE_FIND_FRAMEWORK LAST)  # On macOS an unrelated framework can have its own jpeglib.h
+    find_package(JPEG QUIET)
+    if(JPEG_FOUND)
+        set(camera_jpeg JPEG::JPEG)
+    endif()
+endif()
+if(camera_jpeg)
+    target_link_libraries(etvr_camera PRIVATE ${camera_jpeg})
+    target_compile_definitions(etvr_camera PUBLIC ETVR_HAVE_JPEG)
+endif()

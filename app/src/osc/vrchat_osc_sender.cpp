@@ -144,15 +144,10 @@ struct VrchatOscSender::Impl {
                        const std::string& right_address) {
         const std::string& address = eye == EyeId::Right ? right_address : left_address;
         const double blink = slot(eye).blink;
-        const double other_blink = eye == EyeId::Left ? right.blink : left.blink;
         bool burst = false;
         if (blink == 0.0) {
             burst = burst_due(eye);
             for (int i = 0; burst && i < kBurst; ++i) send(client, address, avatar_lid(settings, blink), true);
-            if (settings.gui_outer_side_falloff && other_blink == 0.0) {
-                send(client, left_address, avatar_lid(settings, left.blink), true);
-                send(client, right_address, avatar_lid(settings, right.blink), true);
-            }
         }
         if (!burst) send(client, address, avatar_lid(settings, blink));
     }
@@ -163,7 +158,7 @@ struct VrchatOscSender::Impl {
         for (int i = 0; i < kBurst; ++i) send_now(client, kEyesClosed, native_eyes_closed(blink));
         return true;
     }
-    void native_lid(EyeId eye, OscClient& client, const Settings& settings, bool mirrored) {
+    void native_lid(EyeId eye, OscClient& client, bool mirrored) {
         const double blink = slot(eye).blink;
         // Two eyes share one value: the average, or it would flicker
         const double average = (right.blink + left.blink) / 2;
@@ -172,11 +167,7 @@ struct VrchatOscSender::Impl {
             if (blink != 0.0 || !native_burst(eye, client, blink)) send_now(client, kEyesClosed, native_eyes_closed(blink));
         } else if (eye == EyeId::Left || eye == EyeId::Right) {
             send_now(client, kEyesClosed, native_eyes_closed(average));
-            if (average == 0.0) {
-                native_burst(eye, client, average);
-                const double other_blink = eye == EyeId::Left ? right.blink : left.blink;
-                if (settings.gui_outer_side_falloff && other_blink == 0.0) send_now(client, kEyesClosed, native_eyes_closed(average));
-            }
+            if (average == 0.0) native_burst(eye, client, average);
         }
         if (eye == EyeId::Both) {
             if (right.blink == 0.0 || left.blink == 0.0) native_burst(eye, client, blink);
@@ -186,10 +177,10 @@ struct VrchatOscSender::Impl {
 
     // -- output modes
 
-    void output_native(EyeId eye, const EyeInfo& info, OscClient& client, const Settings& settings) {
+    void output_native(EyeId eye, const EyeInfo& info, OscClient& client) {
         update(eye, info);
         const bool mirror = mirrors(eye);
-        native_lid(eye, client, settings, mirror);
+        native_lid(eye, client, mirror);
         if (mirror) {
             send_vectors(client, info.x, info.y, info.x, info.y);
         } else if (left.y != kNoData && right.y != kNoData) {  // else that eye would point straight up
@@ -258,7 +249,7 @@ void VrchatOscSender::output_eye_info(EyeId eye, const EyeInfo& info, OscClient&
     } else if (config.settings.gui_osc_vrcft_v1) {
         impl_->output_v1(eye, info, client, config);
     } else if (config.settings.gui_vrc_native) {
-        impl_->output_native(eye, info, client, config.settings);
+        impl_->output_native(eye, info, client);
     }
 }
 

@@ -66,8 +66,6 @@ Json parse_ipv4(const std::string& typed) {
     return typed;
 }
 
-Json parse_text(const std::string& typed) { return typed; }
-
 // ---- Edits
 
 SettingsForm::SettingsForm(ConfigStore& config, OnSaved on_saved, double save_delay_s)
@@ -196,19 +194,47 @@ float widest(cui_ctx* ctx, std::initializer_list<ui::Text> labels) {
     return std::ceil(width) + 1;
 }
 
-ui::Scope page(cui_ctx* ctx, const char* id) { return ui::page(ctx, id, {.side = 10, .gap = 16}); }
-
-ui::Scope section(cui_ctx* ctx, ui::Text title) { return ui::section(ctx, title, {.gap = 14, .pad_x = 18, .pad_y = 16}); }
-
-ui::Scope body(cui_ctx* ctx, float gap) { return ui::column(ctx, {.width = CUI_FILL, .max_width = kBodyWidth, .gap = gap}); }
-
-ui::Scope columns(cui_ctx* ctx, float min_width) {
-    return ui::grid(ctx, {.width = CUI_FILL, .gap = 8, .columns = 2, .min_column_width = min_width});
+ui::Scope page(cui_ctx* ctx, const char* id) {
+    const bool small = short_window(ctx);
+    return ui::page(ctx, id, {.pad = small ? 10.0f : 16.0f, .side = small ? 14.0f : 8.0f,
+                              .gap = small ? 9.0f : 18.0f, .max_width = 1000});
 }
 
-ui::Scope check_columns(cui_ctx* ctx, std::initializer_list<ui::Text> labels) {
-    constexpr float kBox = 28;  // the box and its distance from the label
-    return columns(ctx, widest(ctx, labels) + kBox);
+ui::Scope section(cui_ctx* ctx, ui::Text title, float gap) {
+    if (short_window(ctx)) return ui::section(ctx, title, {.gap = 8, .pad_x = 14, .pad_y = 10});
+    return ui::section(ctx, title, {.gap = gap, .pad_x = 20, .pad_y = 18});
+}
+
+ui::Scope option(cui_ctx* ctx, ui::Text title, ui::Text tip, bool inline_label) {
+    auto cell = inline_label ? ui::row(ctx, {.width = CUI_FILL, .gap = 10})
+                             : ui::column(ctx, {.width = CUI_FILL, .gap = short_window(ctx) ? 3.0f : 7.0f});
+    ui::text(ctx, title, {.tooltip = tip});
+    return cell;
+}
+
+void hint(cui_ctx* ctx, ui::Text text) { ui::muted(ctx, text, {.size = 13, .width = CUI_FILL}); }
+
+// The entire header is one Tab stop, including its chevron.
+bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text detail, bool active) {
+    const bool closed = !detail.empty();
+    const cui_id id = cui_make_id(ctx, key);
+    const auto stack = ui::stack(ctx, {.width = CUI_FILL, .border_color = CUI_COLOR_ACCENT,
+                                       .border = cui_focus_visible(ctx, id) ? 1.0f : 0.0f, .radius = 4});
+    {
+        const auto row = ui::row(ctx, {.width = CUI_FILL, .min_height = closed ? 30.0f : 26.0f, .gap = 14});
+        ui::icon(ctx, icon, closed ? 21 : 17, CUI_COLOR_ACCENT);
+        {
+            const auto name = ui::column(ctx, {.width = CUI_FILL, .gap = 4});
+            ui::text(ctx, title, {.size = closed ? 15.0f : 14.0f,
+                                           .color = active ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND, .bold = true});
+            if (closed) hint(ctx, detail);
+        }
+        ui::icon(ctx, active ? CUI_ICON_CHEVRON_DOWN : CUI_ICON_CHEVRON_RIGHT, 16);
+    }
+    const cui_canvas_opts opts{.focusable = true};
+    const auto hit = cui_canvas_ex(ctx, key, CUI_FILL, CUI_FILL, nullptr, nullptr, 0, &opts);
+    if (hit.hovered) cui_set_cursor(ctx, CUI_CURSOR_HAND);
+    return hit.clicked;
 }
 
 bool stepper(cui_ctx* ctx, const char* id, ui::Text label, float& value, float min, float max, const StepperOpts& opts) {
@@ -234,7 +260,8 @@ bool stepper(cui_ctx* ctx, const char* id, ui::Text label, float& value, float m
         width = std::max(width, measured(number));
     }
     ui::text(ctx, value == 0 && !opts.zero.empty() ? opts.zero : ui::Text(number),
-             {.align = CUI_TEXT_CENTER, .nowrap = true, .tabular = true, .width = CUI_PX(std::ceil(width) + 6)});
+             {.color = cui_is_disabled(ctx) ? CUI_COLOR_TEXT_MUTED : CUI_COLOR_FOREGROUND,
+              .align = CUI_TEXT_CENTER, .nowrap = true, .tabular = true, .width = CUI_PX(std::ceil(width) + 6)});
     if (ui::icon_button(ctx, "more", CUI_ICON_PLUS, {.small = true})) steps = 1;
     if (steps != 0) {
         const float moved = value + steps * (opts.bump > 0 ? opts.bump : opts.step);
@@ -263,8 +290,8 @@ Restart restart_with(Navigator& navigator) {
     };
 }
 
-void change_and_restart(AppContext app, const char* key, const Json& value, const char* title, const char* note, Restart restart) {
-    app.config.update({{key, value}}, true);
+void change_and_restart(AppContext app, const Json& changes, const char* title, const char* note, Restart restart) {
+    app.config.update(changes, true);
     dialogs::show_message(tr(title), tr(note), [restart = std::move(restart)] { restart({}); });
 }
 
@@ -288,49 +315,5 @@ void clear_settings(AppContext app, Restart restart) {
                              restart({relaunch::kClearedArg});
                          });
 }
-
-void bottom_buttons(cui_ctx* ctx, AppContext app, const char* advanced_page, const Restart& restart) {
-    const auto together = ui::row(ctx, {.gap = 8});  // both go to a new line where the row is too narrow
-    if (advanced_page && ui::button(ctx, tr("settings_base.show_advanced"), {.id = "advanced"})) app.navigator.show(advanced_page);
-    if (ui::button(ctx, tr("tracking.delete_config_btn"), {.id = "clear"})) clear_settings(app, restart);
-}
-
-AdvancedPage::AdvancedPage(AppContext app, std::string owner, std::string title_key, Restart restart)
-    : app_(app),
-      form_(app.config),
-      restart_(restart ? std::move(restart) : restart_with(app.navigator)),
-      owner_(std::move(owner)),
-      title_key_(std::move(title_key)) {}
-
-const std::string& AdvancedPage::title() const { return tr(title_key_); }
-
-void AdvancedPage::frame(cui_ctx* ctx) {
-    if (!acknowledged()) return notice(ctx);
-    const auto page = settings::page(ctx, "advanced");
-    {
-        const auto header = ui::row(ctx, {.width = CUI_FILL, .gap = 12});
-        if (ui::button(ctx, tr("wizard.back_btn"), {.look = ui::Look::Accent, .icon = CUI_ICON_CHEVRON_LEFT, .id = "back"}))
-            app_.navigator.show(owner_);
-        ui::text(ctx, title(), {.size = 16, .bold = true, .width = CUI_FILL});
-    }
-    content(ctx);
-    const auto diagnostics = ui::row(ctx, {.width = CUI_FILL, .gap = 16, .wrap = true});
-    if (ui::button(ctx, tr("settings_base.open_logs"), {.id = "logs"})) log::open_logs();
-    footer(ctx);
-}
-
-void AdvancedPage::notice(cui_ctx* ctx) {
-    const auto page = ui::page(ctx, "notice", {.max_width = 560});
-    ui::gap(ctx, 34);
-    ui::heading(ctx, tr("settings_base.advanced_notice_title"));
-    ui::text(ctx, tr("settings_base.advanced_notice_body"), {.width = CUI_FILL});
-    ui::gap(ctx, 6);
-    const auto buttons = ui::row(ctx, {.width = CUI_FILL, .gap = 8, .wrap = true});
-    if (ui::button(ctx, tr("settings_base.advanced_notice_back"), {.look = ui::Look::Accent, .id = "back"})) app_.navigator.show(owner_);
-    if (ui::button(ctx, tr("settings_base.advanced_notice_ack"), {.id = "accept"}))
-        app_.config.update({{"gui_advanced_acknowledged", true}}, true);
-}
-
-void AdvancedPage::bottom_row(cui_ctx* ctx) { bottom_buttons(ctx, app_, nullptr, restart_); }
 
 }  // namespace etvr::settings

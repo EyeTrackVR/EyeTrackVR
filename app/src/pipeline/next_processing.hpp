@@ -26,11 +26,6 @@ namespace etvr {
 // How far past the avatar's -1..1 the foveation gaze (EyeInfo::dfr_x) may go
 inline constexpr double kNextDfrGazeLimit = 2.5;
 
-// NEXT is the tracker: Smart Calib is its calibration, and it takes the whole picture, without the ROI
-inline bool next_selected(const Settings& settings) { return settings.gui_NEXT || settings.gui_NEXT_BSB; }
-// NEXT only gives the eyelid, while DADDY, AHRAC or RANSAC 3D tracks the pupil
-bool next_lid_wanted(const Settings& settings);
-
 // ---- Eyelids ----
 
 struct LidThresholds {
@@ -38,6 +33,7 @@ struct LidThresholds {
     double widen = kDefaultLidWidenThreshold;
 };
 LidThresholds lid_thresholds_for_eye(const Settings& settings, EyeId eye);  // the leap_lid_* settings
+bool custom_lid_thresholds(const LidThresholds& thresholds);
 bool next_eyelid_tuning_active(const Settings& settings, EyeId eye);        // they are not the defaults
 // Lid openness 0..1 for the output: closed up to `close`, 0.75 at `widen`, 0.95 fully open
 double remap_lid_openness(double raw, const LidThresholds& thresholds);
@@ -86,7 +82,6 @@ struct NextFrame {
 struct NextEyeState {
     double x = 0.0, y = 0.0;          // for the avatar, -1..1
     double dfr_x = 0.0, dfr_y = 0.0;  // for foveated rendering, +-kNextDfrGazeLimit before the recenter offset
-    double raw_x = 0.0, raw_y = 0.0;  // x, y before the recenter
     double openness = 0.0;            // 0 closed .. 1
     double eyebrow = 0.0;
     double squeeze = 0.0;
@@ -116,10 +111,6 @@ public:
     // Calibration, flips, recenter (answers calibration_state's request, reading gui_recenter_eyes live), left/right sync and
     // squint hold. Publishes runtime_state "raw_lid_<eye>" and adds to the trace
     NextEyeState apply(const NextFrame& frame, const Config& config);
-    // For next_lid_wanted: infer, and only the openness of apply. nullopt when there is none; a failure is logged at most
-    // every 5 s, not thrown
-    std::optional<double> lid(const cv::Mat& raw, std::optional<double> capture_ts, const Config& config);
-
     // The picture the model got for this frame: turned, cropped, flipped, BGR. For the preview; don't draw on it
     cv::Mat picture(const cv::Mat& raw, const Config& config);
 

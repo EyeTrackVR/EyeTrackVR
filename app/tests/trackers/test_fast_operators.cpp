@@ -102,13 +102,3 @@ TEST_CASE("hard swish") {
     hard_swish(input.data(), output.data(), input.size());
     CHECK(worst(output, expected) < 1e-6);
 }
-
-TEST_CASE("a linear resize keeps the corners") {
-    const std::vector<float> input = {0, 1, 2, 10, 11, 12};  // 2 x 3
-    std::vector<float> output(3 * 5);
-    resize_linear(input.data(), 2, 3, output.data(), 3, 5);
-    const std::vector<float> expected = {0, 0.5, 1, 1.5, 2, 5, 5.5, 6, 6.5, 7, 10, 10.5, 11, 11.5, 12};
-    CHECK(worst(output, expected) < 1e-6);
-    resize_linear(input.data(), 2, 3, output.data(), 1, 1);
-    CHECK(output[0] == 0.0f);
-}

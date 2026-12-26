@@ -182,7 +182,7 @@ TEST_CASE("a download that fails says so and one that is cancelled pauses the up
     CHECK_THROWS_AS(check.run(never), Error);
     fails([]() -> bool { throw http::Error(http::ErrorKind::HostNotFound, "offline"); });
     CHECK_THROWS_AS(check.run(never), Error);
-    fails([]() -> bool { throw webview::BadEngine("checksum"); });
+    fails([]() -> bool { throw pinned::BadDownload("checksum"); });
     CHECK_THROWS_AS(check.run(never), Error);
     fails([]() -> bool { throw http::Error(http::ErrorKind::Cancelled, "cancelled"); });
     CHECK_THROWS_AS(check.run(never), Paused);

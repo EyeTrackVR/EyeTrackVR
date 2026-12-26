@@ -296,7 +296,7 @@ private:
 
 paths::fs::path downloaded_engine() {
     const auto release = engine_release(os::machine());
-    return release ? installed_engine(*release, engine_home()) : paths::fs::path();
+    return release ? pinned::installed(*release, engine_home()) : paths::fs::path();
 }
 
 }  // namespace

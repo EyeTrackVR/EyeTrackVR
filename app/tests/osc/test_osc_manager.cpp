@@ -364,6 +364,45 @@ TEST_CASE("the built-in VRCFT output sends to VRChat and hears about avatar chan
     manager.shutdown();
 }
 
+TEST_CASE("local mouth weights share the native face payload and yield to Babble") {
+    net::UdpSocket vrchat;
+    vrchat.bind(net::kLoopback, 0);
+    ManagerTest t([&](Settings& s) {
+        s.gui_osc_vrcft_v2 = false;
+        s.gui_pyvrcft = s.gui_ROSC = true;
+        s.gui_osc_oscquery = false;
+        s.gui_osc_port = vrchat.local().port;
+    });
+    t.store.edit([](Config& c) { c.face_camera = std::make_shared<CameraConfig>(); });
+    OscManager& manager = t.start();
+    REQUIRE(manager.receiver_port());
+    const auto avatar = open_osc_client(net::kLoopback, *manager.receiver_port());
+    const auto jaw = [&](double value, int expected) {
+        return wait_until([&] {
+            avatar->send_message(kFullFaceAddress, {true});
+            manager.output_camera_face({{vrcft::Shape::JawOpen, value}}, value > 0);
+            t.queue.push_latest(eye(0.1));
+            const auto packet = vrchat.receive(0.05);
+            if (!packet) return false;
+            for (const auto& message : osc::parse(packet->data)) {
+                if (message.address != "/tracking/face/v1") continue;
+                const auto& bytes = std::get<OscBytes>(message.args.at(0));
+                if (bytes.at(vrcft::kFaceV1EyeKeys + static_cast<size_t>(vrcft::Shape::JawOpen)) == expected) return true;
+            }
+            return false;
+        }, 3);
+    };
+    CHECK(jaw(1, 255));
+    CHECK(jaw(0, 0));
+    const int port = osc_test::free_udp_port();
+    t.change({{"gui_babble", true}, {"gui_babble_port", port}});
+    REQUIRE(wait_until([&] { return manager.babble_state() == BabbleState::Waiting; }));
+    CHECK(jaw(1, 0));
+    open_osc_client(net::kLoopback, port)->send_message("/jawOpen", {1.0});
+    REQUIRE(wait_until([&] { return manager.babble_state() == BabbleState::Receiving; }));
+    CHECK(jaw(0, 255));
+}
+
 TEST_CASE("the built-in VRCFT output is not started without a usable address") {
     const osc_test::LogCapture log;
     ManagerTest t([](Settings& s) {

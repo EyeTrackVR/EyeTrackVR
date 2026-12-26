@@ -1,4 +1,4 @@
-# Golden data for tests/trackers/test_{one_euro_filter,onnx_runtime,daddy,leap}.cpp, made by the Python trackers.
+# Golden data for tests/trackers/test_{one_euro_filter,onnx_runtime,leap}.cpp, made by the Python trackers.
 # Run from the repository with PYTHONPATH=eyetrackapp and HOME set to a temporary folder
 
 import collections
@@ -9,7 +9,6 @@ import types
 import cv2
 import numpy as np
 
-import daddy
 import leap
 import one_euro_filter
 
@@ -52,7 +51,6 @@ def eye_image(width, height, pupil, openness, seed):
     return np.clip(img + rng.normal(0, 2.0, img.shape), 0, 255).astype(np.uint8)
 
 
-# The first has DADDY's input size: builds of OpenCV resize a little differently, and this one needs none
 IMAGES = [
     ("eye_open.png", 192, 192, (0.50, 0.50), 1.0),
     ("eye_side.png", 200, 150, (0.36, 0.45), 0.9),
@@ -85,33 +83,6 @@ def make_one_euro():
             ys.append(filt(x).tolist())
         cases.append({"name": name, "step_s": step_s, "t": times, "x": xs, "y": ys})
     save("one_euro.json", cases)
-
-
-def make_daddy(images):
-    clock[0] = 50.0
-    tracker = daddy.External_Run_DADDY()
-    session, name = tracker.algo.ort_session, tracker.algo.input_name
-    file, img = images[0]
-    heatmaps = session.run(None, {name: np.divide(img[None, None], 255, dtype=np.float32)})[0]
-    size = (640, 480)
-    preds, scores = daddy.get_final_preds(heatmaps, size)
-    out = {
-        "start": clock[0],
-        "size": size,
-        "points": preds[0].tolist(),
-        "scores": scores[0, :, 0].tolist(),
-        "frames": [],
-    }
-    print("daddy", preds[0].round(1).tolist(), scores[0, :, 0].round(2).tolist())
-    # One tracker over a sequence: smoothing included
-    for file, img in [images[0]] * 4 + [images[1]] * 3 + [images[2]] * 5:
-        clock[0] += 1 / 90
-        drawn = img.copy()
-        x, y = tracker.run(drawn)
-        out["frames"].append({"image": file, "t": clock[0], "x": x, "y": y})
-    cv2.imwrite(str(OUT / "daddy_drawn.png"), drawn)
-    print("daddy", out["frames"])
-    save("daddy.json", out)
 
 
 def camera(**kw):
@@ -245,7 +216,6 @@ def main():
         images.append((file, img))
     make_one_euro()
     make_half_model()
-    make_daddy(images)
     make_leap(images)
     make_lid()
 

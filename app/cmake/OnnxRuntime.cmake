@@ -20,10 +20,24 @@ else()
     else()
         set(platform linux-x64)
         set(sha256 bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
+        set(webgpu_wheel 98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl)
+        set(webgpu_sha256 791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79)
     endif()
     FetchContent_Declare(onnxruntime DOWNLOAD_EXTRACT_TIMESTAMP OFF
         URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-${platform}-1.32.0.tgz
         URL_HASH SHA256=${sha256})
     FetchContent_MakeAvailable(onnxruntime)
+    if(webgpu_wheel)
+        # The plugin that reaches any GPU through Vulkan; Windows has DirectML and macOS Core ML. Not for arm64: ONNX Runtime
+        # does not see a GPU that is no PCI card, as in a Steam Frame. Wheels are zip files. A new version has to take the ONNX
+        # Runtime above: https://pypi.org/project/onnxruntime-ep-webgpu
+        FetchContent_Declare(webgpu DOWNLOAD_NAME webgpu.zip DOWNLOAD_EXTRACT_TIMESTAMP OFF
+            URL https://files.pythonhosted.org/packages/${webgpu_wheel} URL_HASH SHA256=${webgpu_sha256})
+        FetchContent_MakeAvailable(webgpu)
+        # Beside ONNX Runtime, see trackers/tracking_device.cpp
+        install(FILES "${webgpu_SOURCE_DIR}/onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so" DESTINATION lib COMPONENT EyeTrackVR)
+        file(GLOB notices "${webgpu_SOURCE_DIR}/*.dist-info/licenses/*")
+        install(FILES ${notices} DESTINATION licenses/onnxruntime-webgpu COMPONENT EyeTrackVR)
+    endif()
 endif()
 set(ETVR_ONNXRUNTIME_DIR "${onnxruntime_SOURCE_DIR}")

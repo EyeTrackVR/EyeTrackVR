@@ -114,8 +114,9 @@ void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
         const EyeId eye = frame[1] == "left" ? EyeId::Left : EyeId::Right;
         const int runs_before = *runs;
         eyes[eye]->process({draw(frame[2]), number, 90.0, now - 0.004});
-        if (data["settings"].value("gui_LEAP", false)) {  // its result is for the next frame
+        if (store.get()->settings.gui_LEAP) {  // its result is for the next frame
             for (int waited = 0; *runs == runs_before && waited < 5000; ++waited) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            REQUIRE(*runs == runs_before + 1);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         std::vector<double> brows;
@@ -123,11 +124,14 @@ void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
         while (const auto message = osc.try_pop()) {
             if (const auto* brow = std::get_if<EyebrowMessage>(&*message)) brows.push_back(brow->brow);
             if (const auto* sent = std::get_if<EyeInfoMessage>(&*message)) {
+                CHECK_FALSE(info);
                 CHECK(sent->eye == eye);
                 info = sent->info;
             }
         }
         REQUIRE(info);
+        CHECK(info->capture_ts == now - 0.004);
+        if (info->info_type == EyeInfoOrigin::Leap) CHECK(info->pupil_dilation == 0.5);
         const Json& want = frame[4];
         CHECK(static_cast<int>(info->info_type) == want[0]);
         check("x", info->x, want[1], tolerance.gaze);
@@ -151,9 +155,4 @@ void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
 TEST_CASE("NEXT on one eye gives Python's output") { replay("mono", false, {1e-3, 1e-3, 1e-3, 1e-3}); }
 TEST_CASE("NEXT on both eyes gives Python's output") { replay("stereo", true, {1e-3, 1e-3, 1e-3, 1e-3}); }
 TEST_CASE("LEAP gives Python's output") { replay("leap", false, {0.005, 1e-3, 1e-3, 0.01}); }
-// Whole pixels: one of them is 1/45 to 1/28 of the gaze
-TEST_CASE("DADDY with NEXT's eyelids gives Python's output") { replay("daddy", true, {0.03, 1e-3, 1e-3, 0.04}); }
-// Its ellipse is fitted to random samples
-TEST_CASE("AHRAC gives Python's output") { replay("ahrac", false, {0.07, 1e-3, 1e-3, 0.075}); }
-TEST_CASE("RANSAC 3D gives Python's output") { replay("ransac", false, {0.04, 1e-3, 1e-3, 0.075}); }
-TEST_CASE("a change of tracker leaves the next one what Python leaves it") { replay("switch", true, {0.03, 1e-3, 1e-3, 0.04}); }
+TEST_CASE("switching between NEXT and LEAP gives Python's output") { replay("switch", true, {0.005, 1e-3, 1e-3, 0.01}); }

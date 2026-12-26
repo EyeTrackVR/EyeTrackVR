@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <system_error>
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,8 @@ namespace etvr {
 namespace {
 
 const log::Logger logger("config");
+
+constexpr const char* kPythonTrackers[] = {"gui_DADDY", "gui_AHRAC", "gui_RANSAC3D"};
 
 // ---- Reading one value, as leniently as the settings file always was ("5" and 5.0 are 5, 1 is true)
 
@@ -139,9 +142,19 @@ void each_settings_field(S& s, F&& f) {
 #undef X
 }
 
-Json camera_to_json(const CameraConfig& camera) {
+constexpr auto face_fields = [](auto& c, auto f) {
+    f("capture_source", c.capture_source);
+    f("rotation_angle", c.rotation_angle);
+    f("next_flip_h", c.next_flip_h);
+    f("next_flip_v", c.next_flip_v);
+    f("next_crop", c.next_crop);
+};
+
+Json camera_to_json(const CameraConfig& camera, bool face = false) {
     Json out = Json::object();
-    each_camera_field(camera, [&](const char* name, const auto& value) { out[name] = write(value); });
+    const auto add = [&](const char* name, const auto& value) { out[name] = write(value); };
+    if (face) face_fields(camera, add);
+    else each_camera_field(camera, add);
     return out;
 }
 
@@ -253,6 +266,19 @@ CaptureSource parse_source(std::string_view typed) {
     return address;
 }
 
+const CameraConfig& Config::camera(std::optional<EyeId> id) const {
+    if (id) return eye(*id);
+    if (!face_camera) throw std::logic_error("Face camera is disabled");
+    return *face_camera;
+}
+
+void Config::edit_camera(std::optional<EyeId> id, const std::function<void(CameraConfig&)>& change) {
+    if (id) return change(eye(*id));
+    auto copy = std::make_shared<CameraConfig>(camera(id));
+    change(*copy);
+    face_camera = std::move(copy);
+}
+
 // ---- JSON
 
 Json settings_to_json(const Settings& settings) {
@@ -262,12 +288,18 @@ Json settings_to_json(const Settings& settings) {
 }
 
 Json to_json(const Config& config) {
-    return Json{{"version", config.version},
-                {"right_eye", camera_to_json(config.right_eye)},
-                {"left_eye", camera_to_json(config.left_eye)},
-                {"bsb2e", camera_to_json(config.bsb2e)},
-                {"settings", settings_to_json(config.settings)},
-                {"eye_display_id", static_cast<int>(config.eye_display_id)}};
+    Json out{{"version", config.version},
+             {"right_eye", camera_to_json(config.right_eye)},
+             {"left_eye", camera_to_json(config.left_eye)},
+             {"bsb2e", camera_to_json(config.bsb2e)},
+             {"settings", settings_to_json(config.settings)},
+             {"eye_display_id", static_cast<int>(config.eye_display_id)}};
+    for (const auto& [section, fields] : config.extra_fields->items()) out[section].update(fields);
+    if (config.face_camera) {
+        out["settings"]["gui_face_tracking"] = true;
+        out["face_camera"] = camera_to_json(*config.face_camera, true);
+    }
+    return out;
 }
 
 Config config_from_json(Json data, std::vector<std::string>* dropped) {
@@ -285,12 +317,32 @@ Config config_from_json(Json data, std::vector<std::string>* dropped) {
     };
     if (data.contains("version") && !read(data["version"], config.version)) drop("version");
     if (data.contains("eye_display_id") && !read(data["eye_display_id"], config.eye_display_id)) drop("eye_display_id");
-    if (const Json* j = section("right_eye")) read_fields(*j, config.right_eye, EachCamera{}, "right_eye.", dropped);
-    if (const Json* j = section("left_eye")) read_fields(*j, config.left_eye, EachCamera{}, "left_eye.", dropped);
-    if (const Json* j = section("bsb2e")) read_fields(*j, config.bsb2e, EachCamera{}, "bsb2e.", dropped);
-    if (const Json* j = section("settings")) {
-        Settings& s = config.settings;
-        read_fields(*j, s, EachSettings{}, "settings.", dropped);
+    Json extra = Json::object();
+    const auto load = [&](const char* name, auto& target, auto each) {
+        const Json* fields = section(name);
+        if (!fields) return fields;
+        read_fields(*fields, target, each, std::string(name) + ".", dropped);
+        Json rest = *fields;
+        each(target, [&](const char* key, const auto&) { rest.erase(key); });
+        if (!rest.empty()) extra[name] = std::move(rest);
+        return fields;
+    };
+    load("right_eye", config.right_eye, EachCamera{});
+    load("left_eye", config.left_eye, EachCamera{});
+    load("bsb2e", config.bsb2e, EachCamera{});
+    Settings& s = config.settings;
+    if (const Json* j = load("settings", s, EachSettings{})) {
+        if (extra.contains("settings")) extra["settings"].erase("gui_face_tracking");
+        if (j->contains("gui_face_tracking") && (*j)["gui_face_tracking"] == true) {
+            auto face = std::make_shared<CameraConfig>();
+            if (const Json* camera = section("face_camera")) read_fields(*camera, *face, face_fields, "face_camera.", dropped);
+            config.face_camera = std::move(face);
+        }
+        // A saved output predating pyVRCFT still has precedence over the new default.
+        if (!j->contains("gui_pyvrcft") && (s.gui_osc_vrcft_v1 || s.gui_osc_vrcft_v2 || s.gui_vrc_native)) s.gui_pyvrcft = false;
+        // Eye data goes where gui_use_module says, which older releases saved apart from the output
+        if (!s.gui_pyvrcft && s.gui_osc_vrcft_v2) s.gui_use_module = true;
+        else if (!s.gui_pyvrcft && !s.gui_osc_vrcft_v1 && s.gui_vrc_native) s.gui_use_module = false;
         // Older files have one lid threshold for both eyes
         const auto inherit = [&](const char* common, const char* side, double from, double& to) {
             if (j->contains(common) && !j->contains(side)) to = from;
@@ -299,7 +351,20 @@ Config config_from_json(Json data, std::vector<std::string>* dropped) {
         inherit("leap_lid_close_threshold", "leap_lid_close_threshold_right", s.leap_lid_close_threshold, s.leap_lid_close_threshold_right);
         inherit("leap_lid_widen_threshold", "leap_lid_widen_threshold_left", s.leap_lid_widen_threshold, s.leap_lid_widen_threshold_left);
         inherit("leap_lid_widen_threshold", "leap_lid_widen_threshold_right", s.leap_lid_widen_threshold, s.leap_lid_widen_threshold_right);
+
+        // Keep Python's selection on disk when C++ falls back to NEXT. A tracker change replaces it.
+        if (!j->contains("gui_NEXT") && s.gui_LEAP) s.gui_NEXT = false;
+        if (!s.gui_NEXT && !s.gui_LEAP && !s.gui_NEXT_BSB) {
+            for (const char* key : kPythonTrackers) {
+                bool selected = false;
+                if (j->contains(key) && read(j->at(key), selected) && selected) extra["settings"]["gui_NEXT"] = false;
+            }
+        }
+        s.gui_NEXT = next_selected(s);
+        s.gui_NEXT_BSB = false;
+        s.gui_LEAP = !s.gui_NEXT;
     }
+    if (!extra.empty()) config.extra_fields = std::move(extra);
     return config;
 }
 
@@ -361,13 +426,12 @@ Json migrate_config(Json data) {
         settings["gui_osc_oscquery"] = true;
         logger.info("Migrated config from v6: receive on an automatic port (OSCQuery)");
     }
-    if (stored < 8) {
+    if (stored < 8) {  // Keep the Python app's v7 migration in the shared file.
         const auto any = [&](std::initializer_list<const char*> names) {
             return std::any_of(names.begin(), names.end(), [&](const char* n) { return truthy(settings, n); });
         };
         if (any({"gui_HSF", "gui_HSRAC", "gui_AHSF"}) && !any({"gui_NEXT", "gui_LEAP", "gui_DADDY", "gui_AHRAC", "gui_RANSAC3D"})) {
             settings["gui_AHRAC"] = true;
-            logger.info("Migrated config from v7: removed tracker replaced by AHRAC");
         }
     }
     if (stored < 9) {
@@ -435,7 +499,14 @@ void ConfigStore::edit(const std::function<void(Config&)>& change, bool save_now
     {
         std::lock_guard writing(write_mutex_);
         auto next = std::make_shared<Config>(*get());
+        const bool was_next = next_selected(next->settings);
         change(*next);
+        if (was_next != next_selected(next->settings) && next->extra_fields->contains("settings")) {
+            Json extra = *next->extra_fields;
+            extra["settings"].erase("gui_NEXT");
+            for (const char* key : kPythonTrackers) extra["settings"].erase(key);
+            next->extra_fields = std::move(extra);
+        }
         std::lock_guard lock(mutex_);
         current_ = std::move(next);
     }

@@ -24,7 +24,7 @@ struct DfrPanelDeps {
 
 class DfrPanel {
 public:
-    // gaze_on: "Foveated rendering support" is ticked; enable_gaze ticks and saves it
+    // gaze_on: "Share gaze with games" is ticked; enable_gaze ticks and saves it
     DfrPanel(DfrController& controller, ConfigStore& config, std::function<bool()> gaze_on, std::function<void()> enable_gaze,
              DfrPanelDeps deps = {});
     ~DfrPanel();

@@ -58,10 +58,10 @@ std::string_view eye_status_key(const EyeStatusInput& in) {
     return in.calibrating ? "camera.status_calibration" : "";
 }
 
-std::string format_fps(double fps) { return fmt::format("{:.0f} FPS", std::nearbyint(fps)); }
+std::string format_fps(double fps) { return fmt::format("{:.0f} fps", std::nearbyint(fps)); }
 
 std::string format_latency(double latency_ms) {
-    return latency_ms < 10.0 ? fmt::format("{:.1f} ms lat", latency_ms) : fmt::format("{:.0f} ms lat", latency_ms);
+    return latency_ms < 10.0 ? fmt::format("{:.1f} ms", latency_ms) : fmt::format("{:.0f} ms", latency_ms);
 }
 
 // ---- One eye

@@ -99,6 +99,9 @@ public:
         std::lock_guard lock(mutex_);
         return babble_ ? babble_->state() : BabbleState::Off;
     }
+    void output_camera_face(const FaceShapes& shapes, bool active) {
+        if (settings_.gui_pyvrcft && !settings_.gui_babble && config_.get()->face_camera) pyvrcft_.output_face(shapes, active);
+    }
 
 private:
     std::unique_ptr<OscClient> make_client(const char* label, std::string_view address, int port) {
@@ -506,6 +509,10 @@ std::string OscManager::target_address() { return impl_->target_address(impl_->c
 BabbleState OscManager::babble_state() const {
     const auto sender = impl_->current_sender();
     return sender ? sender->babble_state() : BabbleState::Off;
+}
+
+void OscManager::output_camera_face(const FaceShapes& shapes, bool active) {
+    if (const auto sender = impl_->current_sender()) sender->output_camera_face(shapes, active);
 }
 
 std::optional<int> OscManager::receiver_port() const {

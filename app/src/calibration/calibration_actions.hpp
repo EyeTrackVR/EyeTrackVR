@@ -19,8 +19,8 @@ public:
     CalibrationActions(const CalibrationActions&) = delete;
     CalibrationActions& operator=(const CalibrationActions&) = delete;
 
-    // Start Calibration, or Stop Calibration while calibrating(). NEXT gets Smart Calib, which needs the overlay
-    // (gui_use_overlay_cal); the pixel trackers get the ellipse run in the overlay, or without it the on-screen calibration.
+    // Start Calibration, or Stop Calibration while calibrating(). NEXT gets Smart Calib, which needs the overlay.
+    // gui_use_overlay_cal chooses between the overlay and the on-screen calibration for LEAP.
     // For PanelActions::recalibrate too
     void toggle_calibration();
     // An on-screen calibration or a Smart Calib runs: the button then says Stop

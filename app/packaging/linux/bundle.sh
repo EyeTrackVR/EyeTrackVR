@@ -80,7 +80,8 @@ cp -r "$DEPS/licenses" "$BUNDLE/"
 echo "[bundle] collecting shared libraries..."
 # From the user's system: glibc, and what its graphics drivers load into this process too (an older copy breaks them)
 SYSTEM='^(ld-linux.*|lib(c|m|dl|rt|pthread|stdc\+\+|gcc_s|X11|xcb|Xau|Xdmcp|bsd|md))\.so'
-mkdir "$BUNDLE/lib"
+mkdir -p "$BUNDLE/lib"
+[ "$(uname -m)" != x86_64 ] || test -f "$BUNDLE/lib/libonnxruntime_providers_webgpu.so" || fail "GPU plugin missing"
 LD_LIBRARY_PATH="$DEPS/lib:$APP_BUILD/_deps/onnxruntime-src/lib" ldd "$BUNDLE/eyetrackvr" > "$BUILD_ROOT/ldd.txt"
 ! grep 'not found' "$BUILD_ROOT/ldd.txt" || fail "unresolved libraries"
 awk '$2 == "=>" {print $1, $3}' "$BUILD_ROOT/ldd.txt" | while read -r name file; do
@@ -89,7 +90,7 @@ done
 find "$BUNDLE/lib" -type f -exec strip --strip-unneeded {} \; -exec patchelf --set-rpath '$ORIGIN' {} \;
 ! env -u LD_LIBRARY_PATH ldd "$BUNDLE/eyetrackvr" | grep 'not found' || fail "libraries missing from the bundle"
 COUNT="$(find "$BUNDLE/lib" -type f | wc -l)"
-[ -n "${ETVR_OPENCV_DIR:-}" ] || [ "$COUNT" -le 6 ] || fail "more shared libraries than expected: $(ls "$BUNDLE/lib")"
+[ -n "${ETVR_OPENCV_DIR:-}" ] || [ "$COUNT" -le 7 ] || fail "more shared libraries than expected: $(ls "$BUNDLE/lib")"
 
 echo "[bundle] adding the overlay..."
 # The script downloads the pinned overlay into the overlay/ folder beside its own, unless there is a local build

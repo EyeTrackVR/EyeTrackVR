@@ -5,6 +5,7 @@
 #include "core/ui_thread.hpp"
 #include "doctest.h"
 #include "osc/osc_message.hpp"
+#include "../pipeline/fake_tracking.hpp"
 #include "run_env.hpp"
 #include "scripted_overlay.hpp"
 
@@ -38,11 +39,37 @@ TEST_CASE("without a camera a calibration only tells the user why it did not sta
     CHECK_FALSE(t.actions.calibrating());
 }
 
-TEST_CASE("NEXT has no calibration without the overlay") {
+TEST_CASE("NEXT attempts overlay calibration even if LEAP uses on-screen calibration") {
     Actions t;
     t.set({{"gui_use_overlay_cal", false}});
     t.actions.toggle_calibration();
-    CHECK(t.notices() == Strings{"status.next_needs_overlay"});
+    CHECK(t.notices() == Strings{"status.no_camera"});
+    CHECK_FALSE(t.config.get()->settings.gui_use_overlay_cal);
+}
+
+TEST_CASE("both the button and OSC launch NEXT in the headset with an old overlay preference") {
+    RunEnv env;
+    env.config.update({{"gui_use_overlay_cal", false}});
+    pipeline_test::FakeCameras cameras;
+    OscQueue osc{kOscQueueSize};
+    TrackingController tracking(env.config, osc, pipeline_test::simulated_tracking(cameras));
+    Headset headset;
+    headset.missing = true;
+    OverlayRuns runs(env.config, [] { return nullptr; }, headset.tools());
+    CalibrationActions actions(env.config, tracking, runs);
+    tracking.set_sources("left.mp4", std::monostate{});
+    REQUIRE(tracking.any_started());
+    actions.toggle_calibration();
+    runs.wait();
+    REQUIRE(headset.launches.size() == 1);
+    CHECK(env.notices() == Strings{kOverlayMissing});
+    actions.osc_recalibrate({true});
+    ui_thread::drain();
+    runs.wait();
+    REQUIRE(headset.launches.size() == 2);
+    CHECK(headset.launches.front() == headset.launches.back());
+    CHECK_FALSE(env.config.get()->settings.gui_use_overlay_cal);
+    tracking.stop(5);
 }
 
 TEST_CASE("the button stops a Smart Calib and no other run") {

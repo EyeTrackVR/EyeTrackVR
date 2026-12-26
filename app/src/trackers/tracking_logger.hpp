@@ -18,7 +18,7 @@ struct TrackingLogRow {
     double cy = 0;
     double cal_x = 0;  // calibrated gaze
     double cal_y = 0;
-    double out_x = 0;  // after flips, falloff and filter
+    double out_x = 0;  // after flips and filter
     double out_y = 0;
     // Snap-hold was removed; its columns stay so the CSV format is unchanged
     bool snap = false;

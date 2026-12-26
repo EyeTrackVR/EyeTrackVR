@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
 #if defined(__linux__)
@@ -16,9 +17,12 @@
 #include "core/paths.hpp"
 #include "trackers/core_ml_session.hpp"
 #include "trackers/fast_operators.hpp"
+#include "trackers/tracking_device.hpp"
 
 namespace etvr {
 namespace {
+
+const log::Logger logger("onnx_runtime");
 
 Ort::Env& ort_env() {
     // Never destroyed: sessions can still be alive while static objects are torn down
@@ -57,17 +61,65 @@ void preload_cuda() {
 }
 #endif
 
+// A device of a plugin library, which ort_env() has to know first. Its name is the provider's, a slash and the kind of device
+struct PluginDevice {
+    std::string name;
+    Ort::ConstEpDevice device{nullptr};
+};
+
+// GPUs through Vulkan, or what OpenVINO finds. The library is loaded at the first call, for the device wanted then
+const std::vector<PluginDevice>& plugin_devices() {
+    static const std::vector<PluginDevice> all = [] {
+        std::vector<PluginDevice> found;
+        const bool openvino = tracking_device() == TrackingDevice::OpenVino;
+        const std::filesystem::path library = openvino ? openvino::installed() : gpu_plugin();
+        if (library.empty()) return found;
+        const std::string wanted = openvino ? kOpenVino : kWebGpu;
+        try {
+            with_errors([&] {
+                ort_env().RegisterExecutionProviderLibrary(wanted.c_str(), library.native());
+                for (const auto& [type, name] : {std::pair{OrtHardwareDeviceType_GPU, "GPU"}, {OrtHardwareDeviceType_NPU, "NPU"},
+                                                 {OrtHardwareDeviceType_CPU, "CPU"}}) {
+                    // The first of a kind. A GPU that is none is a driver that draws on the CPU
+                    if (!openvino && type != OrtHardwareDeviceType_GPU) continue;
+                    for (const Ort::ConstEpDevice& device : ort_env().GetEpDevices()) {
+                        if (device.EpName() != wanted || device.Device().Type() != type) continue;
+                        found.push_back({wanted + "/" + name, device});
+                        break;
+                    }
+                }
+            });
+        } catch (const std::exception& e) {
+            logger.warning("{} can't be used: {}", wanted, e.what());
+        }
+        if (found.empty()) logger.info("{} finds no device here", wanted);
+        return found;
+    }();
+    return all;
+}
+
+void append_plugin(Ort::SessionOptions& options, const std::string& provider) {
+    const auto& devices = plugin_devices();
+    const auto found = std::find_if(devices.begin(), devices.end(), [&](const PluginDevice& device) { return device.name == provider; });
+    if (found == devices.end()) throw std::runtime_error("Unknown execution provider " + provider);
+    std::unordered_map<std::string, std::string> all;
+    if (provider.starts_with(kOpenVino)) {
+        // Compiled models are kept for the next start. On the CPU one thread, as ours: it would take all cores
+        const std::string kind = provider.substr(provider.find('/') + 1);
+        nlohmann::json config{{"CACHE_DIR", paths::to_utf8(openvino::installed().parent_path() / "cache")}};
+        if (kind == "CPU") config["INFERENCE_NUM_THREADS"] = "1";
+        all["load_config"] = nlohmann::json{{kind, config}}.dump();
+    }
+    options.AppendExecutionProvider_V2(ort_env(), {found->device}, all);
+}
+
 // core_ml_cache: a folder for what Core ML makes of the model; empty: made again every time
 void append_provider(Ort::SessionOptions& options, const std::string& provider, const std::string& core_ml_cache) {
-    if (provider == "CUDAExecutionProvider") {
+    if (provider == kCuda) {
 #if defined(__linux__)
         preload_cuda();
 #endif
         options.AppendExecutionProvider_CUDA(OrtCUDAProviderOptions{});
-    } else if (provider == "OpenVINOExecutionProvider") {
-        options.AppendExecutionProvider_OpenVINO_V2();
-    } else if (provider == "ROCMExecutionProvider") {
-        options.AppendExecutionProvider_ROCM(OrtROCMProviderOptions{});
     } else if (provider == kDirectMl) {
         options.AppendExecutionProvider("DML");
     } else if (provider == kCoreMl) {
@@ -77,7 +129,7 @@ void append_provider(Ort::SessionOptions& options, const std::string& provider, 
         if (!core_ml_cache.empty()) all["ModelCacheDirectory"] = core_ml_cache;
         options.AppendExecutionProvider("CoreML", all);
     } else if (provider != kCpu) {  // the CPU is always there
-        throw std::runtime_error("Unknown execution provider " + provider);
+        append_plugin(options, provider);
     }
 }
 
@@ -125,15 +177,29 @@ void copy_output(const Ort::Value& value, Tensor& output) {
 
 }  // namespace
 
+std::vector<std::string> plugin_providers() {
+    std::vector<std::string> names;
+    for (const PluginDevice& device : plugin_devices()) names.push_back(device.name);
+    return names;
+}
+
 size_t element_count(const std::vector<int64_t>& shape) {
     return static_cast<size_t>(std::accumulate(shape.begin(), shape.end(), int64_t{1}, std::multiplies<>()));
 }
 
 // ---- One step
 
+namespace {
+// DirectML can crash when several sessions run at once, and a GPU does one after the other anyway
+std::mutex& gpu_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+}  // namespace
+
 template <class Open>
 OrtModel::OrtModel(const OnnxOptions& options, const Providers& providers, const std::string& core_ml_cache, Open&& open)
-    : directml_(std::find(providers.begin(), providers.end(), kDirectMl) != providers.end()) {
+    : one_at_a_time_(providers.front() != kCpu && providers.front() != kCoreMl) {
     Ort::SessionOptions session_options;
     session_options.SetIntraOpNumThreads(options.intra_threads);
     session_options.SetInterOpNumThreads(options.inter_threads);
@@ -142,7 +208,7 @@ OrtModel::OrtModel(const OnnxOptions& options, const Providers& providers, const
     session_options.AddConfigEntry("session.intra_op.spin_duration_us", "500");
     session_options.SetExecutionMode(ORT_SEQUENTIAL);
     session_options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
-    if (!options.mem_pattern) session_options.DisableMemPattern();
+    if (!options.mem_pattern || one_at_a_time_) session_options.DisableMemPattern();
     add_fast_operators(session_options);
     for (const std::string& provider : providers) append_provider(session_options, provider, core_ml_cache);
     session_ = open(session_options);
@@ -178,7 +244,7 @@ std::map<std::string, std::string> OrtModel::metadata() const {
 void OrtModel::run(const std::vector<const OrtValue*>& inputs, std::vector<Ort::Value>& outputs) {
     static_assert(sizeof(Ort::Value) == sizeof(OrtValue*));  // as in the C++ header's own Run
     std::unique_lock<std::mutex> lock;
-    if (directml_) lock = std::unique_lock(dml_inference_mutex());
+    if (one_at_a_time_) lock = std::unique_lock(gpu_mutex());
     Ort::ThrowOnError(Ort::GetApi().Run(session_, nullptr, input_names_.data(), inputs.data(), inputs.size(), output_names_.data(),
                                         output_names_.size(), reinterpret_cast<OrtValue**>(outputs.data())));
 }

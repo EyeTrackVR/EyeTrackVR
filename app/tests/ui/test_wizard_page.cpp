@@ -80,7 +80,7 @@ struct Wizard {
         deps.steam_frame = false;
         deps.psvr2_supported = psvr2;
         deps.eye.camera.new_capture = [] { return std::make_unique<NoCapture>(); };
-        deps.eye.camera.http_answers = [](const std::string&, const Event&) { return false; };
+        deps.eye.camera.probe_http = [](const std::string&, const Event&) { return HttpProbe{}; };
         deps.eye.camera.open_mjpeg = [](const std::string&, const Event&) { return OpenedMjpeg{}; };
         deps.eye.camera.open_port = [](const std::string&, const serial::PortOptions&) { return std::unique_ptr<serial::Port>{}; };
         tracking = std::make_unique<TrackingController>(config, queue, std::move(deps));

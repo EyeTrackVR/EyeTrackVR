@@ -73,10 +73,8 @@ public:
     LeapTracker(const LeapTracker&) = delete;
     LeapTracker& operator=(const LeapTracker&) = delete;
 
-    // Tracking thread. config: this frame's snapshot. gray: the 8-bit picture to draw the landmarks on (a copy is drawn on).
-    // clean: the same picture without drawings, which the model gets. Edits the store when calibration values change and
-    // saves it when a calibration completes
-    LeapFrame run(const Config& config, const cv::Mat& gray, const cv::Mat& clean);
+    // Tracking thread. gray: the cropped 8-bit picture. Draws landmarks on a copy and saves a completed lid calibration.
+    LeapFrame run(const Config& config, const cv::Mat& gray);
 
 private:
     struct Impl;

@@ -6,7 +6,6 @@
 
 #include "camera/quest_link.hpp"
 #include "core/ui_thread.hpp"
-#include "pipeline/eye_processor.hpp"
 #include "ui/widgets.hpp"
 
 namespace etvr {
@@ -143,21 +142,9 @@ void WizardPage::end() {
 // A Bigscreen Beyond, or a PSVR2 running in its mode
 bool WizardPage::bigscreen_mode() const { return tracking_.setup_mode() == "bigscreen"; }
 
-// The Quest app tracks: there is no picture here to turn
-bool WizardPage::quest_tracks() const {
-    const ConfigPtr config = app_.config.get();
-    bool any = false;
-    for (const CaptureSource* source : {&config->left_eye.capture_source, &config->right_eye.capture_source}) {
-        if (!has_source(*source)) continue;
-        if (!is_quest_source(*source)) return false;
-        any = true;
-    }
-    return any;
-}
-
 // Steps with nothing to do here
 bool WizardPage::skipped(WizardStep step) const {
-    if (step == WizardStep::Rotate) return bigscreen_mode() || quest_tracks();
+    if (step == WizardStep::Rotate) return bigscreen_mode() || quest_tracks(*app_.config.get());
     return step == WizardStep::Foveation && !foveation_.supported();
 }
 

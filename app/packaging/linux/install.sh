@@ -26,7 +26,7 @@ if [ "${1:-}" = "--remove" ]; then
     fi
     rm -rf "$APP_DIR"
     rm -f "$BIN_LINK" "$DESKTOP_FILE" "$CONFIG_HOME/autostart/eyetrackvr-background.desktop"
-    rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/EyeTrackVR/webview"  # the browser downloaded for the contribution check
+    rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/EyeTrackVR/"{webview,openvino}  # downloads: the browser for the contribution check, Intel's library
     echo "EyeTrackVR removed. (Settings in $CONFIG_HOME/EyeTrackVR were kept.)"
     exit 0
 fi
@@ -58,5 +58,5 @@ echo "(Make sure ~/.local/bin is on your PATH to use the terminal command.)"
 if ! "$APP_DIR/tools/linux/EyeTrackVR-Overlay" --version >/dev/null 2>&1; then
     echo
     echo "NOTE: calibration in the headset does not work on this system. It needs Ubuntu 24.04, Debian 13, Fedora 39 or newer."
-    echo "NEXT then runs uncalibrated; for the other trackers, turn off 'Use SteamVR overlay for calibration' in the settings."
+    echo "NEXT then runs uncalibrated; for LEAP, turn off 'Use SteamVR overlay for calibration' in the settings."
 fi

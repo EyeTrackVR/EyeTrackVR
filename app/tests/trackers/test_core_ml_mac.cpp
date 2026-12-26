@@ -16,6 +16,7 @@
 #include "platform/private_files.hpp"
 #include "real_models.hpp"
 #include "trackers/core_ml_session.hpp"
+#include "trackers/onnx_model.hpp"
 
 using namespace etvr;
 
@@ -73,24 +74,21 @@ constexpr std::string_view kDirect = " runs on Core ML\n", kCompared = "ms with 
 
 TEST_CASE("a model that Core ML ran faster agrees with the CPU, needs no ONNX Runtime at the next start, and answers the same") {
     const HomeDir home;
-    std::vector<float> eye, maps;
+    std::vector<float> eye;
     {
         const LogText log;
-        const auto leap = pfld(true), accelerated = daddy(true);
-        check_like_the_cpu(*leap, *accelerated);
+        const auto leap = pfld(true);
         eye = landmarks(*leap);
-        maps = heatmaps(*accelerated, "eye_side.png");
+        check_near(eye, landmarks(*pfld(false)), 0.01);
         CHECK_FALSE(log.has(kDirect));
         if (log.has(kSlower)) return;  // no Neural Engine here
     }
     const auto ready = cached(home, "ready");
-    REQUIRE(ready.size() == 2);
+    REQUIRE(ready.size() == 1);
     {
         const LogText log;
         CHECK(landmarks(*pfld(true)) == eye);
-        CHECK(heatmaps(*daddy(true), "eye_side.png") == maps);
         CHECK(log.has("pfld-sim" + std::string(kDirect)));
-        CHECK(log.has("daddy230210" + std::string(kDirect)));
         CHECK_FALSE(log.has(kCompared));
     }
     // Another macOS or app: Core ML may take a second then, so ONNX Runtime starts on the CPU
@@ -213,4 +211,31 @@ TEST_CASE("Core ML works without a cache, and the app hears of the copies that m
     std::ofstream(home.path / "Library/Caches") << "no folder";
     check_near(landmarks(*pfld(true)), expected, 0.01);
     CHECK(leaves_model_copies());
+}
+
+TEST_CASE("an accelerator that answers wrongly is not used, however fast it is") {
+    HomeDir home;
+    LogText log;
+    const auto model = [] { return onnx::Model::read(paths::resource("assets/models/pfld-sim.onnx")); };
+    const auto broken = [model] {
+        onnx::Model wrong = model();
+        // Other numbers in the last operator that has any
+        for (auto node = wrong.nodes.rbegin(); node != wrong.nodes.rend(); ++node) {
+            const auto name = std::find_if(node->inputs.begin(), node->inputs.end(), [&](const std::string& input) {
+                return wrong.is_constant(input) && wrong.constant(input).type == onnx::kFloat;
+            });
+            if (name == node->inputs.end()) continue;
+            onnx::Constant numbers = wrong.constant(*name);
+            std::fill(numbers.data.begin(), numbers.data.end(), '\x40');  // 3.0 each
+            wrong.set_constant(*name, numbers);
+            break;
+        }
+        return std::vector<OnnxStep>{{wrong.file()}};
+    };
+    OnnxOptions options;
+    options.background = false;
+    const auto session = open_onnx_parts({"wrong", [model] { return std::vector<OnnxStep>{{model().file()}}; }, broken}, options,
+                                         {"CoreMLExecutionProvider", "CPUExecutionProvider"});
+    CHECK(log.has("wrong doesn't run on Core ML: it answers differently than the CPU"));
+    check_near(landmarks(*session), landmarks(*pfld(false)), 1e-5);
 }

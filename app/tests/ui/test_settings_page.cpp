@@ -3,18 +3,24 @@
 #include "doctest.h"
 #include "osc/osc.hpp"
 #include "ui/settings_page.hpp"
+#include "ui/settings_advanced_page.hpp"
+#include "ui/algo_page.hpp"
+#include "ui/settings_outputs.hpp"
 #include "ui/settings_screen.hpp"
 
 using namespace etvr;
 using dfr::State;
 using test::SettingsScreen;
+using Group = SettingsAdvancedPage::Group;
 
 namespace {
 
 // The page over engine objects that are not started
 struct Fixture {
     SettingsScreen screen;
-    OscQueue queue{4};
+    OscQueue queue{kOscQueueSize};
+    TrackingController tracking{screen.config, queue};
+    OverlayRuns runs{screen.config};
     OscManager osc{screen.config, queue};
     DfrDeps dfr_deps = quiet();
     DfrController dfr{screen.config, dfr_deps};
@@ -22,7 +28,18 @@ struct Fixture {
     std::atomic<int> set_ups{0};
     std::function<paths::fs::path()> set_up = [] { return paths::fs::path(); };
 
-    explicit Fixture(const test::ShotOptions& options = {}) : screen(options) {}
+    SettingsAdvancedPage advanced;
+    SettingsPage page{screen.app, osc, advanced};
+
+    explicit Fixture(const test::ShotOptions& options = {}, bool supported = true, TrackingDevicePickerDeps devices = {})
+        : screen(options), advanced(screen.app, tracking, queue, dfr,
+                                    {.restart = screen.restart, .steamvr = supported, .foveation = supported,
+                                     .dfr = panel(), .device = std::move(devices)}) {}
+
+    void open(Group group) {
+        advanced.open(group);
+        screen.show(advanced);
+    }
 
     // Nothing of this PC: no processes, registry or companion
     static DfrDeps quiet() {
@@ -44,16 +61,13 @@ struct Fixture {
         deps.xr_apps = [] { return std::vector<xr_apps::XrApp>{}; };
         return deps;
     }
-    SettingsPage page(bool foveation = true, bool windows = true) {
-        return SettingsPage(screen.app, osc, dfr,
-                            {.restart = screen.restart,
-                             .foveation = foveation,
-                             .dfr = {.windows = windows, .linux_pc = !windows, .status = [this] { return status; },
-                                     .set_up = [this](const paths::fs::path&, const std::function<void(dfr_setup::Step)>& progress) {
-                                         progress(dfr_setup::Step::Download);
-                                         set_ups++;
-                                         return set_up();
-                                     }}});
+    DfrPanelDeps panel() {
+        return {.windows = true, .linux_pc = false, .status = [this] { return status; },
+                .set_up = [this](const paths::fs::path&, const std::function<void(dfr_setup::Step)>& progress) {
+                    progress(dfr_setup::Step::Download);
+                    set_ups++;
+                    return set_up();
+                }};
     }
     cui_id in_panel(const std::string& id) {
         const auto scope = ui::id_scope(screen.shot.ctx(), "dfr");
@@ -70,9 +84,8 @@ struct Fixture {
 
 TEST_CASE("the theme is saved at once, and the app restarts once the note is closed") {
     Fixture f;
-    SettingsPage page = f.page();
-    f.screen.show(page);
-    f.screen.click(f.screen.checkbox("gui_light_mode"));
+    f.screen.show(f.page);
+    f.screen.choose("theme", 1);
     CHECK(f.screen.settings().gui_light_mode);
     f.screen.frames(30);
     CHECK(f.screen.restarts.empty());
@@ -83,9 +96,7 @@ TEST_CASE("the theme is saved at once, and the app restarts once the note is clo
 
 TEST_CASE("the window's drawing on the GPU restarts too") {
     Fixture f;
-    f.screen.config.update({{"gui_advanced_acknowledged", true}});
-    SettingsAdvancedPage page(f.screen.app, f.screen.restart);
-    f.screen.show(page);
+    f.open(Group::App);
     const bool before = f.screen.settings().gui_gpu_drawing;
     f.screen.click(f.screen.checkbox("gui_gpu_drawing"));
     CHECK(f.screen.settings().gui_gpu_drawing == !before);
@@ -96,8 +107,7 @@ TEST_CASE("the window's drawing on the GPU restarts too") {
 
 TEST_CASE("picking a language restarts too") {
     Fixture f;
-    SettingsPage page = f.page();
-    f.screen.show(page);
+    f.screen.show(f.page);
     f.screen.click(f.screen.control("language"));
     f.screen.frames(20);
     f.screen.shot.key(CUI_KEY_DOWN, f.screen.build);
@@ -112,10 +122,10 @@ TEST_CASE("picking a language restarts too") {
 
 TEST_CASE("the smoothing slider sets the filter, unless its values are typed") {
     Fixture f;
-    SettingsPage page = f.page();
+    AlgoPage page(f.screen.app, f.tracking, f.runs, f.advanced);
     f.screen.show(page);
     const auto more = [&] {
-        const auto scope = ui::id_scope(f.screen.shot.ctx(), "intensity");
+        const auto scope = ui::id_scope(f.screen.shot.ctx(), "gui_smoothing_intensity");
         const auto button = ui::id_scope(f.screen.shot.ctx(), "more");
         return f.screen.control(CUI_ICON_PLUS);
     }();
@@ -126,60 +136,78 @@ TEST_CASE("the smoothing slider sets the filter, unless its values are typed") {
     CHECK(f.screen.settings().gui_speed_coefficient == "1.4955");
 
     f.screen.config.update({{"gui_one_euro_manual", true}, {"gui_min_cutoff", "0.5"}});
-    f.screen.click(more);
+    f.screen.frames(3);
+    REQUIRE(f.screen.shown(f.screen.button("manual")));
+    f.screen.click(f.screen.button("manual"));
+    CHECK(f.screen.pages.page == SettingsAdvancedPage::kId);
     page.on_hide();
-    CHECK(f.screen.settings().gui_smoothing_intensity == 52);
+    f.screen.show(f.advanced);
+    CHECK(f.screen.shown(f.screen.control("gui_min_cutoff")));
+    CHECK(f.screen.settings().gui_smoothing_intensity == 51);
     CHECK(f.screen.settings().gui_min_cutoff == "0.5");
 }
 
 TEST_CASE("typed filter values are saved as typed, and forgotten with the override") {
     Fixture f;
-    f.screen.config.update({{"gui_advanced_acknowledged", true}, {"gui_one_euro_manual", true}});
-    SettingsAdvancedPage page(f.screen.app, f.screen.restart);
-    f.screen.show(page);
+    f.screen.config.update({{"gui_one_euro_manual", true}});
+    f.open(Group::Tracking);
     f.screen.type("gui_min_cutoff", "0.10");
     f.screen.type("gui_speed_coefficient", "-1");
+    f.screen.click(f.screen.control("connection group"));
     f.screen.type("gui_osc_address", "bad host");
     f.screen.type("gui_osc_port", "9005");
     f.screen.shot.keep("settings-rejected");
-    page.on_hide();
+    f.advanced.on_hide();
     CHECK(f.screen.settings().gui_min_cutoff == "0.10");
     CHECK(f.screen.settings().gui_speed_coefficient == "1.5250");
     CHECK(f.screen.settings().gui_osc_address == "127.0.0.1");
     CHECK(f.screen.settings().gui_osc_port == 9005);
+    f.open(Group::Connection);
     f.screen.type("gui_osc_address", " auto ");
+    f.screen.click(f.screen.control("tracking group"));
     f.screen.click(f.screen.checkbox("gui_one_euro_manual"));
-    page.on_hide();
+    f.advanced.on_hide();
     CHECK(f.screen.settings().gui_osc_address == "auto");
     CHECK(f.screen.settings().gui_min_cutoff == "0.003162");
 }
 
 TEST_CASE("Babble needs the pyVRCFT output") {
     Fixture f;
-    SettingsPage page = f.page();
-    f.screen.show(page);
+    f.screen.show(f.page);
     f.screen.click(f.screen.checkbox("gui_babble"));
-    page.on_hide();
+    f.page.on_hide();
     CHECK(f.screen.settings().gui_babble);
-    f.screen.config.update({{"gui_pyvrcft", false}, {"gui_vrc_native", true}});
-    f.screen.frames(2);
-    f.screen.click(f.screen.checkbox("gui_babble"));
-    page.on_hide();
-    CHECK(f.screen.settings().gui_babble);
+    Fixture native;
+    settings::set_output_mode(native.screen.config, settings::OutputMode::Native);
+    native.screen.config.update({{"gui_babble", true}});
+    native.screen.show(native.page);
+    CHECK_FALSE(native.screen.shown(native.screen.checkbox("gui_babble")));
+    CHECK(native.screen.settings().gui_babble);
+    CHECK(native.page.style().refresh_hz == 0);
+    native.open(Group::Connection);
+    CHECK_FALSE(native.screen.shown(native.screen.control("gui_babble_port")));
+    f.open(Group::Connection);
+    CHECK(f.screen.shown(f.screen.control("gui_babble_port")));
 }
 
-TEST_CASE("the foveated rendering section is only there where it works, and its panel while it is on") {
-    Fixture f({.width = 900, .height = 1000});
+TEST_CASE("game settings follow support and the sharing switch") {
+    Fixture without({}, false);
+    without.screen.show(without.page);
+    CHECK_FALSE(without.screen.shown(without.screen.checkbox("gui_foveation_gaze")));
+    CHECK_FALSE(without.screen.shown(without.screen.checkbox("gui_openvr_autostart")));
+    without.open(Group::App);
+    CHECK_FALSE(without.screen.shown(without.screen.control("foveation group")));
+    CHECK_FALSE(without.screen.shown(without.screen.checkbox("gui_vr_dashboard")));
+
+    Fixture f;
     f.screen.config.update({{"gui_foveation_gaze", false}});
-    {
-        SettingsPage without = f.page(false);
-        f.screen.show(without);
-        CHECK_FALSE(f.screen.shown(f.screen.checkbox("gui_foveation_gaze")));
-    }
-    SettingsPage page = f.page();
-    f.screen.show(page);
-    CHECK_FALSE(f.screen.shown(f.check_in_panel("auto")));
+    f.open(Group::None);
+    CHECK_FALSE(f.screen.shown(f.screen.control("foveation group")));
+    f.screen.show(f.page);
     f.screen.click(f.screen.checkbox("gui_foveation_gaze"));
+    f.page.on_hide();
+    CHECK_FALSE(f.screen.shown(f.check_in_panel("auto")));
+    f.open(Group::Foveation);
     CHECK(f.screen.shown(f.check_in_panel("auto")));
 }
 
@@ -190,8 +218,7 @@ TEST_CASE("the foveated rendering panel shows what applies to the game") {
         const State state = f.status.state = static_cast<State>(i);
         const std::string name = dfr::state_key(state);
         CAPTURE(name);
-        SettingsPage page = f.page();
-        f.screen.show(page);
+        f.open(Group::Foveation);
         const bool setup = dfr::is_setup_state(state), usable = !setup && !dfr::has_no_switch(state);
         CHECK(f.screen.shown(f.check_in_panel("auto")) == !setup);
         CHECK(f.screen.shown(f.check_in_panel("enable")) == usable);
@@ -202,16 +229,14 @@ TEST_CASE("the foveated rendering panel shows what applies to the game") {
     }
     Fixture f;
     f.status = {.state = State::NoGame, .quad_views = false, .injection = false};  // no SteamVR
-    SettingsPage page = f.page();
-    f.screen.show(page);
+    f.open(Group::Foveation);
     CHECK_FALSE(f.screen.shown(f.check_in_panel("auto")));
     CHECK(f.screen.shown(f.in_panel("set up")));  // Quad-Views-Foveated is still worth adding
 }
 
 TEST_CASE("a game's switch turns the gaze on and is saved for that game") {
     Fixture f({.width = 900, .height = 1000});
-    SettingsPage page = f.page();
-    f.screen.show(page);
+    f.open(Group::Foveation);
     f.screen.click(f.check_in_panel("enable"));
     REQUIRE(f.screen.wait([&] { return f.dfr.game_settings(f.status.game_key).enabled; }));
     CHECK(f.dfr.game_settings(f.status.game_key).mode == "balanced");
@@ -230,8 +255,7 @@ TEST_CASE("setting up runs once at a time and says why it failed") {
         while (!go) sleep_s(0.002);
         throw dfr_setup::SetupError(dfr_setup::Failure::SteamVrRunning);
     };
-    SettingsPage page = f.page();
-    f.screen.show(page);
+    f.open(Group::Foveation);
     f.screen.click(f.in_panel("set up"));
     REQUIRE(f.screen.wait([&] { return f.set_ups == 1; }));
     f.screen.click(f.in_panel("set up"));
@@ -243,29 +267,167 @@ TEST_CASE("setting up runs once at a time and says why it failed") {
     CHECK(f.screen.wait([] { return dialogs::active(); }));
 }
 
-TEST_CASE("settings pictures") {
-    struct Look {
-        const char* name;
-        test::ShotOptions options;
+TEST_CASE("OpenVINO is downloaded before it is chosen, and a failed download changes nothing") {
+    std::atomic<bool> fails = true;
+    Event finish;  // the download ends only when the question is gone
+    TrackingDevicePickerDeps deps;
+    deps.devices = {TrackingDevice::Automatic, TrackingDevice::OpenVino};
+    deps.installed = [] { return false; };
+    deps.install = [&](const Event&, const pinned::Progress& progress) {
+        progress(1, 2);
+        finish.wait_for(10);
+        if (fails) throw std::runtime_error("no network");
     };
-    for (const auto& [name, options] : {Look{"en-dark", {.width = 900, .height = 760}},
-                                        Look{"de-dark", {.width = 720, .height = 540, .language = "de"}},
-                                        Look{"ru-light", {.width = 900, .height = 760, .light = true, .language = "ru"}},
-                                        Look{"ja-light", {.width = 1400, .height = 900, .light = true, .language = "ja"}}}) {
-        Fixture f(options);
-        f.screen.config.update({{"gui_language", options.language}, {"gui_light_mode", options.light}});
-        f.status.enabled = true;
-        f.status.state = State::AttachFailed;
-        SettingsPage page = f.page();
-        SettingsAdvancedPage advanced(f.screen.app, f.screen.restart);
-        f.screen.show(page);
+    Fixture f({}, true, deps);
+    f.open(Group::Tracking);
+    f.screen.shot.keep("settings-advanced-device");
+    const auto choose = [&] {
+        f.screen.click(f.screen.control("tracking device"));
+        f.screen.frames(20);
+        f.screen.shot.key(CUI_KEY_DOWN, f.screen.build);  // CPU
+        f.screen.shot.key(CUI_KEY_DOWN, f.screen.build);
+        f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
         f.screen.frames(30);
-        f.screen.shot.keep(std::string("settings-") + name);
-        f.screen.show(advanced);
-        f.screen.shot.keep(std::string("settings-notice-") + name);
-        f.screen.config.update({{"gui_advanced_acknowledged", true}});
+        REQUIRE(dialogs::active());
+        f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);  // Yes
+        REQUIRE(f.screen.wait([] { return !dialogs::active(); }));
+        finish.set();
+        REQUIRE(f.screen.wait([] { return dialogs::active(); }));  // that it failed, or the note about the restart
+        finish.clear();
         f.screen.frames(30);
-        f.screen.shot.keep(std::string("settings-advanced-") + name);
-        CHECK(f.screen.shown(f.screen.checkbox("gui_background_mode")));
+    };
+    choose();
+    CHECK(f.screen.settings().gui_tracking_device == "auto");
+    f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
+    f.screen.frames(30);
+    CHECK(f.screen.restarts.empty());
+    fails = false;
+    choose();
+    CHECK(f.screen.settings().gui_tracking_device == "openvino");
+    f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
+    f.screen.frames(30);
+    CHECK(f.screen.restarts.size() == 1);
+}
+
+TEST_CASE("CPU stays available alone and preserves the stored acceleration provider") {
+    Fixture f({}, true, {.devices = {TrackingDevice::Automatic}});
+    f.screen.config.update({{"gui_use_gpu", false}, {"gui_tracking_device", "gpu"}});
+    f.open(Group::Tracking);
+    REQUIRE(f.screen.shown(f.screen.control("tracking device")));
+    CHECK_FALSE(f.screen.shown(f.screen.checkbox("gui_use_gpu")));
+    CHECK_FALSE(f.screen.settings().gui_use_gpu);
+    CHECK(f.screen.settings().gui_tracking_device == "gpu");
+    f.screen.choose("tracking device", -1);
+    CHECK(f.screen.settings().gui_use_gpu);
+    CHECK(f.screen.settings().gui_tracking_device == "auto");
+    CHECK_FALSE(dialogs::active());
+    f.screen.choose("tracking device", 1);
+    CHECK_FALSE(f.screen.settings().gui_use_gpu);
+    CHECK(f.screen.settings().gui_tracking_device == "auto");
+    CHECK_FALSE(dialogs::active());
+    CHECK(f.screen.restarts.empty());
+}
+
+TEST_CASE("CPU works immediately even when a different provider was saved") {
+    Fixture f({}, true, {.devices = {TrackingDevice::Automatic, TrackingDevice::Gpu}});
+    f.screen.config.update({{"gui_use_gpu", true}, {"gui_tracking_device", "gpu"}});
+    f.open(Group::Tracking);
+    f.screen.choose("tracking device", -1);
+    CHECK_FALSE(f.screen.settings().gui_use_gpu);
+    CHECK(f.screen.settings().gui_tracking_device == "gpu");
+    CHECK_FALSE(dialogs::active());
+    f.screen.choose("tracking device", 1);
+    CHECK(f.screen.settings().gui_use_gpu);
+    CHECK(f.screen.settings().gui_tracking_device == "gpu");
+    REQUIRE(dialogs::active());
+    f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
+    f.screen.frames(30);
+    CHECK(f.screen.restarts.size() == 1);
+}
+
+TEST_CASE("the output select preserves saved V1 and silent configurations until an explicit choice") {
+    for (const bool v1 : {false, true}) {
+        Fixture f;
+        f.screen.config.update({{"gui_pyvrcft", false}, {"gui_osc_vrcft_v1", v1}, {"gui_use_module", false}});
+        std::vector<Json> changes;
+        f.screen.config.add_listener([&](const Json& fields) { changes.push_back(fields); });
+        f.screen.show(f.page);
+        f.page.on_hide();
+        CHECK(f.screen.settings().gui_osc_vrcft_v1 == v1);
+        CHECK_FALSE(f.screen.settings().gui_use_module);
+        CHECK_FALSE(f.screen.settings().gui_pyvrcft);
+        CHECK(changes.empty());
+        f.screen.choose("output", 1);  // Down selects the first item from the placeholder
+        REQUIRE(changes.size() == 1);
+        CHECK(changes.front().size() == 5);
+        CHECK(f.screen.settings().gui_pyvrcft);
+        CHECK_FALSE(f.screen.settings().gui_osc_vrcft_v1);
+        f.screen.choose("output", 1);
+        CHECK(f.screen.settings().gui_use_module);
+        CHECK(f.screen.settings().gui_osc_vrcft_v2);
+        CHECK_FALSE(f.screen.settings().gui_pyvrcft);
+        CHECK(f.screen.shown(f.screen.button("module")));
+        f.screen.choose("output", 1);
+        CHECK(f.screen.settings().gui_vrc_native);
+        CHECK_FALSE(f.screen.settings().gui_osc_vrcft_v2);
+        CHECK_FALSE(f.screen.settings().gui_use_module);
+        CHECK(changes.size() == 3);
     }
+}
+
+TEST_CASE("one advanced group opens at a time and leaving a group saves edits") {
+    Fixture f;
+    f.open(Group::None);
+    const auto group = [&](const char* name) { return f.screen.control(std::string(name) + " group"); };
+    CHECK(f.advanced.style().refresh_hz == 0);
+    const float closed = cui_get_rect(f.screen.shot.ctx(), group("app")).y;
+    CHECK_FALSE(f.screen.shown(f.screen.control("gui_osc_address")));
+    CHECK_FALSE(f.screen.shown(f.screen.control("tracker")));
+    f.screen.click(group("connection"));
+    REQUIRE(f.screen.shown(f.screen.control("gui_osc_address")));
+    f.screen.type("gui_osc_address", "auto");
+    f.screen.click(group("foveation"));
+    CHECK(f.screen.settings().gui_osc_address == "auto");
+    CHECK(f.advanced.style().refresh_hz > 0);
+    f.screen.click(group("tracking"));
+    CHECK(f.advanced.style().refresh_hz == 0);
+    REQUIRE(f.screen.shown(f.screen.control("tracker")));
+    f.screen.click(group("tracking"));
+    CHECK(cui_get_rect(f.screen.shot.ctx(), group("app")).y == closed);
+    f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
+    f.screen.frames(3);
+    CHECK(cui_get_rect(f.screen.shot.ctx(), group("app")).y != closed);
+}
+
+TEST_CASE("Quest tracking hides local camera and hardware controls until a local source is added") {
+    Fixture f;
+    f.screen.config.edit([](Config& c) { c.left_eye.capture_source = "hmd://left"; });
+    f.open(Group::Tracking);
+    CHECK_FALSE(f.screen.shown(f.screen.control("camera group")));
+    CHECK_FALSE(f.screen.shown(f.screen.control("tracker")));
+    CHECK_FALSE(f.screen.shown(f.screen.control("tracking device")));
+    CHECK(f.screen.shown(f.screen.checkbox("gui_one_euro_manual")));
+    f.screen.config.edit([](Config& c) { c.right_eye.capture_source = "right.mp4"; });
+    f.screen.frames(3);
+    CHECK(f.screen.shown(f.screen.control("camera group")));
+    CHECK(f.screen.shown(f.screen.control("tracker")));
+    CHECK(f.screen.shown(f.screen.control("tracking device")));
+}
+
+TEST_CASE("module output needs an OSC address only while receiving") {
+    Fixture f;
+    settings::set_output_mode(f.screen.config, settings::OutputMode::VrcftV2);
+    f.screen.config.update({{"gui_ROSC", false}});
+    f.open(Group::Connection);
+    CHECK_FALSE(f.screen.shown(f.screen.control("gui_osc_address")));
+    CHECK_FALSE(f.screen.shown(f.screen.control("gui_osc_receiver_port")));
+    CHECK_FALSE(f.screen.shown(f.screen.checkbox("gui_osc_oscquery")));
+    CHECK(f.screen.shown(f.screen.control("gui_VRCFTModuleIPAddress")));
+    f.screen.click(f.screen.checkbox("gui_ROSC"));
+    CHECK(f.screen.shown(f.screen.control("gui_osc_address")));
+    CHECK(f.screen.shown(f.screen.control("gui_osc_receiver_port")));
+    CHECK(f.screen.shown(f.screen.checkbox("gui_osc_oscquery")));
+    f.screen.click(f.screen.checkbox("gui_ROSC"));
+    f.advanced.on_hide();
+    CHECK_FALSE(f.screen.settings().gui_ROSC);
 }

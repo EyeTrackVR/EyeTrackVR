@@ -7,11 +7,13 @@
 #include "../next/next_helpers.hpp"
 #include "camera/frame_eye.hpp"
 #include "core/calibration_state.hpp"
+#include "fake_cameras.hpp"
 #include "next/next_smooth.hpp"
 #include "pipeline/eye_processor.hpp"
 #include "pipeline/roi_crop.hpp"
 #include "platform/private_files.hpp"
 #include "platform/sound.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 
@@ -37,6 +39,7 @@ struct Rig {
         store.edit([](Config& config) {
             for (CameraConfig* camera : {&config.left_eye, &config.right_eye}) camera->capture_source = "clip.mp4";
         });
+        deps.onnx = pipeline_test::fake_leap;
         deps.next.coordinator = [](auto, bool) { return nullptr; };
         deps.next.generation = [] { return std::int64_t{0}; };
         deps.next.runner = [this](const std::string&, bool, EyeId eye) {
@@ -53,64 +56,23 @@ struct Rig {
 };
 
 const Json kNext = {{"gui_NEXT", true}};
-const Json kAhrac = {{"gui_NEXT", false}, {"gui_AHRAC", true}};
+const Json kLeap = {{"gui_NEXT", false}, {"gui_LEAP", true}};
 
 }  // namespace
 
 // ---- Which tracker
 
-TEST_CASE("the enabled trackers, in their order, and the wizard's name for them") {
-    const auto with = [](std::initializer_list<bool Settings::*> on) {
-        Settings settings;
-        settings.gui_NEXT = settings.gui_NEXT_BSB = settings.gui_LEAP = false;
-        settings.gui_DADDY = settings.gui_AHRAC = settings.gui_RANSAC3D = false;
-        for (const auto flag : on) settings.*flag = true;
-        return settings;
-    };
-    using S = Settings;
-    using T = Tracker;
-    CHECK(enabled_trackers(with({&S::gui_RANSAC3D, &S::gui_LEAP, &S::gui_NEXT, &S::gui_DADDY, &S::gui_AHRAC})) ==
-          std::vector{T::Ahrac, T::Daddy, T::Next, T::Leap, T::Ransac3d});
-    CHECK(enabled_trackers(with({&S::gui_NEXT_BSB})) == std::vector{T::Next});
-    CHECK(enabled_trackers(with({})).empty());
-    CHECK(tracker_name(with({&S::gui_NEXT_BSB})) == "NEXT");
-    CHECK(tracker_name(with({&S::gui_LEAP, &S::gui_DADDY})) == "LEAP");
-    CHECK(tracker_name(with({&S::gui_AHRAC, &S::gui_RANSAC3D})) == "AHRAC");
-}
-
-TEST_CASE("a tracker that fails hands the frame to the next one, and the one that worked goes first") {
-    using T = Tracker;
-    using Outcome = TrackerChain::Outcome;
-    const std::vector all{T::Ahrac, T::Daddy, T::Leap, T::Ransac3d};
-    TrackerChain chain;
-    std::vector<Tracker> ran, working;
-    Outcome success = Outcome::Done;
-    const auto frame = [&](const std::vector<Tracker>& enabled) {
-        ran.clear();
-        return chain.run(enabled, [&](Tracker tracker) {
-            ran.push_back(tracker);
-            return std::find(working.begin(), working.end(), tracker) == working.end() ? Outcome::Failed : success;
-        });
-    };
-    CHECK_FALSE(frame(all));
-    CHECK(ran == all);
-    working = {T::Leap, T::Ransac3d};
-    CHECK(frame(all));
-    CHECK(ran == std::vector{T::Ahrac, T::Daddy, T::Leap});
-    CHECK(frame(all));
-    CHECK(ran == std::vector{T::Leap});
-    working = {T::Daddy};
-    CHECK(frame(all));
-    CHECK(ran == std::vector{T::Leap, T::Ransac3d, T::Ahrac, T::Daddy});
-    // The user turned trackers off since
-    CHECK(frame({T::Daddy}));
-    CHECK_FALSE(frame({}));
-
-    working = {T::Ransac3d};
-    success = Outcome::DoneRestart;
-    CHECK(frame(all));
-    CHECK(frame(all));
-    CHECK(ran == all);
+TEST_CASE("the wizard names the selected tracker, with NEXT the default") {
+    Settings settings;
+    CHECK(tracker_name(settings) == "NEXT");
+    settings.gui_LEAP = true;
+    CHECK(tracker_name(settings) == "NEXT");
+    settings.gui_NEXT = false;
+    CHECK(tracker_name(settings) == "LEAP");
+    settings.gui_NEXT_BSB = true;
+    CHECK(tracker_name(settings) == "NEXT");
+    settings.gui_NEXT_BSB = settings.gui_LEAP = false;
+    CHECK(tracker_name(settings) == "NEXT");
 }
 
 // ---- Numbers
@@ -232,18 +194,6 @@ TEST_CASE("the user's gaze multiplier stays within the avatar's range") {
     CHECK(std::isnan(scale_gaze(NAN, 1.0)));
 }
 
-TEST_CASE("the pupil size for its dilation comes from the tracker that measured it") {
-    using O = EyeInfoOrigin;
-    CHECK(dilation_axes(O::Ransac, {30, 12}, 7) == cv::Size2d(30, 12));
-    CHECK(dilation_axes(O::Hsrac, {30, 12}, 7) == cv::Size2d(30, 12));
-    CHECK(dilation_axes(O::Ransac, {30, 0}, 7) == cv::Size2d(14, 14));
-    CHECK(dilation_axes(O::Leap, {30, 12}, 7) == cv::Size2d(14, 14));  // left over from another tracker
-    CHECK(dilation_axes(O::Leap, {}, 0.4) == cv::Size2d(20, 20));
-    CHECK(dilation_filter_samples(90, 10) == 900);
-    CHECK(dilation_filter_samples(0, 10) == 600);
-    CHECK(dilation_filter_samples(20, 0) == 30);
-}
-
 // ---- Frames
 
 TEST_CASE("with NEXT a frame sends the brow and the eye, without a crop area") {
@@ -257,12 +207,30 @@ TEST_CASE("with NEXT a frame sends the brow and the eye, without a crop area") {
     REQUIRE((brow && info));
     CHECK((brow->eye == EyeId::Left && info->eye == EyeId::Left));
     CHECK(brow->brow == info->info.eyebrow);
+    CHECK(info->info.info_type == EyeInfoOrigin::Next);
+    CHECK(info->info.pupil_dilation == 0.5);  // model without a pupil head
     CHECK(info->info.capture_ts == rig.now - 0.01);
     CHECK(eye.output_latency_ms() == doctest::Approx(10.0));
 }
 
+TEST_CASE("NEXT keeps the initial eye packet until a Quest result arrives") {
+    Rig rig(kNext);
+    rig.store.edit([](Config& config) { config.left_eye.capture_source = "hmd://left"; });
+    rig.deps.next.remote = [](const auto&) { return nullptr; };
+    EyeProcessor eye(EyeId::Left, rig.store, rig.frames, rig.osc, rig.deps);
+    eye.process({pupil_picture(), 1, 90.0, rig.now});
+    const auto sent = rig.sent();
+    REQUIRE(sent.size() == 1);
+    const auto& info = std::get<EyeInfoMessage>(sent.front()).info;
+    CHECK(static_cast<int>(info.info_type) == 5);
+    CHECK(info.capture_ts == rig.now);
+    CHECK(info.pupil_dilation == 0.5);
+    CHECK(info.blink == 0.9);
+    CHECK(std::isnan(info.eyebrow));
+}
+
 TEST_CASE("frames that can't be tracked send nothing") {
-    Rig rig(kAhrac);
+    Rig rig(kLeap);
     const CameraFrame frame{pupil_picture(), 1, 90.0, rig.now};
     EyeProcessor eye(EyeId::Left, rig.store, rig.frames, rig.osc, rig.deps);
     rig.store.edit([](Config& config) { set_roi(config.left_eye, {}); });
@@ -280,17 +248,20 @@ TEST_CASE("frames that can't be tracked send nothing") {
     eye.process(frame);
     const auto sent = rig.sent();
     REQUIRE(sent.size() == 1);
-    CHECK(std::isnan(std::get<EyeInfoMessage>(sent[0]).info.eyebrow));  // only NEXT has one
+    const auto& info = std::get<EyeInfoMessage>(sent[0]).info;
+    CHECK(info.info_type == EyeInfoOrigin::Leap);
+    CHECK(info.pupil_dilation == 0.5);
+    CHECK(std::isnan(info.eyebrow));  // only NEXT has one
 }
 
 TEST_CASE("in Bigscreen mode each eye starts with its half of the picture, until the user draws a crop area") {
-    Rig rig(kAhrac);
+    Rig rig(kLeap);
     rig.store.update({{"gui_setup_mode", "bigscreen"}});
     cv::Mat both;
     cv::hconcat(pupil_picture(), pupil_picture(), both);
     // The ROI of a camera used before
     rig.store.edit([](Config& config) {
-        set_roi(config.left_eye, {10, 10, 50, 50});
+        set_roi(config.left_eye, {});  // a new setup with no saved crop
         set_roi(config.right_eye, {10, 10, 50, 50});
     });
     EyeProcessor left(EyeId::Left, rig.store, rig.frames, rig.osc, rig.deps), right(EyeId::Right, rig.store, rig.frames, rig.osc, rig.deps);
@@ -327,8 +298,8 @@ TEST_CASE("the preview waits until it was taken, and is made 60 times a second a
     CHECK(eye.raw_frame().data == picture.data);
 }
 
-TEST_CASE("a pupil tracker's recenter shows the dot in the headset for its eye") {
-    Rig rig(kAhrac);
+TEST_CASE("LEAP's recenter shows the dot in the headset for its eye") {
+    Rig rig(kLeap);
     set_sound_hook([](const auto&) {});
     rig.store.update({{"gui_use_overlay_cal", true}});
     rig.store.edit([](Config& config) {
@@ -339,7 +310,12 @@ TEST_CASE("a pupil tracker's recenter shows the dot in the headset for its eye")
     rig.deps.center_overlay = [&](CalibrationEye& eye) { shown.push_back(eye.eye_id()); };
     EyeProcessor eye(EyeId::Right, rig.store, rig.frames, rig.osc, rig.deps);
     calibration_state::request_recenter(rig.store, [](double, auto) {});
-    for (int i = 0; i < 4; ++i, rig.now += 0.15) eye.process({pupil_picture(), i, 90.0, rig.now});
+    int i = 0;
+    REQUIRE(wait_until([&] {
+        rig.now += 0.15;
+        eye.process({pupil_picture(), i++, 90.0, rig.now});
+        return !rig.store.get()->settings.gui_recenter_eyes;
+    }));
     CHECK_FALSE(rig.store.get()->settings.gui_recenter_eyes);
     CHECK(shown == std::vector{EyeId::Right});
     set_sound_hook({});

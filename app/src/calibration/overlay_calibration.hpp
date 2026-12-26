@@ -18,7 +18,7 @@ namespace etvr {
 void center_overlay_calibrate(CalibrationEye& eye, ConfigStore& config, const RunTools& tools);
 
 inline constexpr double kEllipsePartialMinS = 9.0;  // the opening orbit: a shorter one has not seen the full gaze range
-// The pixel trackers' ellipse: samples while the overlay's dot circles, then fits and saves each eye. When the overlay ends
+// LEAP's ellipse: samples while the overlay's dot circles, then fits and saves each eye. When the overlay ends
 // early, after at least kEllipsePartialMinS of samples, what there is gets fitted
 void overlay_ellipse_calibrate(std::span<CalibrationEye* const> eyes, ConfigStore& config, bool notify, const RunTools& tools);
 

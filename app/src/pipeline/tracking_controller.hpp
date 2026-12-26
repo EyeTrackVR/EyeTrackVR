@@ -89,6 +89,8 @@ public:
     const SourceFields& fields() const;
     void set_field(EyeId eye, std::string text);  // changes only the text: apply_sources() takes it up
     std::vector<std::string> source_choices() const;  // for both dropdowns: "", PSVR2 (in its mode), then the last scan's
+    const SourceMap& source_labels() const;
+    const CameraDeps& camera_deps() const;
 
     // Looks for cameras in the background. The labels fill up as results come, and a field that holds a found source shows its
     // label. on_update runs on the UI thread after each step, not after the controller is gone; done is true in the last call.
@@ -136,7 +138,7 @@ public:
     // Its click: one request for both eyes. Without a running eye it tells the user (calibration_state::notify_user)
     void press_recenter();
 
-    // The on-screen calibration of the pixel trackers. calibration/calibration_actions chooses between it and an overlay run
+    // LEAP's on-screen calibration. calibration/calibration_actions chooses between it and an overlay run
     bool calibration_running() const;
     void start_calibration();  // on every started eye
     void stop_calibration();   // on both, without a fit

@@ -1,139 +1,139 @@
-#include <algorithm>
-#include <initializer_list>
-#include <regex>
-#include <stdexcept>
+#include "ui/settings_advanced_page.hpp"
 
+#include <utility>
+
+#include "camera/quest_link.hpp"
+#include "core/log.hpp"
+#include "osc/vrcft_module_messenger.hpp"
 #include "ui/settings_outputs.hpp"
-#include "ui/settings_page.hpp"
-#include "ui/widgets.hpp"
 
 namespace etvr {
 
-using settings::OutputMode;
+SettingsAdvancedPage::SettingsAdvancedPage(AppContext app, TrackingController& tracking, OscQueue& queue, DfrController& dfr,
+                                           SettingsPageDeps deps)
+    : app_(app),
+      tracking_(tracking),
+      restart_(deps.restart ? std::move(deps.restart) : settings::restart_with(app.navigator)),
+      steamvr_(deps.steamvr),
+      foveation_(deps.foveation),
+      form_(app.config, [&queue, &config = app.config](const Json& changes) {
+          const auto now = config.get();
+          if (now->settings.gui_osc_vrcft_v2 && !now->settings.gui_pyvrcft) queue_module_settings(queue, changes);
+      }),
+      device_(app, form_, restart_, std::move(deps.device)),
+      dfr_(dfr, app.config, [&config = app.config] { return config.get()->settings.gui_foveation_gaze; },
+           [&config = app.config] { config.update({{"gui_foveation_gaze", true}}, true); }, std::move(deps.dfr)),
+      crop_(app.config, [&tracking](EyeId id) {
+          EyeRuntime& eye = tracking.eye(id);
+          return eye.started() && eye.camera_state() == CameraState::Connected ? eye.processor().raw_frame() : cv::Mat{};
+      }),
+      leap_{EyePanel(EyeId::Left, app.config, tracking), EyePanel(EyeId::Right, app.config, tracking)} {}
 
-namespace {
-
-// Host name, IPv4 or IPv6 literal
-Json parse_host(const std::string& typed) {
-    static const std::regex host(R"(\s*([A-Za-z0-9._:-]{1,253})\s*)");
-    std::smatch match;
-    if (!std::regex_match(typed, match, host)) throw std::invalid_argument("OSC address must be a host name or IP address");
-    return match[1].str();
+PageStyle SettingsAdvancedPage::style() const {
+    PageStyle style{.navigation = false, .help_buttons = false};
+    if (open_ == Group::Foveation) style.refresh_hz = 2;
+    if (open_ != Group::Camera && open_ != Group::Eyelids) return style;
+    const auto config = app_.config.get();
+    if (open_ == Group::Camera && next_selected(config->settings) && !NextCropEditor::live(config->settings)) return style;
+    if (tracking_.any_started()) style.refresh_hz = CameraCropEditor::kRefreshHz;
+    return style;
 }
 
-// The filter values are kept as the text that was typed
-settings::Parse number_text(bool zero_allowed, const char* reason) {
-    return [zero_allowed, reason](const std::string& typed) -> Json {
-        const double value = settings::parse_float(typed);
-        if (value < 0 || (value == 0 && !zero_allowed)) throw std::invalid_argument(reason);
-        const size_t first = typed.find_first_not_of(" \t"), last = typed.find_last_not_of(" \t");
-        return typed.substr(first, last - first + 1);
-    };
+void SettingsAdvancedPage::open(Group group) {
+    select(group);
+    app_.navigator.show(kId);
 }
 
-constexpr float kNumberWidth = 90, kPortWidth = 80;
-
-}  // namespace
-
-SettingsAdvancedPage::SettingsAdvancedPage(AppContext app, settings::Restart restart)
-    : AdvancedPage(app, SettingsPage::kId, "settings_base.advanced_page_title", std::move(restart)) {}
-
-void SettingsAdvancedPage::content(cui_ctx* ctx) {
-    general(ctx);
-    smoothing(ctx);
-    osc(ctx);
-    osc_addresses(ctx);
+void SettingsAdvancedPage::open_button(cui_ctx* ctx) {
+    if (ui::button(ctx, tr("settings_base.show_advanced"), {.small = ui::small_footer(ctx), .id = "advanced"})) open();
 }
 
-void SettingsAdvancedPage::general(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_general"));
-    const auto body = settings::body(ctx, 12);
-    {
-        // The left and right eye's options are pairs
-        const auto grid = settings::check_columns(
-            ctx, {tr("settings_general.flip_x_left"), tr("settings_general.flip_x_right"), tr("settings_general.flip_y"),
-                  tr("settings_general.use_overlay_cal"), tr("settings_general.force_left_dominant"),
-                  tr("settings_general.force_right_dominant"), tr("settings_general.outer_falloff"), tr("settings_general.background_mode"),
-                  tr("settings_general.gpu_drawing")});
-        const auto check = [&](const char* key, const char* label, const char* tip) { form_.checkbox(ctx, key, tr(label), {.tooltip = tr(tip)}); };
-        check("gui_flip_x_axis_left", "settings_general.flip_x_left", "settings_general.flip_x_left_tip");
-        check("gui_flip_x_axis_right", "settings_general.flip_x_right", "settings_general.flip_x_right_tip");
-        check("gui_flip_y_axis", "settings_general.flip_y", "settings_general.flip_y_tip");
-        check("gui_use_overlay_cal", "settings_general.use_overlay_cal", "settings_general.use_overlay_cal_tip");
-        check("gui_left_eye_dominant", "settings_general.force_left_dominant", "settings_general.force_left_dominant_tip");
-        check("gui_right_eye_dominant", "settings_general.force_right_dominant", "settings_general.force_right_dominant_tip");
-        check("gui_outer_side_falloff", "settings_general.outer_falloff", "settings_general.outer_falloff_tip");
-        check("gui_background_mode", "settings_general.background_mode", "settings_general.background_mode_tip");
-        bool gpu = app_.config.get()->settings.gui_gpu_drawing;
-        if (ui::checkbox(ctx, tr("settings_general.gpu_drawing"), gpu,
-                         {.id = "gui_gpu_drawing", .tooltip = tr("settings_general.gpu_drawing_tip")}))
-            settings::change_and_restart(app_, "gui_gpu_drawing", gpu, "settings_general.gpu_drawing_restart_title",
-                                         "settings_general.gpu_drawing_restart_note", restart_);
+void SettingsAdvancedPage::select(Group group) {
+    form_.flush();
+    if (open_ == Group::Camera) {
+        crop_.cancel_drag();
+        for (auto& eye : leap_) eye.end_cropping();
+        if (tracking_.cropping()) tracking_.set_cropping(std::nullopt);
+        tracking_.flush_save();
     }
-    const auto row = ui::row(ctx, {.gap = 12});
-    ui::text(ctx, tr("settings_general.eye_diff_threshold"), {.tooltip = tr("settings_general.eye_diff_threshold_tip")});
-    form_.entry(ctx, "gui_eye_dominant_diff_thresh", settings::parse_float, {.width = CUI_PX(kNumberWidth)});
+    open_ = group;
+    reveal_ = true;
 }
 
-void SettingsAdvancedPage::smoothing(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_oneeuro"));
-    const auto body = settings::body(ctx, 12);
-    const char* const kManual = "gui_one_euro_manual";
-    if (form_.checkbox(ctx, kManual, tr("oneeuro.manual_override"), {.tooltip = tr("oneeuro.manual_override_tip")}) &&
-        !form_.get<bool>(kManual))
-        settings::derive_one_euro(form_);
-
-    const bool manual = form_.get<bool>(kManual);
-    const auto grid = settings::columns(ctx, settings::widest(ctx, {tr("oneeuro.min_cutoff"), tr("oneeuro.speed_coefficient")}) + kNumberWidth + 12);
-    const auto field = [&](const char* key, const char* label, const settings::Parse& parse) {
-        const auto row = ui::row(ctx, {.gap = 12});
-        ui::text(ctx, tr(label));
-        form_.entry(ctx, key, parse, {.enabled = manual, .width = CUI_PX(kNumberWidth)});
-    };
-    field("gui_min_cutoff", "oneeuro.min_cutoff", number_text(false, "Min cutoff must be above 0"));
-    field("gui_speed_coefficient", "oneeuro.speed_coefficient", number_text(true, "Speed coefficient must be 0 or more"));
-}
-
-void SettingsAdvancedPage::osc(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_osc"));
-    const auto body = settings::body(ctx, 12);
-    const auto grid = settings::columns(ctx);
+void SettingsAdvancedPage::frame(cui_ctx* ctx) {
+    const bool small = settings::short_window(ctx);
+    const auto space = [small](float large, float compact) { return small ? compact : large; };
+    const ConfigPtr config = app_.config.get();
+    const bool next = next_selected(config->settings);
+    const auto output = settings::output_mode(form_);
+    const bool game = foveation_ && config->settings.gui_foveation_gaze;
+    const bool local = !quest_tracks(*config);
+    if ((!game && open_ == Group::Foveation) || (!local && open_ == Group::Camera)) select(Group::None);
+    const bool closed = open_ == Group::None;
+    const bool network = open_ == Group::Connection;
+    const float gap = closed ? space(15, 9) : open_ == Group::Tracking ? space(10, 4) : space(12, 5);
     {
-        // One choice with the outputs on the main page
-        const auto row = ui::row(ctx, {.gap = 12});
-        ui::text(ctx, tr("osc.other_outputs"));
-        settings::output_radio(ctx, form_, OutputMode::Native, tr("osc.mode_native"), tr("osc.mode_native_tip"));
+        const auto row = ui::row(ctx, {.width = CUI_FILL, .pad_x = 24, .pad_top = space(16, 10), .gap = 12});
+        if (ui::button(ctx, tr("wizard.back_btn"), {.look = ui::Look::Accent, .icon = CUI_ICON_CHEVRON_LEFT, .id = "back"}))
+            app_.navigator.back();
+        ui::heading(ctx, title(), 16);
+        ui::spacer(ctx);
+        ui::muted(ctx, tr("preferences.autosave"));
     }
-    form_.checkbox(ctx, "gui_osc_oscquery", tr("osc.oscquery"), {.tooltip = tr("osc.oscquery_tip")});
-}
-
-void SettingsAdvancedPage::osc_addresses(cui_ctx* ctx) {
-    const auto box = settings::section(ctx, tr("settings_base.section_osc_advanced"));
-    const auto body = settings::body(ctx, 12);
-    struct Field {
-        const char *key, *label;
-        settings::Parse parse;
+    const struct {
+        Group group;
+        const char *id, *icon, *title, *detail;
+    } headers[]{
+        {Group::Tracking, "tracking group", icons::kConfig, "nav.tracking", local ? "preferences.tracking_detail" : "preferences.gaze_detail"},
+        {Group::Camera, "camera group", CUI_ICON_CAMERA, "preferences.camera", "preferences.camera_detail"},
+        {Group::Eyelids, "eyelids group", CUI_ICON_EYE, next ? "preferences.eyelids" : "preferences.leap",
+         next ? "preferences.eyelids_detail" : "preferences.leap_detail"},
+        {Group::Connection, "connection group", CUI_ICON_LINK, "preferences.connection",
+         output == settings::OutputMode::VrcftV2 ? "preferences.module_detail" :
+         output == settings::OutputMode::PyVrcft && config->settings.gui_babble ? "preferences.babble_detail" : "settings_base.section_osc_advanced"},
+        {Group::Foveation, "foveation group", CUI_ICON_MONITOR, "preferences.foveation", "preferences.game_detail"},
+        {Group::App, "app group", icons::kSettings, "preferences.app", steamvr_ ? "preferences.app_detail" : "preferences.local_detail"},
     };
-    const auto fields = [&](std::initializer_list<Field> list, bool fill) {
-        float labels = 0;
-        for (const Field& f : list) labels = std::max(labels, settings::widest(ctx, {tr(f.label)}));
-        const cui_size width = fill ? CUI_FILL : CUI_FIT;
-        const auto column = ui::column(ctx, {.width = width, .gap = 8});
-        for (const Field& f : list) {
-            const auto line = ui::row(ctx, {.width = width, .gap = 10});
-            ui::text(ctx, tr(f.label), {.nowrap = true, .width = CUI_PX(labels)});
-            form_.entry(ctx, f.key, f.parse, {.width = fill ? CUI_FILL : CUI_PX(kPortWidth)});
+    const auto page = ui::page(ctx, "advanced", {.pad = gap, .side = 24 - gap, .gap = gap, .max_width = 1000});
+    const bool reveal = std::exchange(reveal_, false);
+    if (reveal) {
+        cui_scroll_to(ctx, "advanced", 0);
+        // Reveal uses the previous layout, so wait for the newly expanded section.
+        if (!closed) cui_request_redraw(ctx);
+    } else if (reveal_expanded_) {
+        cui_scroll_reveal(ctx, "advanced", cui_make_id(ctx, "expanded"));
+    }
+    reveal_expanded_ = reveal && !closed;
+    Group chosen = open_;
+    for (const auto& item : headers) {
+        if ((item.group == Group::Camera && !local) || (item.group == Group::Foveation && !game)) continue;
+        const bool active = item.group == open_;
+        const float folded = network ? space(11, 5) : space(8, 2);
+        const float pad = closed ? space(21, 11) : active ? space(16, network ? 10 : 6) : folded;
+        const float inside = open_ == Group::Tracking ? space(12, 5) : space(16, network ? 9 : 6);
+        const auto box = ui::section(ctx, "", {.gap = inside, .id = active ? "expanded" : nullptr, .pad_x = space(18, 14), .pad_y = pad});
+        if (settings::group_header(ctx, item.id, item.icon, tr(item.title), closed ? ui::Text(tr(item.detail)) : ui::Text(), active))
+            chosen = active ? Group::None : item.group;
+        if (!active) continue;
+        switch (item.group) {
+            case Group::Tracking: tracking(ctx); break;
+            case Group::Camera: camera(ctx); break;
+            case Group::Eyelids: eyelids(ctx); break;
+            case Group::Connection: connection(ctx); break;
+            case Group::Foveation: dfr_.frame(ctx); break;
+            case Group::App: application(ctx); break;
+            case Group::None: break;
         }
-    };
-    const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 16});
-    fields({{"gui_osc_address", "osc_advanced.address", parse_host},
-            {"gui_osc_recenter_address", "osc_advanced.recenter_address", settings::parse_text},
-            {"gui_osc_recalibrate_address", "osc_advanced.recalibrate_address", settings::parse_text}},
-           true);
-    fields({{"gui_osc_port", "osc_advanced.port", settings::parse_port},
-            {"gui_osc_receiver_port", "osc_advanced.receiver_port", settings::parse_port},
-            {"gui_babble_port", "osc_advanced.babble_port", settings::parse_port}},
-           false);
+    }
+    if (chosen != open_) {
+        select(chosen);
+        cui_request_redraw(ctx);
+    }
+}
+
+void SettingsAdvancedPage::bottom_row(cui_ctx* ctx) {
+    if (ui::button(ctx, tr("settings_base.open_logs"), {.icon = CUI_ICON_FILE_TEXT, .small = ui::small_footer(ctx), .id = "logs"}))
+        log::open_logs();
 }
 
 }  // namespace etvr

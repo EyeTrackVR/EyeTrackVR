@@ -26,7 +26,6 @@ struct Node {
     std::optional<int64_t> integer(std::string_view attribute) const;
     std::optional<float> number(std::string_view attribute) const;
     std::vector<int64_t> integers(std::string_view attribute) const;
-    std::string_view text(std::string_view attribute) const;
 };
 
 // An input or output of a model
@@ -57,10 +56,8 @@ public:
     bool is_constant(std::string_view tensor) const { return constants_.contains(tensor); }
     Constant constant(std::string_view tensor) const;
     std::vector<int64_t> integers(std::string_view tensor) const;  // of a constant; empty for anything else
-    std::vector<std::string> constants() const;                    // names
     void set_constant(const std::string& tensor, const Constant& value);
     void set_integer(Node& node, const std::string& attribute, int64_t value);
-    void set_integers(Node& node, const std::string& attribute, const std::vector<int64_t>& values);
     // Allows operators of our own
     void add_domain(std::string_view domain);
     // Every node that takes one tensor then takes the other

@@ -1,9 +1,11 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
-#include <random>
+#include <string>
 
-#include "golden_images.hpp"
+#include <opencv2/imgcodecs.hpp>
+
+#include "doctest.h"
 #include "platform/private_files.hpp"
 #include "support.hpp"
 #include "trackers/leap.hpp"
@@ -35,11 +37,17 @@ private:
     std::vector<std::string> providers_;
 };
 
+cv::Mat golden_image(const std::string& name) {
+    const cv::Mat image = cv::imread(ETVR_FIXTURES "/trackers/" + name, cv::IMREAD_GRAYSCALE);
+    REQUIRE(!image.empty());
+    return image;
+}
+
 // Shows the image until its result is there. The frames before it can still be in flight, so a few results are skipped
 LeapFrame track(LeapTracker& tracker, const ConfigStore& store, const cv::Mat& image) {
     int fresh = 0;
     for (const double end = now_s() + 10; now_s() < end; sleep_s(0.001)) {
-        LeapFrame frame = tracker.run(*store.get(), image, image);
+        LeapFrame frame = tracker.run(*store.get(), image);
         if (frame.preview.data != image.data && ++fresh == 4) return frame;
     }
     FAIL("no LEAP result");
@@ -61,8 +69,6 @@ TEST_CASE("LEAP finds the pupil and the lids like Python") {
     std::atomic<double> now = 0;
     // An hour between two frames: the lid filter lets everything through
     LeapTracker tracker(store, EyeId::Left, create_inference_session, [&] { return now = now + 3600; });
-    // E.g. held by the other eye's NEXT session: the CPU must not wait for it
-    std::lock_guard directml(dml_inference_mutex());
     cv::Mat plain;
     LeapFrame frame;
     for (const auto& eye : golden["frames"]) {
@@ -75,7 +81,10 @@ TEST_CASE("LEAP finds the pupil and the lids like Python") {
         CHECK(std::abs(frame.result->y - eye["y"].get<double>()) < 0.1);
         CHECK(std::abs(frame.result->lid - eye["lid"].get<double>()) < 5e-3);
     }
-    check_same_drawing(frame.preview, golden_image("leap_drawn.png"), plain);
+    const cv::Mat expected = golden_image("leap_drawn.png");
+    REQUIRE(frame.preview.size() == expected.size());
+    CHECK(cv::countNonZero(plain != expected) > 50);
+    CHECK(cv::countNonZero(frame.preview != expected) <= 12);  // a landmark may land one pixel aside
 }
 
 TEST_CASE("the lid calibration takes the same steps as Python") {
@@ -126,7 +135,7 @@ TEST_CASE("LEAP: the GPU setting applies while running, and bad frames do not en
     const cv::Mat image(40, 80, CV_8U, cv::Scalar(90));
 
     // Nothing is known yet: no gaze in the corner, no closed eye
-    const LeapFrame first = tracker.run(*store.get(), image, image);
+    const LeapFrame first = tracker.run(*store.get(), image);
     CHECK_FALSE(first.result);
     CHECK(first.preview.data == image.data);
 

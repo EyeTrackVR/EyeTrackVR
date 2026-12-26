@@ -12,10 +12,6 @@ struct SessionOptions;
 
 namespace etvr {
 
-// Joins what a model puts together from many small operators: products with constants, sums of several tensors, and resizes to a
-// fixed size, which become ResizeLinear operators of the domain kFastOperators with the numbers height and width
-inline constexpr const char* kFastOperators = "etvr";
-void join_operators(onnx::Model& model);
 // Prepares a model for the CPU; one of halves stays as it is. A session made of it needs add_fast_operators(). Throws
 // std::runtime_error for a model it cannot read
 void prepare_for_cpu(onnx::Model& model);
@@ -40,7 +36,5 @@ void channel_mean(const float* input, size_t channels, size_t pixels, float* out
 
 // x * clip(x + 3, 0, 6) / 6
 void hard_swish(const float* input, float* output, size_t count);
-// Scales one picture between its corner pixels, as ONNX's linear Resize with align_corners
-void resize_linear(const float* input, int height, int width, float* output, int out_height, int out_width);
 
 }  // namespace etvr

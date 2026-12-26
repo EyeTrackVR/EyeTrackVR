@@ -15,10 +15,12 @@
 #include "core/log.hpp"
 #include "core/ui_thread.hpp"
 #include "doctest.h"
+#include "pipeline/fake_cameras.hpp"
 #include "platform/os.hpp"
 #include "platform/private_files.hpp"
 #include "ui/app.hpp"
 #include "ui/dialogs.hpp"
+#include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 
 using namespace etvr;
@@ -121,7 +123,7 @@ struct Offers {
     bool asks(double later = vrcft_app::kCheckIntervalS, bool tracking_page = true, bool visible = true, bool paused = false) {
         now += later;
         offers.tick(tracking_page, visible, paused);
-        sleep_s(0.05);  // the worker's look at the processes
+        offers.wait_for_check();
         frames();
         return dialogs::active();
     }
@@ -255,7 +257,8 @@ struct Running {
     Shot shot;
     std::unique_ptr<App> app;
 
-    explicit Running(const std::function<void(Config&)>& change = {}, bool hidden = false, const test::ShotOptions& look = {})
+    explicit Running(const std::function<void(Config&)>& change = {}, bool hidden = false, const test::ShotOptions& look = {},
+                     pipeline_test::FakeCameras* cameras = nullptr)
         : shot(look) {
         ui_thread::drain();
         dialogs::clear();
@@ -272,6 +275,7 @@ struct Running {
             if (change) change(c);
         });
         AppOptions options;
+        if (cameras) options.tracking.eye.camera = cameras->deps();
         options.window.hidden = hidden;
         options.tracking.searches = {.uvc = [] { return std::vector<UvcCamera>{}; },
                                      .network = [] { return std::vector<std::string>{}; },
@@ -322,7 +326,7 @@ struct Running {
     }
 };
 
-constexpr const char* kPages[] = {"tracking", "settings", "algo", "vrcft", "settings_advanced", "algo_advanced", "wizard", "data", "bug"};
+constexpr const char* kPages[] = {"tracking", "settings", "algo", "settings_advanced", "wizard", "data", "bug"};
 // Refuses the connection at once
 constexpr const char* kNoCamera = "http://127.0.0.1:9/";
 
@@ -375,6 +379,85 @@ TEST_CASE("every page opens, in every size, look and language") {
     }
 }
 
+TEST_CASE("the preview and both footer groups fit at the minimum window size") {
+    // Long texts in the font that comes with the app: others differ in width between computers
+    Running run({}, false, {.width = 720, .height = 540, .language = "de"});
+    run.show("algo");
+    const auto preview = test::widget_rect(run.shot.ctx(), {"algo"}, "###preview");
+    const auto help = test::widget_rect(run.shot.ctx(), {}, "###report");
+    const auto settings = test::widget_rect(run.shot.ctx(), {}, "###advanced");
+    CHECK(preview.h > 0);
+    CHECK(help.h > 0);
+    CHECK(help.y == settings.y);
+    CHECK(help.x + help.w < settings.x);
+    CHECK(preview.y + preview.h < help.y);
+    i18n::init("en");
+}
+
+TEST_CASE("the opt-in face page connects, crops and turns its own camera") {
+    {
+        Running defaults;
+        defaults.frames();
+        CHECK(test::widget_rect(defaults.shot.ctx(), {}, "###face").w == 0);
+    }
+    pipeline_test::FakeCameras cameras;
+    Running run([](Config& c) {
+        c.face_camera = config_from_json({{"settings", {{"gui_face_tracking", true}}}}).face_camera;
+        c.settings.gui_osc_vrcft_v2 = true;
+    }, false, {.width = 720, .height = 540, .language = "de"}, &cameras);
+    run.show("face");
+    auto* ctx = run.shot.ctx();
+    const auto rect = [&](const char* id) { return test::widget_rect(ctx, {"face"}, id); };
+    const auto click = [&](cui_rect at) {
+        REQUIRE(at.w > 0);
+        run.shot.move_to(at);
+        run.frames(1);
+        run.shot.press();
+        run.frames(1);
+        run.shot.release();
+        run.frames(2);
+    };
+    CHECK(test::widget_rect(ctx, {}, "###face").w > 0);
+    CHECK(cameras.opened().empty());
+    run.shot.keep("face-empty");
+    click(test::widget_rect(ctx, {"face", "source"}, "box"));
+    run.shot.type("2");
+    run.frames(2);
+    click(rect("###connect"));
+    REQUIRE(run.until([&] { return rect("crop").w > 0; }));
+    CHECK(cameras.opened() == std::vector<std::string>{"2"});
+    const auto area = rect("crop");
+    run.shot.move(area.x + area.w / 4, area.y + area.h / 4);
+    run.frames(1);
+    run.shot.press();
+    run.frames(1);
+    run.shot.move(area.x + area.w * 0.75f, area.y + area.h * 0.75f);
+    run.frames(1);
+    run.shot.release();
+    run.frames(2);
+    click(rect("turn right"));
+    click(rect("flip h"));
+    run.shot.move(10, 10);
+    run.frames(15);
+    run.shot.keep("face-crop");
+    ConfigStore saved(run.folder.path());
+    saved.load();
+    const auto config = saved.get();
+    REQUIRE(config->face_camera);
+    CHECK(config->face_camera->capture_source == CaptureSource{2});
+    CHECK(config->face_camera->rotation_angle == 270);
+    CHECK(config->face_camera->next_flip_h);
+    REQUIRE(config->face_camera->next_crop);
+    CHECK(config->face_camera->next_crop->at(2) == doctest::Approx(0.5));
+    CHECK_FALSE(config->settings.gui_next_crop_enabled);
+    CHECK_FALSE(has_source(config->right_eye.capture_source));
+    CHECK_FALSE(has_source(config->left_eye.capture_source));
+    run.show("tracking");
+    CHECK(run.until([&] { return cameras.open_now == 0; }));
+    run.check_no_errors();
+    i18n::init("en");
+}
+
 TEST_CASE("changing the page connects the cameras typed in") {
     Running run;
     run.frames();
@@ -388,12 +471,28 @@ TEST_CASE("changing the page connects the cameras typed in") {
     CHECK_FALSE(run.app->tracking().any_started());
 }
 
-TEST_CASE("the VRCFT page closes with its output") {
+TEST_CASE("both tabs open the same advanced page and Back returns to the caller") {
     Running run([](Config& c) { c.settings.gui_osc_vrcft_v2 = true; });
-    run.show("vrcft");
-    run.config.edit([](Config& c) { c.settings.gui_osc_vrcft_v2 = false; });
-    run.frames();
-    CHECK(run.app->shell().current() == "settings");
+    const auto press = [&](cui_rect rect) {
+        REQUIRE(rect.w > 0);
+        run.shot.move_to(rect);
+        run.frames(1);
+        run.shot.press();
+        run.frames(1);
+        run.shot.release();
+        run.frames();
+    };
+    for (const char* tab : {"algo", "settings"}) {
+        run.show(tab);
+        CHECK(test::widget_rect(run.shot.ctx(), {}, "###vrcft").w == 0);
+        press(test::widget_rect(run.shot.ctx(), {}, "###advanced"));
+        CHECK(run.app->shell().current() == "settings_advanced");
+        CHECK(test::widget_rect(run.shot.ctx(), {"settings_advanced"}, "tracking group").w > 0);
+        CHECK(test::widget_rect(run.shot.ctx(), {"settings_advanced"}, "###accept").w == 0);
+        press(test::widget_rect(run.shot.ctx(), {"settings_advanced"}, "###back"));
+        CHECK(run.app->shell().current() == tab);
+    }
+    run.check_no_errors();
 }
 
 TEST_CASE("started in the background, the cameras wait for the window") {

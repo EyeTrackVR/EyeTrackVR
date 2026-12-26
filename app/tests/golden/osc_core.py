@@ -125,8 +125,8 @@ def output_cases():
         cases.append(run(f"{mode} two eyes", settings, both, two, i))
         cases.append(
             run(
-                f"{mode} two eyes, falloff, inverted",
-                {**settings, **limits, "gui_outer_side_falloff": True, "osc_invert_eye_close": True},
+                f"{mode} two eyes, inverted",
+                {**settings, **limits, "osc_invert_eye_close": True},
                 both, two, 10 + i, to_module=True, bias=(quest3, False),
             )
         )  # fmt: skip

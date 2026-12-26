@@ -7,20 +7,6 @@
 
 namespace etvr {
 
-cv::Mat safe_crop(const cv::Mat& img, int x, int y, int x2, int y2, bool keep_size) {
-    const int left = std::max(0, x);
-    const int top = std::max(0, y);
-    const int right = std::min(img.cols, x2);
-    const int bottom = std::min(img.rows, y2);
-    if (left >= right || top >= bottom) return {};
-    const cv::Mat inside = img(cv::Rect(left, top, right - left, bottom - top));
-    const cv::Size requested(x2 - x, y2 - y);
-    if (!keep_size || inside.size() == requested) return inside.clone();
-    cv::Mat stretched;
-    cv::resize(inside, stretched, requested);
-    return stretched;
-}
-
 cv::Mat crop_frame(const cv::Mat& frame, const std::optional<std::array<double, 4>>& crop) {
     if (!crop || frame.empty()) return frame;
     const auto [x, y, w, h] = *crop;

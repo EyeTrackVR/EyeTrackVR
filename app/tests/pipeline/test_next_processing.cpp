@@ -249,9 +249,12 @@ TEST_CASE("one recenter request centres both eyes once") {
     check_gaze(eyes.right.look(0.2), 0.0);
     // Looking away later is a gaze, not a new centre; foveation has the same centre
     check_gaze(eyes.left.look(0.5, 0.1), 0.3, 0.1);
+    eyes.right.next.start_trace();
     check_gaze(eyes.right.look(0.5, 0.1), 0.3, 0.1);
     check_gaze({eyes.right.last.dfr_x, eyes.right.last.dfr_y}, 0.3, 0.1);
-    CHECK(eyes.right.last.raw_x == doctest::Approx(0.5));
+    const auto trace = eyes.right.next.stop_trace();
+    REQUIRE(trace.size() == 1);
+    CHECK(trace.front().sample.x == doctest::Approx(0.5));
 }
 
 TEST_CASE("the first eye that is done waits for the other, and both take one centre") {
@@ -479,13 +482,4 @@ TEST_CASE("a hybrid model is the only one loaded, and a Quest has its own way in
     rig.set_camera(EyeId::Left, {{"capture_source", "clip.mp4"}});
     CHECK(infer());
     CHECK((local->runs == 2 && far->runs == 1));
-}
-
-TEST_CASE("an eyelid that fails leaves the pupil tracker's frame alone") {
-    Rig rig;
-    rig.own->answer = []() -> std::vector<float> { throw std::runtime_error("device lost"); };
-    NextProcessing next(EyeId::Left, rig.store, rig.models(), rig.clock());
-    CHECK_FALSE(next.lid(kPicture, rig.now, *rig.store.get()));
-    rig.own->answer = [] { return std::vector<float>{0.5f, 0.8f, 0, 0, 0}; };
-    CHECK(next.lid(kPicture, rig.now, *rig.store.get()));
 }

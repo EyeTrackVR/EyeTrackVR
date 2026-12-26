@@ -174,7 +174,7 @@ Check check_xr_apps(const Probes& p, bool gaze_ready, bool driver_ok) {
     check.detail = joined(rows, "\n");
     if (check.status == Result::Warn) {
         check.hint =
-            "Keep EyeTrackVR tracking with \"Foveated rendering support\" on, then restart the game: OpenXR games and Quad-Views-Foveated "
+            "Keep EyeTrackVR tracking with \"Share gaze with games\" on, then restart the game: OpenXR games and Quad-Views-Foveated "
             "check for eye tracking once, when they start.";
     }
     return check;
@@ -203,13 +203,13 @@ Json part_of(const Json& data, const char* key, Json::value_t type) {
 }  // namespace
 
 Check check_setting(const Settings& settings) {
-    if (settings.gui_foveation_gaze) return {"setting", "Setting", Result::Pass, "\"Foveated rendering support\" is on", "", ""};
+    if (settings.gui_foveation_gaze) return {"setting", "Setting", Result::Pass, "\"Share gaze with games\" is on", "", ""};
     return {"setting",
             "Setting",
             Result::Fail,
-            "\"Foveated rendering support\" is off, so EyeTrackVR publishes no gaze for VR",
+            "\"Share gaze with games\" is off, so EyeTrackVR publishes no gaze for VR",
             "",
-            "Turn on \"Foveated rendering support\" in EyeTrackVR's settings. That also registers the SteamVR driver and the OpenXR layer. "
+            "Turn on \"Share gaze with games\" in EyeTrackVR's settings. That also registers the SteamVR driver and the OpenXR layer. "
             "Then restart SteamVR (it loads drivers only at startup) and run this check again while EyeTrackVR is tracking."};
 }
 
@@ -319,7 +319,7 @@ Check check_driver(const Probes& probes, const std::string& openxr_only) {
             s.registered->empty() ? "not listed" : "another install's copy is registered: " + joined(*s.registered, ", ");
         check.message = fmt::format("not registered with SteamVR ({} in {})", where, native_text(*s.paths_file));
         check.hint =
-            "EyeTrackVR registers its driver while \"Foveated rendering support\" is on: turn the setting off and on again (or restart "
+            "EyeTrackVR registers its driver while \"Share gaze with games\" is on: turn the setting off and on again (or restart "
             "EyeTrackVR), then restart SteamVR.";
         return check;
     }
@@ -363,7 +363,7 @@ Check check_layer(const Probes& probes, const std::string& openxr_only) {
     }
     check.message = "not installed for this install";
     if (!s.entries.empty()) check.message += " (registered elsewhere: " + joined(s.entries, ", ") + ")";
-    check.hint = "Turn \"Foveated rendering support\" off and on again, or restart EyeTrackVR. " + only;
+    check.hint = "Turn \"Share gaze with games\" off and on again, or restart EyeTrackVR. " + only;
     return check;
 }
 

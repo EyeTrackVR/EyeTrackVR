@@ -55,7 +55,6 @@ struct CameraConfig {
     bool next_flip_h = false;                                   // mirror the picture for NEXT, after the rotation
     std::optional<std::array<double, 4>> next_crop;             // used only while gui_next_crop_enabled is on
     bool next_flip_v = false;
-    int focal_length = 30;
     CaptureSource capture_source;
     std::optional<std::vector<double>> calib_axes;
     std::optional<std::vector<std::vector<double>>> calib_evecs;
@@ -63,7 +62,6 @@ struct CameraConfig {
     std::optional<double> calib_XOFF;
     std::optional<double> calib_YOFF;
     std::vector<std::vector<std::optional<double>>> calibration_points;
-    std::vector<std::vector<std::optional<double>>> calibration_points_3d;
     bool next_classic_calibration_active = false;
     double leap_calibration_percentile_90 = 0;
     double leap_calibration_percentile_2 = 0;
@@ -83,9 +81,6 @@ struct Settings {
     bool gui_flip_x_axis_left = false;
     bool gui_flip_x_axis_right = false;
     bool gui_flip_y_axis = false;
-    bool gui_RANSAC3D = false;
-    bool gui_AHRAC = false;
-    bool gui_DADDY = false;
     bool gui_LEAP = false;
     // NEXT end-to-end model
     bool gui_NEXT = true;
@@ -134,14 +129,7 @@ struct Settings {
     std::string gui_osc_recenter_address = "/avatar/parameters/etvr_recenter";
     std::string gui_osc_recalibrate_address = "/avatar/parameters/etvr_recalibrate";
     bool gui_recenter_eyes = false;
-    bool gui_3d_calibration = false;
-    bool grab_3d_point = false;
     int tracker_single_eye = 0;
-    int gui_AHRACP = 1;
-    int gui_DADDYP = 5;
-    int gui_RANSAC3DP = 6;
-    int gui_LEAPP = 8;
-    int gui_thresh_add = 11;
     bool gui_update_check = true;
     // Also offer pre-release (beta) versions
     bool gui_update_beta = false;
@@ -150,7 +138,6 @@ struct Settings {
     bool gui_ROSC = true;
     // Receive on any free port and let VRChat find it via OSCQuery (mDNS) instead of gui_osc_receiver_port
     bool gui_osc_oscquery = true;
-    int ibo_average_output_samples = 0;
     double leap_lid_close_threshold = kDefaultLidCloseThreshold;
     double leap_lid_widen_threshold = kDefaultLidWidenThreshold;
     double leap_lid_close_threshold_left = kDefaultLidCloseThreshold;
@@ -167,14 +154,6 @@ struct Settings {
     std::string osc_eyes_y_address = "/avatar/parameters/EyesY";
     std::string osc_eyes_pupil_dilation_address = "/avatar/parameters/EyesDilation";
     bool osc_invert_eye_close = false;
-    // gui_disable_gui (the GUI OFF button) is gone; old configs may still carry the key and pydantic ignores it
-    bool gui_right_eye_dominant = false;
-    bool gui_left_eye_dominant = false;
-    // Off by default: velocity-based falloff mirrors the cleaner eye when the two tracked positions diverge
-    bool gui_outer_side_falloff = false;
-    double gui_eye_dominant_diff_thresh = 0.3;
-    // Eyelid openness from the NEXT model while DADDY, AHRAC or RANSAC 3D tracks the gaze
-    bool gui_NEXT_lid = false;
     bool gui_osc_vrcft_v1 = false;
     bool gui_osc_vrcft_v2 = false;
     bool gui_vrc_native = false;
@@ -191,7 +170,6 @@ struct Settings {
     bool gui_dfr_auto_enable = false;
     // EyeTrackVR's panel in the SteamVR dashboard
     bool gui_vr_dashboard = true;
-    bool gui_pupil_dilation = false;
     int gui_VRCFTModulePort = 8889;
     std::string gui_VRCFTModuleIPAddress = "127.0.0.1";
     // Gaze limits (degrees): the eye rotation that output gaze +-1 stands for
@@ -201,17 +179,6 @@ struct Settings {
     bool gui_ShouldEmulateEyeWiden = false;
     bool gui_ShouldEmulateEyeSquint = false;
     bool gui_ShouldEmulateEyebrows = false;
-    double gui_WidenThresholdV1_min = 0.60;
-    double gui_WidenThresholdV1_max = 1;
-    double gui_WidenThresholdV2_min = 0.60;
-    double gui_WidenThresholdV2_max = 1.05;
-    double gui_SqueezeThresholdV1_min = 0.07;
-    double gui_SqueezeThresholdV1_max = 0.5;
-    double gui_SqueezeThresholdV2_min = 0.07;
-    double gui_SqueezeThresholdV2_max = -1;
-    double gui_EyebrowThresholdRising = 0.8;
-    double gui_EyebrowThresholdLowering = 0.15;
-    double gui_OutputMultiplier = 1;
     bool gui_use_module = false;
     // Offer to send through VRCFaceTracking when it runs next to the pyVRCFT output; No turns it off
     bool gui_vrcft_offer = true;
@@ -220,7 +187,8 @@ struct Settings {
     int gui_babble_port = 8888;
     // Offer that when the Babble app runs without VRCFaceTracking; No turns it off
     bool gui_babble_offer = true;
-    bool gui_use_gpu = true;  // simple checkbox vs drop down with cuda, openvino etc
+    bool gui_use_gpu = true;  // for tracking; off: the CPU, whatever the next one says
+    std::string gui_tracking_device = "auto";  // see trackers/tracking_device.hpp. The Python app does not know it
     // Draw the window on the GPU, applied at startup. The Python app does not know it. Off on macOS, where it takes 270 MB
     // more memory and saves no CPU time
 #ifdef __APPLE__
@@ -242,9 +210,11 @@ struct Settings {
     std::string gui_language = "en";
     // Light theme instead of the default dark one (ui_theme); applied at startup
     bool gui_light_mode = false;
-    // True once the user has accepted the notice shown on first opening an Advanced settings page
-    bool gui_advanced_acknowledged = false;
 };
+
+// Older settings can have several trackers on, or none. NEXT wins either way.
+inline bool next_selected(const Settings& settings) { return settings.gui_NEXT || settings.gui_NEXT_BSB || !settings.gui_LEAP; }
+inline std::string_view tracker_name(const Settings& settings) { return next_selected(settings) ? "NEXT" : "LEAP"; }
 
 struct Config {
     int version = kConfigVersion;
@@ -253,9 +223,16 @@ struct Config {
     CameraConfig bsb2e;
     Settings settings;
     EyeId eye_display_id = EyeId::Right;
+    // Present only with settings.gui_face_tracking at startup. Snapshots share it until an edit.
+    std::shared_ptr<const CameraConfig> face_camera;
+    // Extra fields in the shared file stay out of the UI and OSC settings.
+    JsonObject extra_fields;
 
     CameraConfig& eye(EyeId id) { return id == EyeId::Left ? left_eye : right_eye; }
     const CameraConfig& eye(EyeId id) const { return id == EyeId::Left ? left_eye : right_eye; }
+    // No eye means the face camera.
+    const CameraConfig& camera(std::optional<EyeId> id) const;
+    void edit_camera(std::optional<EyeId> id, const std::function<void(CameraConfig&)>& change);
 };
 
 using ConfigPtr = std::shared_ptr<const Config>;

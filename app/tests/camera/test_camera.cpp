@@ -122,6 +122,7 @@ struct Rig {
             return event.is_set();
         };
         deps.new_capture = [this] { return std::make_unique<FakeCapture>(system); };
+        deps.probe_http = {};
         deps.open_mjpeg = [](const std::string&, const Event&) { return OpenedMjpeg{nullptr, "no answer (timed out)"}; };
         deps.list_ports = [] { return std::vector<serial::PortInfo>(); };
         deps.open_port = [](const std::string&, const serial::PortOptions&) -> std::unique_ptr<serial::Port> {

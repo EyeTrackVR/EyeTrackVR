@@ -61,7 +61,7 @@ TEST_CASE("the part for the Neural Engine gives the same on the CPU") {
         CAPTURE(path);
         const auto backbone = [&](bool prepared) {
             onnx::Model model = split_next_model(onnx::Model::read(paths::resource(path))).backbone;
-            if (prepared) prepare_for_core_ml(model, OnnxOptions{}.exact_from);
+            if (prepared) prepare_for_core_ml(model);
             const auto left = [&](const char* op) {
                 return std::count_if(model.nodes.begin(), model.nodes.end(), [&](const onnx::Node& node) { return node.op == op; });
             };

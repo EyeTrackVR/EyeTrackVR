@@ -234,7 +234,7 @@ public:
         body_ = has_body ? &request_.body : nullptr;
         for (int redirects = 0;; redirects++) {
             begin(address.text(), url);
-            advance([this] { return redirect_ || (stream_ && headers_done_); }, request_.cancel);
+            advance([this] { return redirect_ || (stream_ && headers_done_); });
             if (!redirect_) return;
             if (redirects == kMaxRedirects) throw Error(ErrorKind::Other, "too many redirects");
             end();
@@ -253,10 +253,24 @@ public:
         }
     }
 
-    // Stream: the next bytes, "" at the end
-    std::string read() {
-        if (data.empty() && !finished_) advance([this] { return !data.empty(); }, request_.cancel);
-        return std::exchange(data, {});
+    bool read_into(std::string& buffer, double deadline) {
+        if (request_.cancel && request_.cancel->is_set()) throw_cancelled();
+        if (!data.empty()) {  // arrived with the headers
+            buffer += data;
+            data.clear();
+            return true;
+        }
+        if (finished_) return false;
+        const size_t before = buffer.size();
+        buffer.swap(data);  // have curl append directly to the caller's buffer
+        try {
+            advance([&] { return data.size() != before; }, deadline);
+        } catch (...) {
+            buffer.swap(data);
+            throw;
+        }
+        buffer.swap(data);
+        return buffer.size() != before;
     }
 
     int status = 0;
@@ -350,7 +364,8 @@ private:
     }
 
     // Moves the transfer on until done() or its end
-    template <class Done> void advance(const Done& done, const Event* cancel) {
+    template <class Done> void advance(const Done& done, double deadline = 0) {
+        const Event* cancel = request_.cancel;
         const Event::Watch cancelled(cancel, [this] { curl_multi_wakeup(session_->multi); });
         last_activity_ = now_s();
         while (true) {
@@ -361,7 +376,9 @@ private:
             if (done()) return;
             if (!running) return finish();
             if (cancel && cancel->is_set()) throw_cancelled();
-            const double left = last_activity_ + (connected_ ? request_.read_timeout_s : request_.connect_timeout_s) - now_s();
+            double until = last_activity_ + (connected_ ? request_.read_timeout_s : request_.connect_timeout_s);
+            if (deadline > 0) until = std::min(until, deadline);
+            const double left = until - now_s();
             if (left <= 0) throw_timeout();
             const double wait_ms = std::min(left * 1000 + 1, 1000.0);
             curl_multi_poll(session_->multi, nullptr, 0, static_cast<int>(wait_ms), nullptr);
@@ -489,7 +506,7 @@ public:
         const std::string* value = find_header(transfer_.headers, name);
         return value ? *value : std::string();
     }
-    std::string read() override { return transfer_.read(); }
+    bool read_into(std::string& buffer, double deadline) override { return transfer_.read_into(buffer, deadline); }
 
 private:
     Request request_;

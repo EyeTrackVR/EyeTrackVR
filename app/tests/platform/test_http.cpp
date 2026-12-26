@@ -406,6 +406,15 @@ TEST_CASE("a stream hands over bytes as they come") {
         CHECK(got == "onetwo");
         CHECK_THROWS_AS(stream->read(), http::Error);
     }
+    {
+        const auto stream = client.open(request(server.url("/hang")));
+        std::string got = "prefix";
+        while (got.size() < 12) REQUIRE(stream->read_into(got));
+        const double start = now_s();
+        CHECK_THROWS_AS(stream->read_into(got, start + 0.05), http::Error);
+        CHECK(now_s() - start < 0.5);
+        CHECK(got == "prefixonetwo");
+    }
     client.open(request(server.url("/endless")))->read();
     for (int i = 0; i < 200 && !server.dropped; i++) sleep_s(0.01);
     CHECK(server.dropped == 1);

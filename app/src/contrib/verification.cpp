@@ -65,7 +65,7 @@ void prepare_engine(const EngineInstaller& install, const Event& cancel, const P
         if (error.kind == http::ErrorKind::Cancelled) throw Paused(tr("contributions_service.verification_cancelled"));
         logger.warning("Verification browser: {}", error.what());
         throw Error(tr("dfr.setup_download_failed"));
-    } catch (const webview::BadEngine& error) {
+    } catch (const pinned::BadDownload& error) {
         logger.warning("Verification browser: {}", error.what());
         throw Error(tr("dfr.setup_bad_download"));
     }
@@ -77,7 +77,7 @@ void prepare_engine(const EngineInstaller& install, const Event& cancel, const P
 bool install_verification_engine(const Event& cancel, const std::function<void(uint64_t done, uint64_t total)>& progress) {
     const auto release = webview::engine_release(os::machine());
     if (!os::kIsLinux || !release) return false;
-    webview::install_engine(*release, webview::engine_home(), cancel, progress);
+    pinned::install(*release, webview::engine_home(), cancel, progress);
     return true;
 }
 

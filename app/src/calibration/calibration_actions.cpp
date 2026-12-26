@@ -4,14 +4,11 @@
 
 #include "calibration/next_refine_overlay.hpp"
 #include "core/calibration_state.hpp"
-#include "core/log.hpp"
 #include "core/ui_thread.hpp"
 #include "pipeline/next_processing.hpp"
 
 namespace etvr {
 namespace {
-
-const log::Logger logger("calibration_actions");
 
 bool smartcal_runs() { return calibration_state::overlay_run() == calibration_state::OverlayRun::Smartcal; }
 
@@ -39,15 +36,10 @@ struct CalibrationActions::Impl {
 
     void recalibrate_from_osc() {
         const ConfigPtr config = store.get();
-        if (config->settings.gui_use_overlay_cal) {
+        if (next_selected(config->settings) || config->settings.gui_use_overlay_cal)
             start_overlay_run(false);
-        } else if (next_selected(config->settings)) {
-            logger.warning(
-                "OSC recalibrate ignored: NEXT Smart Calib requires the SteamVR overlay. Enable 'Use SteamVR Overlay for "
-                "Calibration' in General Settings, or switch to another tracker for the classic on-screen calibration.");
-        } else {
+        else
             tracking.start_calibration();
-        }
     }
 };
 
@@ -61,13 +53,8 @@ void CalibrationActions::toggle_calibration() {
         return;
     }
     const ConfigPtr config = impl_->store.get();
-    if (config->settings.gui_use_overlay_cal) {
+    if (next_selected(config->settings) || config->settings.gui_use_overlay_cal) {
         impl_->start_overlay_run(true);
-    } else if (next_selected(config->settings)) {
-        logger.warning(
-            "NEXT Smart Calib requires the SteamVR overlay. Enable 'Use SteamVR Overlay for Calibration' in General Settings, or "
-            "switch to another tracker for the classic on-screen calibration.");
-        calibration_state::notify_user("status.next_needs_overlay");
     } else if (impl_->tracking.calibration_running()) {
         impl_->tracking.stop_calibration();
     } else {

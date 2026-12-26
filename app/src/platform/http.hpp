@@ -79,8 +79,13 @@ public:
     virtual ~Stream() = default;
     virtual int status() const = 0;
     virtual std::string header(std::string_view name) const = 0;
-    // Blocks for the next bytes, as many as have arrived; "" at the end. Throws Error, Timeout after read_timeout_s
-    virtual std::string read() = 0;
+    // Append what arrives next. False at EOF. Timeout after read_timeout_s or at deadline (now_s, 0 for none).
+    virtual bool read_into(std::string& buffer, double deadline = 0) = 0;
+    std::string read() {
+        std::string data;
+        read_into(data);
+        return data;
+    }
 };
 
 class Client {

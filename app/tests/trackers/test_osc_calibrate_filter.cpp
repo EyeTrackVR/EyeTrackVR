@@ -5,7 +5,7 @@
 
 #include "core/calibration_state.hpp"
 #include "core/log.hpp"
-#include "golden_images.hpp"
+#include "doctest.h"
 #include "platform/private_files.hpp"
 #include "platform/sound.hpp"
 #include "support.hpp"
@@ -19,7 +19,6 @@ namespace {
 struct Eyes {
     private_files::TempDir dir{"etvr-trackers-"};
     ConfigStore store{dir.path()};
-    EyeFalloff pair;
     double now = 10;
     int chimes = 0;
     int dots = 0;
@@ -34,6 +33,7 @@ struct Eyes {
         store.edit([&](Config& c) {
             c.settings.gui_min_cutoff = "1e12";
             c.settings.gui_NEXT = false;
+            c.settings.gui_LEAP = true;
             c.settings.gui_use_overlay_cal = false;
             c.eye_display_id = EyeId::Left;
             for (CameraConfig* camera : {&c.left_eye, &c.right_eye}) {
@@ -44,14 +44,14 @@ struct Eyes {
             }
         });
         const auto clock = [this] { return now; };
-        left = std::make_unique<ClassicCalibration>(EyeId::Left, store, [this] { ++dots; }, pair, clock);
-        right = std::make_unique<ClassicCalibration>(EyeId::Right, store, [this] { ++dots; }, pair, clock);
+        left = std::make_unique<ClassicCalibration>(EyeId::Left, store, [this] { ++dots; }, clock);
+        right = std::make_unique<ClassicCalibration>(EyeId::Right, store, [this] { ++dots; }, clock);
     }
     ~Eyes() { set_sound_hook({}); }
 
     ClassicGaze frame(ClassicCalibration& eye, std::optional<cv::Point2d> pupil) {
         now += 0.01;
-        return eye.update(*store.get(), pupil, 0.8);
+        return eye.update(*store.get(), pupil);
     }
     ClassicGaze frame(std::optional<cv::Point2d> pupil) { return frame(*left, pupil); }
     CameraConfig camera() const { return store.get()->left_eye; }
@@ -69,10 +69,15 @@ void check_gaze(const ClassicGaze& gaze, double x, double y) {
 
 }  // namespace
 
-TEST_CASE("both eyes give Python's output through a run, a recenter and every falloff mode") {
+TEST_CASE("both eyes give Python's output through a run, a recenter and divergent gaze with legacy drift settings") {
     const auto golden = golden_json("trackers/classic.json");
     Eyes eyes(false);
     eyes.now = golden["start"];
+    eyes.store.edit([](Config& c) {
+        c = config_from_json({{"settings", {{"gui_LEAP", true}, {"gui_outer_side_falloff", true},
+                                             {"gui_left_eye_dominant", true}, {"gui_right_eye_dominant", true},
+                                             {"gui_eye_dominant_diff_thresh", 0.01}, {"gui_use_overlay_cal", false}}}});
+    });
     eyes.store.edit([](Config& c) {
         c.settings.gui_min_cutoff = " 0.5 ";
         c.settings.gui_speed_coefficient = "0.9";
@@ -86,8 +91,8 @@ TEST_CASE("both eyes give Python's output through a run, a recenter and every fa
     });
     // Their filters start on the test's clock
     const auto clock = [&] { return eyes.now; };
-    ClassicCalibration right(EyeId::Right, eyes.store, {}, eyes.pair, clock);
-    ClassicCalibration left(EyeId::Left, eyes.store, {}, eyes.pair, clock);
+    ClassicCalibration right(EyeId::Right, eyes.store, {}, clock);
+    ClassicCalibration left(EyeId::Left, eyes.store, {}, clock);
 
     const auto& rows = golden["rows"];
     for (size_t row = 0; row < rows.size(); ++row) {
@@ -97,26 +102,16 @@ TEST_CASE("both eyes give Python's output through a run, a recenter and every fa
             eyes.now += 1 / 100.0;
             if (i == 20) right.start_run(), left.start_run();
             if (i == 300) eyes.request_recenter();
-            if (i == 400 || i == 1000 || i == 1200 || i == 1350) {
-                eyes.store.edit([i](Config& c) {
-                    c.settings.gui_outer_side_falloff = i == 400;
-                    c.settings.gui_left_eye_dominant = i == 1000;
-                    c.settings.gui_right_eye_dominant = i == 1200;
-                    c.settings.gui_flip_y_axis = i == 1350;
-                });
-            }
+            if (i == 1350) eyes.store.edit([](Config& c) { c.settings.gui_flip_y_axis = true; });
         }
         const auto& r = rows[row];
         ClassicCalibration& eye = row % 2 == 0 ? right : left;
-        const ClassicGaze gaze = eye.update(*eyes.store.get(), cv::Point2d(r[0], r[1]), r[2]);
-        REQUIRE(std::abs(gaze.x - r[3].get<double>()) < 1e-7);
-        REQUIRE(std::abs(gaze.y - r[4].get<double>()) < 1e-7);
-        REQUIRE(std::abs(gaze.velocity - r[5].get<double>()) < 1e-6);
+        const ClassicGaze gaze = eye.update(*eyes.store.get(), cv::Point2d(r[0], r[1]));
+        REQUIRE(std::abs(gaze.x - r[2].get<double>()) < 1e-7);
+        REQUIRE(std::abs(gaze.y - r[3].get<double>()) < 1e-7);
         REQUIRE(gaze.dfr);
-        REQUIRE(std::abs(gaze.dfr->x - r[6].get<double>()) < 1e-7);
-        REQUIRE(std::abs(gaze.dfr->y - r[7].get<double>()) < 1e-7);
-        const auto latch = eyes.pair.latched_eye();
-        REQUIRE((latch ? static_cast<int>(*latch) : -1) == (r[8].is_null() ? -1 : r[8].get<int>()));
+        REQUIRE(std::abs(gaze.dfr->x - r[4].get<double>()) < 1e-7);
+        REQUIRE(std::abs(gaze.dfr->y - r[5].get<double>()) < 1e-7);
     }
     const auto config = eyes.store.get();
     for (const EyeId eye : {EyeId::Right, EyeId::Left}) {
@@ -284,7 +279,7 @@ TEST_CASE("an eye that finished keeps its centre while it waits for the other") 
     CHECK(eyes.store.get()->right_eye.calib_XOFF == 91);
     CHECK(eyes.chimes == 1);
     // A snapshot from before the other eye closed the request does not start it over
-    eyes.left->update(*old, cv::Point2d(140, 100), 0.8);
+    eyes.left->update(*old, cv::Point2d(140, 100));
     CHECK(eyes.camera().calib_XOFF == 112);
 }
 

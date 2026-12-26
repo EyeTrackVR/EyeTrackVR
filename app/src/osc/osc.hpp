@@ -75,6 +75,8 @@ public:
     // Where VRChat OSC goes: the address setting, or the streaming PC for "auto"
     std::string target_address();
     BabbleState babble_state() const;
+    // A configured Babble input owns the mouth, even while it waits for packets.
+    void output_camera_face(const FaceShapes& shapes, bool active);
     // Port VRChat's messages arrive on; nullopt when receiving is off or no port could be bound
     std::optional<int> receiver_port() const;
 

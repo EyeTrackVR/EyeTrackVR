@@ -103,6 +103,9 @@ build_opencv() {  # the version of the Python app's wheel
         -DWITH_OPENCL=OFF -DWITH_LAPACK=OFF -DWITH_EIGEN=OFF -DWITH_IPP=OFF -DWITH_KLEIDICV=OFF -DWITH_ITT=OFF -DWITH_ADE=OFF \
         -DWITH_PROTOBUF=OFF -DWITH_FLATBUFFERS=OFF -DWITH_VA=OFF -DWITH_VA_INTEL=OFF -DWITH_OPENEXR=OFF -DWITH_TIFF=OFF \
         -DWITH_WEBP=OFF -DWITH_AVIF=OFF -DWITH_JASPER=OFF -DWITH_OPENJPEG=OFF -DWITH_IMGCODEC_HDR=OFF
+    mkdir -p "$PREFIX/include/opencv4/etvr-jpeg"
+    cp "$WORK/opencv/3rdparty/libjpeg-turbo/src/"{jpeglib,jmorecfg,jerror}.h \
+        "$WORK/opencv-build/3rdparty/libjpeg-turbo/jconfig.h" "$PREFIX/include/opencv4/etvr-jpeg/"
     notice opencv "$WORK/opencv/LICENSE"
     cp "$PREFIX"/share/licenses/opencv4/* "$PREFIX/licenses/opencv/"  # what it links in: libjpeg-turbo, libpng, zlib
 }

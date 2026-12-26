@@ -1,4 +1,4 @@
-// Generated once from config.py: every saved field, in file order
+// Fields used by the C++ app, in settings file order
 #define ETVR_CAMERA_FIELDS(X) \
     X(gui_rotation_ui_padding) \
     X(rotation_angle) \
@@ -10,7 +10,6 @@
     X(next_flip_h) \
     X(next_crop) \
     X(next_flip_v) \
-    X(focal_length) \
     X(capture_source) \
     X(calib_axes) \
     X(calib_evecs) \
@@ -18,7 +17,6 @@
     X(calib_XOFF) \
     X(calib_YOFF) \
     X(calibration_points) \
-    X(calibration_points_3d) \
     X(next_classic_calibration_active) \
     X(leap_calibration_percentile_90) \
     X(leap_calibration_percentile_2) \
@@ -37,9 +35,6 @@
     X(gui_flip_x_axis_left) \
     X(gui_flip_x_axis_right) \
     X(gui_flip_y_axis) \
-    X(gui_RANSAC3D) \
-    X(gui_AHRAC) \
-    X(gui_DADDY) \
     X(gui_LEAP) \
     X(gui_NEXT) \
     X(gui_next_crop_enabled) \
@@ -72,20 +67,12 @@
     X(gui_osc_recenter_address) \
     X(gui_osc_recalibrate_address) \
     X(gui_recenter_eyes) \
-    X(gui_3d_calibration) \
-    X(grab_3d_point) \
     X(tracker_single_eye) \
-    X(gui_AHRACP) \
-    X(gui_DADDYP) \
-    X(gui_RANSAC3DP) \
-    X(gui_LEAPP) \
-    X(gui_thresh_add) \
     X(gui_update_check) \
     X(gui_update_beta) \
     X(gui_update_skip_version) \
     X(gui_ROSC) \
     X(gui_osc_oscquery) \
-    X(ibo_average_output_samples) \
     X(leap_lid_close_threshold) \
     X(leap_lid_widen_threshold) \
     X(leap_lid_close_threshold_left) \
@@ -102,11 +89,6 @@
     X(osc_eyes_y_address) \
     X(osc_eyes_pupil_dilation_address) \
     X(osc_invert_eye_close) \
-    X(gui_right_eye_dominant) \
-    X(gui_left_eye_dominant) \
-    X(gui_outer_side_falloff) \
-    X(gui_eye_dominant_diff_thresh) \
-    X(gui_NEXT_lid) \
     X(gui_osc_vrcft_v1) \
     X(gui_osc_vrcft_v2) \
     X(gui_vrc_native) \
@@ -117,7 +99,6 @@
     X(gui_dfr_games) \
     X(gui_dfr_auto_enable) \
     X(gui_vr_dashboard) \
-    X(gui_pupil_dilation) \
     X(gui_VRCFTModulePort) \
     X(gui_VRCFTModuleIPAddress) \
     X(gui_gaze_yaw_max_deg) \
@@ -126,23 +107,13 @@
     X(gui_ShouldEmulateEyeWiden) \
     X(gui_ShouldEmulateEyeSquint) \
     X(gui_ShouldEmulateEyebrows) \
-    X(gui_WidenThresholdV1_min) \
-    X(gui_WidenThresholdV1_max) \
-    X(gui_WidenThresholdV2_min) \
-    X(gui_WidenThresholdV2_max) \
-    X(gui_SqueezeThresholdV1_min) \
-    X(gui_SqueezeThresholdV1_max) \
-    X(gui_SqueezeThresholdV2_min) \
-    X(gui_SqueezeThresholdV2_max) \
-    X(gui_EyebrowThresholdRising) \
-    X(gui_EyebrowThresholdLowering) \
-    X(gui_OutputMultiplier) \
     X(gui_use_module) \
     X(gui_vrcft_offer) \
     X(gui_babble) \
     X(gui_babble_port) \
     X(gui_babble_offer) \
     X(gui_use_gpu) \
+    X(gui_tracking_device) \
     X(gui_gpu_drawing) \
     X(gui_openvr_autostart) \
     X(gui_background_mode) \
@@ -151,5 +122,4 @@
     X(gui_setup_mode) \
     X(gui_setup_wizard_done) \
     X(gui_language) \
-    X(gui_light_mode) \
-    X(gui_advanced_acknowledged)
+    X(gui_light_mode)

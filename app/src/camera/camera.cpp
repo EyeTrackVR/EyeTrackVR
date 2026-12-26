@@ -178,7 +178,7 @@ struct Camera::Impl {
     using Outputs = std::vector<std::shared_ptr<FrameQueue>>;
 
     ConfigStore& store;
-    const EyeId eye;
+    const std::optional<EyeId> eye;
     const std::shared_ptr<FrameQueue> output;
     const CameraDeps deps;
 
@@ -205,6 +205,7 @@ struct Camera::Impl {
     int backpressure_frames = 0;
 
     // OpenCV sources
+    std::unique_ptr<HttpOpening> http_opening;  // keeps the stream's cancellation event alive
     std::unique_ptr<cv::VideoCapture> capture;
     bool tried_before = false;
     double file_frame_at = 0.0;
@@ -212,7 +213,7 @@ struct Camera::Impl {
     double network_retry_delay = 0.0;
     int http_failures = 0;          // attempts in a row that gave no picture
     bool http_asked = false;        // before the last open
-    bool http_failed_fast = false;  // the last open
+    bool http_direct = false;       // give OpenCV the next connection
     bool http_awaiting_first = false;
 
     // USB cameras
@@ -239,17 +240,17 @@ struct Camera::Impl {
     std::optional<int32_t> quest_seq;
     std::optional<int64_t> quest_count;
 
-    Impl(ConfigStore& store, EyeId eye, std::shared_ptr<FrameQueue> output, CameraDeps deps)
+    Impl(ConfigStore& store, std::optional<EyeId> eye, std::shared_ptr<FrameQueue> output, CameraDeps deps)
         : store(store), eye(eye), output(std::move(output)), deps(std::move(deps)), current(configured()) {}
 
-    CaptureSource configured() const { return store.get()->eye(eye).capture_source; }
-    bool source_changed() const { return store.get()->eye(eye).capture_source != current; }
+    CaptureSource configured() const { return store.get()->camera(eye).capture_source; }
+    bool source_changed() const { return store.get()->camera(eye).capture_source != current; }
 
     // ---- The loop
 
     void step(const Event& cancelled) {
         const ConfigPtr config = store.get();
-        const CaptureSource& source = config->eye(eye).capture_source;
+        const CaptureSource& source = config->camera(eye).capture_source;
         if (!has_source(source)) {
             close();
             current = {};
@@ -287,7 +288,7 @@ struct Camera::Impl {
         uvc_size = {};
         uvc_rebinding = false;
         http_failures = 0;
-        http_failed_fast = false;
+        http_direct = false;
         retry_log_at = 0.0;
         network_retry_at = network_retry_delay = 0.0;
         quest_seq.reset();
@@ -580,17 +581,16 @@ struct Camera::Impl {
 
     // False when the camera is no longer wanted. Otherwise capture is open, or not when that failed
     bool open_http(const std::string& address, const Event& cancelled) {
-        // OpenCV opens one address at a time: a tracker that is off or silent must not keep the other eye waiting. Not asked again
-        // after a fast failure: a tracker with room for one client may have refused OpenCV because it was still serving the question
-        const CaptureSource other = store.get()->eye(eye == EyeId::Left ? EyeId::Right : EyeId::Left).capture_source;
-        http_asked = is_http_capture_source(other) && other != current && !http_failed_fast;
-        std::function<bool(const Event&)> answers;
-        if (http_asked) answers = [ask = deps.http_answers, address](const Event& abandoned) { return ask(address, abandoned); };
-        HttpOpening opening(std::move(capture), address, deps.now, std::move(answers));
-        while (!opening.wait_for(kOpenPollS))
+        // A one-client tracker may still have been serving the probe when OpenCV tried to connect.
+        http_asked = !http_direct && deps.probe_http;
+        auto opening = std::make_unique<HttpOpening>(std::move(capture), source_address::http_url(address), deps.now,
+                                                     http_asked ? deps.probe_http : ProbeHttp{}, cancelled);
+        while (!opening->wait_for(kOpenPollS))
             if (cancelled.is_set() || source_changed()) return false;
-        http_failed_fast = opening.failed_fast();
-        capture = opening.take();
+        if (cancelled.is_set() || source_changed()) return false;
+        http_direct = opening->failed_fast();
+        capture = opening->take();
+        http_opening = std::move(opening);
         return true;
     }
 
@@ -645,7 +645,7 @@ struct Camera::Impl {
         }
         if (is_uvc && !as_mjpg && capture->isOpened()) request_mjpg();
         if (is_http && !capture->isOpened()) {
-            const bool refused = http_asked && http_failed_fast;  // no failure yet: tried again at once, without asking
+            const bool refused = http_asked && http_direct;  // no failure yet: tried again at once, without asking
             if (refused || !try_http_fallback(cancelled)) {
                 release_capture();
                 if (!refused) delay_network_retry();
@@ -674,7 +674,7 @@ struct Camera::Impl {
             cv::Mat image = target;
             uvc_size = image.size();
             http_failures = 0;
-            http_failed_fast = false;
+            http_direct = false;
             http_awaiting_first = false;
             const bool scaled = scaling;
             scaling = image.cols > kMaxWidth;
@@ -700,6 +700,7 @@ struct Camera::Impl {
         } catch (const std::exception& e) {
             status = CameraState::Disconnected;
             if (is_http && cancelled.is_set()) return;  // that ended the read
+            if (is_http && !capture->isOpened()) http_direct = true;  // a monochrome stream switched to colour
             if (is_http)
                 logger.warning("HTTP capture source problem; reconnecting: {}", e.what());
             else
@@ -721,6 +722,7 @@ struct Camera::Impl {
             }
             capture.reset();
         }
+        http_opening.reset();
         if (uvc_claimed) deps.uvc->release(this);
         uvc_claimed = false;
     }
@@ -770,9 +772,8 @@ struct Camera::Impl {
             const CaptureSource moved = format_uvc_named_source(name, found->address);
             bool stored_moved = false;
             store.edit([&](Config& config) {
-                CaptureSource& stored = config.eye(eye).capture_source;
-                if (stored != current) return;  // the user chose another meanwhile
-                stored = moved;
+                if (config.camera(eye).capture_source != current) return;  // the user chose another meanwhile
+                config.edit_camera(eye, [&](CameraConfig& camera) { camera.capture_source = moved; });
                 stored_moved = true;
             });
             if (stored_moved) {
@@ -863,7 +864,7 @@ struct Camera::Impl {
     }
 };
 
-Camera::Camera(ConfigStore& store, EyeId eye, std::shared_ptr<FrameQueue> output, CameraDeps deps)
+Camera::Camera(ConfigStore& store, std::optional<EyeId> eye, std::shared_ptr<FrameQueue> output, CameraDeps deps)
     : impl_(std::make_unique<Impl>(store, eye, std::move(output), std::move(deps))) {}
 
 Camera::~Camera() { close(); }

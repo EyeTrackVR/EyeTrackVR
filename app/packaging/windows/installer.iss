@@ -70,6 +70,7 @@ Type: filesandordirs; Name: "{localappdata}\EyeTrackVR\captures"
 ; Downloads the app made into its own folder, used by nothing else
 Type: filesandordirs; Name: "{localappdata}\EyeTrackVR\updates"
 Type: filesandordirs; Name: "{localappdata}\EyeTrackVR\PimaxMagic4All"
+Type: filesandordirs; Name: "{localappdata}\EyeTrackVR\openvino"
 Type: filesandordirs; Name: "{localappdata}\EyeTrackVR\Quad-Views-Foveated"
 
 [UninstallRun]

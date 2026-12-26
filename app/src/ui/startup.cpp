@@ -25,6 +25,7 @@
 #include "platform/relaunch.hpp"
 #include "platform/single_instance.hpp"
 #include "platform/tray_icon.hpp"
+#include "trackers/tracking_device.hpp"
 #include "ui/app.hpp"
 #include "ui/widgets.hpp"
 #include "vr/dfr_monitor.hpp"
@@ -151,6 +152,7 @@ int run_app(const std::vector<std::string>& args) {
     load_settings(config, has(relaunch::kClearedArg));
     const Settings settings = config.get()->settings;
     i18n::init(settings.gui_language);
+    set_tracking_device(tracking_device_of(settings.gui_tracking_device));
     // Keeps the sign-in entry pointing at this copy
     if (settings.gui_background_mode || login_autostart::is_enabled()) login_autostart::set_enabled(settings.gui_background_mode);
 

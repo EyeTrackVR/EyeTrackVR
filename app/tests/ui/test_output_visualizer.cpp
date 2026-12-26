@@ -56,12 +56,12 @@ int bar(const EyeInfo& info, cui_color color, cv::Rect at) { return cv::bounding
 
 }  // namespace
 
-TEST_CASE("NEXT gaze fills the panel at the gaze limit, other trackers go further") {
+TEST_CASE("NEXT gaze fills the panel at the gaze limit, LEAP goes further") {
     const cv::Point2d middle = dot(info(EyeInfoOrigin::Next, 0, 0));
     const double half = middle.x - dot(info(EyeInfoOrigin::Next, 0.5, 0)).x, full = middle.x - dot(info(EyeInfoOrigin::Next, 1, 0)).x;
     CHECK(half > 0.4 * full);
     CHECK(half < 0.6 * full);
-    CHECK(middle.x - dot(info(EyeInfoOrigin::Hsrac, 0.5, 0)).x > 1.5 * half);
+    CHECK(middle.x - dot(info(EyeInfoOrigin::Leap, 0.5, 0)).x > 1.5 * half);
     CHECK(dot(info(EyeInfoOrigin::Next, 0, 0.5)).y < middle.y);  // up is up
     // Far outside it stays at the edge, and an unknown gaze is in the middle
     CHECK(dot(info(EyeInfoOrigin::Next, 50, 0)).x > 0);

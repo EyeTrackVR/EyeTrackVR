@@ -85,8 +85,7 @@ struct CameraDeps {
         return cancelled.wait_for(seconds);
     };
     std::function<std::unique_ptr<cv::VideoCapture>()> new_capture = [] { return std::make_unique<cv::VideoCapture>(); };
-    // Asked before OpenCV opens an http address while the other eye has another one
-    std::function<bool(const std::string& address, const Event& cancelled)> http_answers = http_camera_answers;
+    ProbeHttp probe_http = probe_http_camera;
     std::function<OpenedMjpeg(const std::string& url, const Event& cancelled)> open_mjpeg =
         [](const std::string& url, const Event& cancelled) { return etvr::open_mjpeg(url, &cancelled); };
     serial::PortLister list_ports = serial::list_ports;
@@ -101,12 +100,12 @@ struct CameraDeps {
         wait_quest_picture = quest_stream::latest;
 };
 
-// Reads the capture_source of one eye's settings and follows its changes by itself, on the thread that calls run().
+// Reads the configured capture_source and follows its changes on the thread that calls run().
 // It can run again after it ended. When both eyes use one source, one Camera runs and the other eye's queue is an extra one
 class Camera {
 public:
-    // eye: Right or Left. store must outlive this. output usually holds 2 frames
-    Camera(ConfigStore& store, EyeId eye, std::shared_ptr<FrameQueue> output, CameraDeps deps = {});
+    // Right or Left, or nullopt for an enabled face camera. store must outlive this.
+    Camera(ConfigStore& store, std::optional<EyeId> eye, std::shared_ptr<FrameQueue> output, CameraDeps deps = {});
     ~Camera();  // closes the camera. run() must have returned
     Camera(const Camera&) = delete;
 

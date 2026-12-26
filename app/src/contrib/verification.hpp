@@ -23,7 +23,7 @@ std::optional<std::string> verified_reply(const nlohmann::json& reply, std::stri
 
 // The helper's exit code when this Linux system has no browser engine yet (webview::NoEngine)
 inline constexpr int kNoEngineExit = 3;
-// webview::install_engine() for this computer. False when there is none for it
+// Downloads webview::engine_release() for this computer. False when there is none for it
 using EngineInstaller = std::function<bool(const Event& cancel, const std::function<void(uint64_t done, uint64_t total)>& progress)>;
 bool install_verification_engine(const Event& cancel, const std::function<void(uint64_t done, uint64_t total)>& progress);
 

@@ -1,5 +1,4 @@
-// Opening an http camera with OpenCV. That takes seconds when the camera is silent, can't be stopped, and only one address in
-// the whole program can open at a time
+// Opening an HTTP camera. Only OpenCV needs a lock across cameras.
 #pragma once
 #include <functional>
 #include <memory>
@@ -11,16 +10,20 @@
 
 namespace etvr {
 
-// False when no stream comes from address, so that OpenCV need not try. Blocks up to 5 s, or longer for a name that is not found
-bool http_camera_answers(const std::string& address, const Event& cancelled);
+struct HttpProbe {
+    bool answered = false;
+    std::unique_ptr<cv::VideoCapture> capture;  // an answer without a capture is for OpenCV
+};
+using ProbeHttp = std::function<HttpProbe(const std::string&, const Event&)>;
+// cancelled must outlive the returned capture.
+HttpProbe probe_http_camera(const std::string& address, const Event& cancelled);
 
 // One open, on a thread of its own
 class HttpOpening {
 public:
-    // answers: asked first, while other addresses can still open. May be empty. Both functions may run on for a while after the
-    // HttpOpening is gone
-    HttpOpening(std::unique_ptr<cv::VideoCapture> capture, std::string address, std::function<double()> now,
-                std::function<bool(const Event& cancelled)> answers);
+    // probe is optional. Both functions may finish after this object is gone.
+    HttpOpening(std::unique_ptr<cv::VideoCapture> capture, std::string address, std::function<double()> now, ProbeHttp probe,
+                const Event& cancelled);
     // Does not wait. The thread ends at its next chance and closes what it has opened
     ~HttpOpening();
     HttpOpening(const HttpOpening&) = delete;
@@ -29,12 +32,13 @@ public:
     bool wait_for(double seconds) const;
     // After that: OpenCV gave up within a second, so another try holds nobody up
     bool failed_fast() const;
-    // Also after that, once. Not opened when it failed. Throws what OpenCV threw
+    // Also after that, once. Keep this HttpOpening alive until the capture is closed, for cancellation.
     std::unique_ptr<cv::VideoCapture> take();
 
 private:
     struct State;
     const std::shared_ptr<State> state_;
+    const Event::Watch stopped_;
 };
 
 }  // namespace etvr

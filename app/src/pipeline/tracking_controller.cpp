@@ -262,7 +262,10 @@ void TrackingController::tick() {
     impl_->sync_timer();  // an eye that waited for an old thread may run by now
     if (impl_->save_at && impl_->deps.clock() >= *impl_->save_at) flush_save();
     // NEXT takes the whole picture
-    if (impl_->cropping && next_selected(impl_->store.get()->settings)) set_cropping(std::nullopt);
+    if (!next_selected(impl_->store.get()->settings)) return;
+    if (impl_->cropping) set_cropping(std::nullopt);
+    // Only LEAP's frames would end its on-screen calibration
+    if (calibration_running()) stop_calibration();
 }
 
 // ---- The eyes
@@ -290,6 +293,8 @@ void TrackingController::flush_save() { impl_->flush_save(); }
 // ---- Source fields
 
 const SourceFields& TrackingController::fields() const { return impl_->fields; }
+const SourceMap& TrackingController::source_labels() const { return impl_->labels; }
+const CameraDeps& TrackingController::camera_deps() const { return impl_->deps.eye.camera; }
 
 void TrackingController::set_field(EyeId eye, std::string text) {
     (eye == EyeId::Left ? impl_->fields.left : impl_->fields.right) = std::move(text);
@@ -305,7 +310,9 @@ std::vector<std::string> TrackingController::source_choices() const {
 
 void TrackingController::scan(ScanUpdate on_update) {
     const ConfigPtr config = impl_->store.get();
-    impl_->scanner.start({config->left_eye.capture_source, config->right_eye.capture_source},
+    std::vector<CaptureSource> skip{config->left_eye.capture_source, config->right_eye.capture_source};
+    if (config->face_camera) skip.push_back(config->face_camera->capture_source);
+    impl_->scanner.start(std::move(skip),
                          [impl = impl_.get(), on_update = std::move(on_update)](const ScanResults& found, bool superseded) {
                              if (!superseded) impl->show_found(found);
                              if (on_update && (!superseded || found.complete())) on_update(impl->labels, found.complete());

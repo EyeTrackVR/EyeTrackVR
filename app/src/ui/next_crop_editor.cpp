@@ -15,7 +15,6 @@ namespace etvr {
 
 namespace {
 
-constexpr float kSize = 160;  // of the picture's square
 constexpr double kGrip = 7;   // points around an edge that take hold of it
 
 // The edges a point takes hold of
@@ -117,63 +116,61 @@ CropBox drag_box(const CropBox& box, cv::Point2d start, cv::Point2d now, double 
     return {std::min(1 - new_w, std::min(start.x, now.x)), std::min(1 - new_h, std::min(start.y, now.y)), new_w, new_h};
 }
 
-void NextCropEditor::Eye::cancel_drag() {
-    start.reset();
-    box.reset();
+void CameraCropEditor::cancel_drag() {
+    start_.reset();
+    box_.reset();
 }
 
-NextCropEditor::NextCropEditor(ConfigStore& store, PictureSource picture) : store_(store), picture_(std::move(picture)) {}
-
-void NextCropEditor::cancel_drag() {
-    for (Eye& eye : eyes_) eye.cancel_drag();
-}
-
-void NextCropEditor::change(EyeId eye, const std::function<void(CameraConfig&)>& change) {
+void CameraCropEditor::clear() {
+    cancel_drag();
+    held_ = false;
+    geometry_.reset();
+    picture_.release();
     next_refresh_ = 0;
-    store_.edit([&](Config& config) { change(config.eye(eye)); }, true);
 }
 
-// Takes the camera's latest picture
-void NextCropEditor::refresh(Eye& eye, const Config& config) {
-    const CameraConfig& camera = config.eye(eye.id);
-    const cv::Mat raw = is_quest_source(camera.capture_source) ? cv::Mat{} : picture_(eye.id);
+void CameraCropEditor::change(const std::function<void(CameraConfig&)>& change) {
+    next_refresh_ = 0;
+    store_.edit([&](Config& config) { config.edit_camera(eye_, change); }, true);
+}
+
+void CameraCropEditor::refresh(const CameraConfig& camera, const std::string& mode, const cv::Mat& raw) {
     if (raw.empty()) {
-        eye.cancel_drag();
-        eye.geometry.reset();
-        eye.picture.release();
+        cancel_drag();
+        geometry_.reset();
+        picture_.release();
         return;
     }
-    const std::string& mode = config.settings.gui_setup_mode;
     const Pose pose = pose_of(camera);
     Geometry geometry{camera.capture_source, mode, raw.cols, raw.rows, pose.turn, pose.flip_h, pose.flip_v};
-    if (geometry != eye.geometry) {
-        eye.cancel_drag();
-        eye.geometry = std::move(geometry);
+    if (geometry != geometry_) {
+        cancel_drag();
+        geometry_ = std::move(geometry);
     }
     // Split first, then turn and flip only the thumbnail
-    const cv::Mat frame = eye_frame(raw, mode, eye.id == EyeId::Left, 0);
-    const double scale = 2.0 * static_cast<double>(kSize) / std::max(frame.cols, frame.rows);  // sharp on a dense screen
+    const cv::Mat frame = eye_frame(raw, mode, eye_ == EyeId::Left, 0);
+    const double scale = 2.0 * static_cast<double>(size_) / std::max(frame.cols, frame.rows);  // sharp on a dense screen
     const auto side = [&](int length) { return std::max(1, static_cast<int>(std::lround(length * std::min(scale, 1.0)))); };
     cv::Mat small;
     cv::resize(frame, small, {side(frame.cols), side(frame.rows)}, 0, 0, cv::INTER_AREA);
-    eye.picture = eye_frame(small, "standard", true, pose.turn, NextView{std::nullopt, pose.flip_h, pose.flip_v});
-    eye.version++;
+    picture_ = eye_frame(small, "standard", true, pose.turn, NextView{std::nullopt, pose.flip_h, pose.flip_v});
+    version_++;
 }
 
-void NextCropEditor::canvas(cui_ctx* ctx, Eye& eye, const CameraConfig& camera) {
-    const auto square = ui::stack(ctx, {.width = CUI_PX(kSize), .height = CUI_PX(kSize), .align = CUI_ALIGN_CENTER,
+void CameraCropEditor::canvas(cui_ctx* ctx, const CameraConfig& camera) {
+    const auto square = ui::stack(ctx, {.width = CUI_PX(size_), .height = CUI_PX(size_), .align = CUI_ALIGN_CENTER,
                                         .justify = CUI_JUSTIFY_CENTER, .bg = theme::colors(ctx).surface, .radius = 8});
-    if (eye.picture.empty()) {
-        eye.held = false;
+    if (picture_.empty()) {
+        held_ = false;
         const auto pad = ui::column(ctx, {.width = CUI_FILL, .pad_x = 8});
         ui::muted(ctx, tr("next_crop.no_picture"), {.align = CUI_TEXT_CENTER, .width = CUI_FILL});
         return;
     }
-    const float fit = kSize / static_cast<float>(std::max(eye.picture.cols, eye.picture.rows));
-    Painted painted{.box = eye.box.value_or(stored_box(camera)),
-                    .width = static_cast<float>(eye.picture.cols) * fit,
-                    .height = static_cast<float>(eye.picture.rows) * fit};
-    ui::image(ctx, "picture", eye.picture, eye.version, {.width = painted.width, .height = painted.height});
+    const float fit = size_ / static_cast<float>(std::max(picture_.cols, picture_.rows));
+    Painted painted{.box = box_.value_or(stored_box(camera)),
+                    .width = static_cast<float>(picture_.cols) * fit,
+                    .height = static_cast<float>(picture_.rows) * fit};
+    ui::image(ctx, "picture", picture_, version_, {.width = painted.width, .height = painted.height});
 
     auto& shown = *static_cast<Painted*>(cui_frame_alloc(ctx, sizeof(Painted)));  // painted at the end of the frame
     const cui_canvas_result area = cui_canvas(ctx, "crop", CUI_FILL, CUI_FILL, paint_box, &shown, 0);
@@ -181,45 +178,45 @@ void NextCropEditor::canvas(cui_ctx* ctx, Eye& eye, const CameraConfig& camera) 
         // The last visible pixel must be able to restore the full extent
         return at >= length - 1 && at <= length ? 1.0 : static_cast<double>(at / length);
     };
-    const cv::Point2d at{along(area.mouse.x - (kSize - painted.width) / 2, painted.width),
-                         along(area.mouse.y - (kSize - painted.height) / 2, painted.height)};
+    const cv::Point2d at{along(area.mouse.x - (size_ - painted.width) / 2, painted.width),
+                         along(area.mouse.y - (size_ - painted.height) / 2, painted.height)};
     const double grip_x = kGrip / static_cast<double>(painted.width), grip_y = kGrip / static_cast<double>(painted.height);
 
-    const bool went_down = area.pressed && !eye.held;
-    eye.held = area.pressed;
+    const bool went_down = area.pressed && !held_;
+    held_ = area.pressed;
     if (went_down) {
         const bool inside = at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1;
-        eye.box.reset();
-        eye.start = inside ? std::optional(at) : std::nullopt;
-        eye.before = stored_box(camera);
-    } else if (eye.start) {
-        if (at != *eye.start || eye.box) eye.box = drag_box(eye.before, *eye.start, at, grip_x, grip_y);
+        box_.reset();
+        start_ = inside ? std::optional(at) : std::nullopt;
+        before_ = stored_box(camera);
+    } else if (start_) {
+        if (at != *start_ || box_) box_ = drag_box(before_, *start_, at, grip_x, grip_y);
         // Stored once, at the end: NEXT starts its frame history again after a change
-        if (!area.pressed && eye.box) {
+        if (!area.pressed && box_) {
             const Pose pose = pose_of(camera);
-            std::optional<CropBox> crop = clean_crop(crop_from_seen(*eye.box, pose.turn, pose.flip_h, pose.flip_v));
+            std::optional<CropBox> crop = clean_crop(crop_from_seen(*box_, pose.turn, pose.flip_h, pose.flip_v));
             if (crop)
                 for (double& v : *crop) v = std::round(v * 1e4) / 1e4;
-            painted.box = *eye.box;
-            eye.cancel_drag();  // before the save, which may throw
-            change(eye.id, [&](CameraConfig& c) { c.next_crop = crop; });
+            painted.box = *box_;
+            cancel_drag();  // before the save, which may throw
+            change([&](CameraConfig& c) { c.next_crop = crop; });
         }
-        if (!area.pressed) eye.cancel_drag();
+        if (!area.pressed) cancel_drag();
     }
-    if (eye.box) painted.box = *eye.box;
+    if (box_) painted.box = *box_;
     shown = painted;
     if (area.pressed || area.hovered)
-        cui_set_cursor(ctx, eye.start ? cursor_for(eye.before, *eye.start, grip_x, grip_y) : cursor_for(painted.box, at, grip_x, grip_y));
+        cui_set_cursor(ctx, start_ ? cursor_for(before_, *start_, grip_x, grip_y) : cursor_for(painted.box, at, grip_x, grip_y));
 }
 
-void NextCropEditor::buttons(cui_ctx* ctx, const Eye& eye, const CameraConfig& camera) {
+void CameraCropEditor::buttons(cui_ctx* ctx, const CameraConfig& camera) {
     const std::string& reset = tr("next_crop.reset");
     const cui_theme& look = *cui_theme_get(ctx);
     const float reset_width = std::ceil(cui_measure_text(ctx, CUI_FONT_MEDIUM, look.text_body, reset.c_str(), -1).width) + 30;
     const auto column = ui::column(ctx, {.width = CUI_PX(std::max(2 * look.control_md + 6, reset_width)), .gap = 6});
     const auto usable = ui::enabled(ctx, !is_quest_source(camera.capture_source));
     const auto turn = [&](bool clockwise) {
-        change(eye.id, [&](CameraConfig& c) {
+        change([&](CameraConfig& c) {
             c.rotation_angle = next_rotation(quarter_turn(c.rotation_angle), clockwise, c.next_flip_h, c.next_flip_v);
         });
     };
@@ -233,21 +230,31 @@ void NextCropEditor::buttons(cui_ctx* ctx, const Eye& eye, const CameraConfig& c
         const auto shown = [](bool on) { return on ? ui::Look::Accent : ui::Look::Normal; };
         if (ui::icon_button(ctx, "flip h", icons::Drawn::FlipHorizontal,
                             {.look = shown(camera.next_flip_h), .width = CUI_FILL, .tooltip = tr("next_crop.flip_h")}))
-            change(eye.id, [](CameraConfig& c) { c.next_flip_h = !c.next_flip_h; });
+            change([](CameraConfig& c) { c.next_flip_h = !c.next_flip_h; });
         if (ui::icon_button(ctx, "flip v", icons::Drawn::FlipVertical,
                             {.look = shown(camera.next_flip_v), .width = CUI_FILL, .tooltip = tr("next_crop.flip_v")}))
-            change(eye.id, [](CameraConfig& c) { c.next_flip_v = !c.next_flip_v; });
+            change([](CameraConfig& c) { c.next_flip_v = !c.next_flip_v; });
     }
-    if (ui::button(ctx, reset, {.width = CUI_FILL, .id = "reset", .tooltip = tr("next_crop.reset_tip")})) change(eye.id, reset_view);
+    if (ui::button(ctx, reset, {.width = CUI_FILL, .id = "reset", .tooltip = tr("next_crop.reset_tip")})) change(reset_view);
 }
 
-void NextCropEditor::eye_column(cui_ctx* ctx, Eye& eye, const Config& config) {
-    const auto id = ui::id_scope(ctx, static_cast<int>(eye.id));
-    const auto column = ui::column(ctx, {.width = CUI_FILL, .gap = 10});
-    ui::text(ctx, tr(eye.id == EyeId::Left ? "algo_widget.left_eye" : "algo_widget.right_eye"), {.bold = true});
+void CameraCropEditor::frame(cui_ctx* ctx, const Config& config, const std::function<cv::Mat()>& picture) {
+    const CameraConfig& camera = config.camera(eye_);
+    const double now = now_s();
+    if (now >= next_refresh_) {
+        next_refresh_ = now + 0.9 / static_cast<double>(kRefreshHz);
+        refresh(camera, eye_ ? config.settings.gui_setup_mode : "standard", is_quest_source(camera.capture_source) ? cv::Mat{} : picture());
+    }
     const auto row = ui::row(ctx, {.gap = 12});
-    canvas(ctx, eye, config.eye(eye.id));
-    buttons(ctx, eye, config.eye(eye.id));
+    canvas(ctx, camera);
+    buttons(ctx, camera);
+}
+
+NextCropEditor::NextCropEditor(ConfigStore& store, PictureSource picture) : store_(store), picture_(std::move(picture)) {}
+
+void NextCropEditor::cancel_drag() {
+    left_.clear();
+    right_.clear();
 }
 
 void NextCropEditor::frame(cui_ctx* ctx) {
@@ -256,17 +263,18 @@ void NextCropEditor::frame(cui_ctx* ctx) {
         // At once, like the eye controls
         store_.update({{"gui_next_crop_enabled", on}}, true);
     }
-    if (!on) return;
+    if (!on) return cancel_drag();
 
     ConfigPtr config = store_.get();
-    const double now = now_s();
-    const bool due = now >= next_refresh_;
-    if (due) next_refresh_ = now + 0.9 / static_cast<double>(kRefreshHz);
     {
         const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 32, .align = CUI_ALIGN_START});
-        for (Eye& eye : eyes_) {
-            if (due) refresh(eye, *config);
-            eye_column(ctx, eye, *config);
+        for (const EyeId eye : {EyeId::Left, EyeId::Right}) {
+            if (is_quest_source(config->eye(eye).capture_source)) continue;
+            const auto id = ui::id_scope(ctx, static_cast<int>(eye));
+            const auto column = ui::column(ctx, {.width = CUI_FILL, .gap = cui_viewport_size(ctx).y < 680 ? 4.0f : 10.0f});
+            ui::text(ctx, tr(eye == EyeId::Left ? "algo_widget.left_eye" : "algo_widget.right_eye"), {.bold = true});
+            auto& editor = eye == EyeId::Left ? left_ : right_;
+            editor.frame(ctx, *config, [&] { return picture_(eye); });
         }
     }
     ui::muted(ctx, tr("next_crop.hint"));

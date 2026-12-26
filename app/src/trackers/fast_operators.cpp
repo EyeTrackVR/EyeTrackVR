@@ -5,7 +5,7 @@
 #include <map>
 #include <optional>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 #include <opencv2/core/hal/intrin.hpp>
@@ -22,6 +22,7 @@ namespace {
 
 using cv::v_float32x4;
 constexpr int kLanes = 4;
+constexpr const char* kFastOperators = "etvr";
 
 // ONNX Runtime has a quick way for filters of one channel on x86 only. Elsewhere it copies every filter window out of the picture,
 // which is more than half of a NEXT model's time
@@ -176,26 +177,6 @@ struct ChannelMeanKernel {
     }
 };
 
-struct ResizeKernel {
-    ResizeKernel(const OrtApi&, const OrtKernelInfo* info) {
-        const Ort::ConstKernelInfo attributes(info);
-        height = attributes.GetAttribute<int64_t>("height");
-        width = attributes.GetAttribute<int64_t>("width");
-    }
-    void Compute(OrtKernelContext* context) {
-        const Ort::KernelContext kernel(context);
-        const Ort::ConstValue input = kernel.GetInput(0);
-        const std::vector<int64_t> size = input.GetTensorTypeAndShapeInfo().GetShape();
-        Ort::UnownedValue output = kernel.GetOutput(0, {size[0], size[1], height, width});
-        const float* from = input.GetTensorData<float>();
-        float* to = output.GetTensorMutableData<float>();
-        for (int64_t i = 0; i < size[0] * size[1]; ++i, from += size[2] * size[3], to += height * width) {
-            resize_linear(from, static_cast<int>(size[2]), static_cast<int>(size[3]), to, static_cast<int>(height), static_cast<int>(width));
-        }
-    }
-    int64_t height, width;
-};
-
 template <class Op, class Kernel>
 struct FloatOperator : Ort::CustomOpBase<Op, Kernel> {
     void* CreateKernel(const OrtApi& api, const OrtKernelInfo* info) const { return new Kernel(api, info); }
@@ -224,11 +205,6 @@ struct HardSwishOperator : FloatOperator<HardSwishOperator, HardSwishKernel> {
 
 struct ChannelMeanOperator : FloatOperator<ChannelMeanOperator, ChannelMeanKernel> {
     const char* GetName() const { return "ChannelMean"; }
-    size_t GetInputTypeCount() const { return 1; }
-};
-
-struct ResizeOperator : FloatOperator<ResizeOperator, ResizeKernel> {
-    const char* GetName() const { return "ResizeLinear"; }
     size_t GetInputTypeCount() const { return 1; }
 };
 
@@ -328,65 +304,6 @@ public:
             }
             node.op = "ChannelMean";
             node.domain = kFastOperators;
-            node.attributes.clear();
-        }
-    }
-
-    // x * a / b with two constants
-    void join_factors() {
-        for (onnx::Node& node : model_.nodes) {
-            if (node.op != "Div") continue;
-            const onnx::Node* product = own(node.inputs[0], "Mul");
-            const auto divisor = scalar(model_, node.inputs[1]), factor = product ? scalar(model_, product->inputs[1]) : std::nullopt;
-            if (!factor || !divisor) continue;
-            const float both = *factor / *divisor;
-            const std::string name = node.outputs[0] + "_factor";
-            model_.set_constant(name, {onnx::kFloat, {}, std::string(reinterpret_cast<const char*>(&both), sizeof(both))});
-            node.op = "Mul";
-            node.inputs = {product->inputs[0], name};
-        }
-    }
-
-    // A linear resize to a fixed size, which the model puts together from the size of its input
-    void fix_resizes() {
-        for (onnx::Node& node : model_.nodes) {
-            if (node.op != "Resize" || node.inputs.size() != 4 || node.text("mode") != "linear" ||
-                node.text("coordinate_transformation_mode") != "align_corners" || node.integer("antialias").value_or(0) != 0) {
-                continue;
-            }
-            const onnx::Node* size = own(node.inputs[3], "Concat");
-            const onnx::Node* batch = size && size->inputs.size() == 2 ? own(size->inputs[0], "Slice") : nullptr;
-            const onnx::Node* shape = batch && batch->inputs.size() == 4 ? own(batch->inputs[0], "Shape") : nullptr;
-            if (!shape || shape->inputs[0] != node.inputs[0] || model_.integers(batch->inputs[1]) != std::vector<int64_t>{0} ||
-                model_.integers(batch->inputs[2]) != std::vector<int64_t>{2} || model_.integers(batch->inputs[3]) != std::vector<int64_t>{0}) {
-                continue;
-            }
-            const std::vector<int64_t> target = model_.integers(size->inputs[1]);
-            if (target.size() != 2) continue;
-            node.op = "ResizeLinear";
-            node.domain = kFastOperators;
-            node.inputs = {node.inputs[0]};
-            node.attributes.clear();
-            model_.set_integer(node, "height", target[0]);
-            model_.set_integer(node, "width", target[1]);
-        }
-    }
-
-    // A sum over tensors that were stacked only for it
-    void join_sums() {
-        for (onnx::Node& node : model_.nodes) {
-            if (node.op != "ReduceSum" || node.inputs.size() != 2 || node.integer("keepdims") != 0) continue;
-            const onnx::Node* stack = own(node.inputs[0], "Concat");
-            const std::vector<int64_t> axis = model_.integers(node.inputs[1]);
-            if (!stack || axis.size() != 1 || stack->integer("axis") != axis[0]) continue;
-            std::vector<std::string> parts;
-            for (const std::string& input : stack->inputs) {
-                const onnx::Node* part = own(input, "Unsqueeze");
-                if (part && part->inputs.size() == 2 && model_.integers(part->inputs[1]) == axis) parts.push_back(part->inputs[0]);
-            }
-            if (parts.size() != stack->inputs.size()) continue;
-            node.op = "Sum";
-            node.inputs = std::move(parts);
             node.attributes.clear();
         }
     }
@@ -502,63 +419,21 @@ void hard_swish(const float* input, float* output, size_t count) {
     for (; i < count; ++i) output[i] = input[i] * std::clamp(input[i] + 3.0f, 0.0f, 6.0f) * (1.0f / 6.0f);
 }
 
-void resize_linear(const float* input, int height, int width, float* output, int out_height, int out_width) {
-    // The two source pixels of a target pixel, and the share of the second one
-    struct Between {
-        int first = 0, second = 0;
-        float share = 0.0f;
-    };
-    const auto between = [](int target, int out_size, int size) {
-        const float at = out_size == 1 ? 0.0f : static_cast<float>(target) * static_cast<float>(size - 1) / static_cast<float>(out_size - 1);
-        const int first = std::min(static_cast<int>(at), size - 1);
-        return Between{first, std::min(first + 1, size - 1), at - static_cast<float>(first)};
-    };
-    std::vector<Between> columns;
-    columns.reserve(static_cast<size_t>(out_width));
-    for (int x = 0; x < out_width; ++x) columns.push_back(between(x, out_width, width));
-    // Every source row at the target's width, then between two of those
-    std::vector<float> wide(static_cast<size_t>(height) * out_width);
-    for (int y = 0; y < height; ++y) {
-        const float* from = input + y * width;
-        float* to = wide.data() + y * out_width;
-        for (int x = 0; x < out_width; ++x) {
-            const Between& at = columns[static_cast<size_t>(x)];
-            to[x] = from[at.first] * (1.0f - at.share) + from[at.second] * at.share;
-        }
-    }
-    for (int y = 0; y < out_height; ++y) {
-        const Between at = between(y, out_height, height);
-        const float *above = wide.data() + at.first * out_width, *below = wide.data() + at.second * out_width;
-        float* to = output + y * out_width;
-        for (int x = 0; x < out_width; ++x) to[x] = above[x] * (1.0f - at.share) + below[x] * at.share;
-    }
-}
-
 void add_fast_operators(Ort::SessionOptions& options) {
     // Never destroyed: sessions keep using them
     static const DepthwiseOperator* depthwise = new DepthwiseOperator;
     static const WinogradOperator* winograd = new WinogradOperator;
     static const HardSwishOperator* hard_swishes = new HardSwishOperator;
     static const ChannelMeanOperator* means = new ChannelMeanOperator;
-    static const ResizeOperator* resizes = new ResizeOperator;
     static const OrtCustomOpDomain* domain = [] {
         Ort::CustomOpDomain made(kFastOperators);
         made.Add(depthwise);
         made.Add(winograd);
         made.Add(hard_swishes);
         made.Add(means);
-        made.Add(resizes);
         return made.release();
     }();
     options.Add(const_cast<OrtCustomOpDomain*>(domain));
-}
-
-void join_operators(onnx::Model& model) {
-    Rewriter rewriter(model);
-    rewriter.join_factors();
-    rewriter.fix_resizes();
-    rewriter.join_sums();
-    rewriter.finish();
 }
 
 void prepare_for_cpu(onnx::Model& model) {
@@ -567,7 +442,6 @@ void prepare_for_cpu(onnx::Model& model) {
         if (kArm64 && use_depthwise(model, node)) continue;
         if (kFewerProducts) use_winograd(model, node);
     }
-    join_operators(model);
     Rewriter rewriter(model);
     rewriter.join_hard_swishes();
     rewriter.use_channel_means();

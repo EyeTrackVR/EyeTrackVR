@@ -24,16 +24,6 @@ bool same(const cv::Mat& a, const cv::Mat& b) { return a.size() == b.size() && c
 
 }  // namespace
 
-TEST_CASE("a crop past the frame is clipped, a copy, and stretched on request") {
-    const cv::Mat img = numbered();
-    cv::Mat out = safe_crop(img, 4, -2, 9, 2);
-    CHECK(same(out, img(cv::Rect(4, 0, 2, 2))));
-    out.setTo(255);
-    CHECK(img.at<uchar>(0, 4) == 4);
-    CHECK(safe_crop(img, 4, -2, 9, 2, true).size() == cv::Size(5, 4));
-    CHECK(safe_crop(img, 7, 0, 9, 2, true).empty());
-}
-
 TEST_CASE("any rotation is rounded to a quarter turn") {
     const std::vector<std::pair<double, int>> cases{{0, 0},     {45, 0},  {90, 90},    {-90, 270}, {135, 180},
                                                     {269, 270}, {359, 0}, {-450, 270}, {std::numeric_limits<double>::infinity(), 0}};

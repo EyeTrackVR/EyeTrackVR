@@ -1,5 +1,5 @@
-// The bar that shows an eye's blink point and wide-eye point next to its live eyelid, on the Algorithm page's advanced
-// settings (the threshold visualizer of settings/modules/blink_algo_module.py)
+// The bar that shows an eye's blink point and wide-eye point next to its live eyelid, in Advanced settings
+// (the threshold visualizer of settings/modules/blink_algo_module.py)
 #pragma once
 #include <cui/cui.h>
 
@@ -25,6 +25,6 @@ LidPoint nearest_lid_point(double x, double close_x, double widen_x);
 LidPoints drag_lid_point(LidPoints points, LidPoint which, double value);
 
 // Fills the width. raw: the live openness, nullopt without one. True when a point was dragged
-bool eyelid_bar(cui_ctx* ctx, const char* id, LidPoints& points, std::optional<double> raw);
+bool eyelid_bar(cui_ctx* ctx, const char* id, LidPoints& points, std::optional<double> raw, bool next = false);
 
 }  // namespace etvr

@@ -22,12 +22,11 @@ void play_completed() { play_sound(paths::resource("assets/audio/completed.wav")
 
 }  // namespace
 
-ClassicCalibration::ClassicCalibration(EyeId eye, ConfigStore& store, std::function<void()> center_overlay, EyeFalloff& pair,
+ClassicCalibration::ClassicCalibration(EyeId eye, ConfigStore& store, std::function<void()> center_overlay,
                                        std::function<double()> clock)
     : eye_(eye),
       store_(store),
       center_overlay_(std::move(center_overlay)),
-      pair_(pair),
       clock_(std::move(clock)),
       filter_({1.0, 1.0}, {.min_cutoff = 0.0004, .beta = 0.9}, clock_()) {}
 
@@ -61,8 +60,7 @@ void ClassicCalibration::store_fit(std::array<double, 2> axes, cv::Point2d cente
         camera.calib_axes = {axes[0], axes[1]};
         camera.calib_XOFF = center.x;
         camera.calib_YOFF = center.y;
-        // Whether the fit belongs to NEXT or to a pixel tracker
-        camera.next_classic_calibration_active = c.settings.gui_NEXT || c.settings.gui_NEXT_BSB;
+        camera.next_classic_calibration_active = next_selected(c.settings);
     });
 }
 
@@ -132,7 +130,7 @@ void ClassicCalibration::apply_filter_settings(const Settings& settings) {
     if (cutoff && beta) filter_.set_params(*cutoff, *beta);
 }
 
-ClassicGaze ClassicCalibration::update(const Config& config, std::optional<cv::Point2d> pupil, double eye_openness) {
+ClassicGaze ClassicCalibration::update(const Config& config, std::optional<cv::Point2d> pupil) {
     const Settings& settings = config.settings;
     const CameraConfig& camera = config.eye(eye_);
     const double now = clock_();
@@ -174,24 +172,13 @@ ClassicGaze ClassicCalibration::update(const Config& config, std::optional<cv::P
     if (eye_ == EyeId::Right ? settings.gui_flip_x_axis_right : settings.gui_flip_x_axis_left) gaze.x = -gaze.x;
     if (std::isfinite(gaze.x) && std::isfinite(gaze.y)) last_.dfr = gaze;
 
-    pair_.set_openness(eye_, eye_openness);
-    cv::Point2d output = limited(gaze);
-    double speed = 0;
-    if (settings.gui_outer_side_falloff || settings.gui_left_eye_dominant || settings.gui_right_eye_dominant) {
-        speed = pair_.update_velocity(eye_, output, now);
-        const double w = camera.roi_window_w;
-        const double h = camera.roi_window_h;
-        pair_.update_keypoint_noise(eye_, *pupil, std::sqrt(w * w + h * h));
-    }
-    output = pair_.apply(settings, eye_, output, speed, now);
-
+    const cv::Point2d output = limited(gaze);
     apply_filter_settings(settings);
     std::array<double, 2> filtered{output.x, output.y};
     filter_.filter(filtered, clock_());
 
     last_.x = filtered[0];
     last_.y = filtered[1];
-    last_.velocity = pair_.velocity(eye_);
     if (TrackingLogger::shared().active()) log_frame(*pupil, calibrated);
     return last_;
 }
@@ -206,9 +193,6 @@ void ClassicCalibration::log_frame(cv::Point2d pupil, cv::Point2d calibrated) co
     row.cal_y = calibrated.y;
     row.out_x = last_.x;
     row.out_y = last_.y;
-    row.kp_noise = pair_.keypoint_noise(eye_);
-    row.velocity = last_.velocity;
-    if (const auto latch = pair_.latched_eye()) row.latch = std::to_string(static_cast<int>(*latch));
     TrackingLogger::shared().record(row);
 }
 

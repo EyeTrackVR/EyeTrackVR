@@ -24,9 +24,9 @@ public:
     EyeId eye() const { return eye_; }
     const std::string& name() const;  // translated
 
-    // The picture's side is size. live: take new pictures; what was drawn last stays without it
-    void tracking_view(cui_ctx* ctx, float size, bool live);
-    static float tracking_view_height(float size);
+    // Stacked on Tracking, side by side on Algorithms. Keep the last picture when the window loses focus.
+    void tracking_view(cui_ctx* ctx, float width, bool live, bool side_by_side = false);
+    static float tracking_view_height(float size, bool small);
 
     // Rotation, and the camera picture to draw the crop box on, in the given space
     void cropping_view(cui_ctx* ctx, const CameraConfig& camera, float width, float height, bool live);
@@ -37,6 +37,7 @@ private:
     void picture(cui_ctx* ctx, float size, const std::string& status, bool no_camera);
     void rotation_controls(cui_ctx* ctx, const CameraConfig& camera);
     void crop_box(cui_ctx* ctx, float width, float height);
+    void no_picture(cui_ctx* ctx, const EyeReadout& readout, float side);
     void change(const std::function<void(CameraConfig&)>& change);
 
     const EyeId eye_;

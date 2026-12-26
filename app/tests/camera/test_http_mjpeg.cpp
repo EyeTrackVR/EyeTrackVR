@@ -34,6 +34,7 @@ struct Served {
     bool part_headers = true;
     std::string status = "200 OK";
     std::optional<std::string> body;  // instead of a stream
+    std::vector<std::string> pictures;  // repeats the last
 };
 
 class Server {
@@ -65,10 +66,15 @@ private:
             }
             client.send_all("HTTP/1.1 " + served_.status + "\r\nContent-Type: " + served_.content_type + "\r\n\r\n");
             if (served_.body) return client.send_all(*served_.body);
-            const std::string jpeg = eyes_jpeg();
-            const std::string length = std::to_string(jpeg.size());
-            const std::string headers = served_.part_headers ? "Content-Type: image/jpeg\r\nContent-Length: " + length + "\r\n" : "";
-            while (!stop_.wait_for(0.01)) client.send_all("--frame\r\n" + headers + "\r\n" + jpeg + "\r\n");
+            const std::string both = eyes_jpeg();
+            size_t index = 0;
+            while (!stop_.wait_for(0.01)) {
+                const auto& jpeg = served_.pictures.empty() ? both : served_.pictures[index];
+                if (index + 1 < served_.pictures.size()) ++index;
+                std::string part = "--frame\r\n";
+                if (served_.part_headers) part += "Content-Type: image/jpeg\r\nContent-Length: " + std::to_string(jpeg.size()) + "\r\n";
+                client.send_all(part + "\r\n" + jpeg + "\r\n");
+            }
         } catch (const std::system_error&) {  // the reader left
         }
     }
@@ -88,7 +94,11 @@ public:
     explicit Pieces(std::vector<std::string> pieces) : pieces_(std::move(pieces)) {}
     int status() const override { return 200; }
     std::string header(std::string_view) const override { return ""; }
-    std::string read() override { return next_ < pieces_.size() ? pieces_[next_++] : std::string(); }
+    bool read_into(std::string& buffer, double) override {
+        if (next_ == pieces_.size()) return false;
+        buffer += pieces_[next_++];
+        return true;
+    }
 
 private:
     const std::vector<std::string> pieces_;
@@ -123,17 +133,17 @@ double mean(const cv::Mat& image) { return cv::mean(image)[0]; }
 
 }  // namespace
 
-TEST_CASE("the newest whole picture is cut out of the buffer") {
-    const std::string first = "\xff\xd8\xff\x01\xff\xd9", second = "\xff\xd8\xff\x02\x03\xff\xd9";
-    std::string buffer = "--frame" + first + "--frame" + second + "--frame\xff\xd8\xff\x04";
-    CHECK(take_newest_jpeg(buffer) == second);
-    CHECK(buffer == "--frame\xff\xd8\xff\x04");
-    CHECK_FALSE(take_newest_jpeg(buffer));
-    CHECK(buffer == "--frame\xff\xd8\xff\x04");
-    buffer = "\xff\xd9";
-    CHECK_FALSE(take_newest_jpeg(buffer));
-    buffer = "end of an old one\xff\xd9";
-    CHECK_FALSE(take_newest_jpeg(buffer));
+TEST_CASE("the newest whole picture wins, leaving the start of the next") {
+    const std::string small = encode(cv::Mat(8, 8, CV_8UC3, cv::Scalar::all(200)));
+    const std::string both = eyes_jpeg();
+    MjpegHttpCapture capture(std::make_unique<Pieces>(std::vector<std::string>{
+        "end of an old one\xff\xd9", both + "--frame" + small + "--frame" + both.substr(0, 100), both.substr(100)}));
+    cv::Mat image;
+    REQUIRE(capture.read(image));
+    CHECK(image.cols == 8);
+    REQUIRE(capture.read(image));
+    CHECK(image.cols == 400);
+    CHECK_FALSE(capture.read(image));
 }
 
 TEST_CASE("the plain reader puts pictures together from any pieces") {
@@ -156,6 +166,16 @@ TEST_CASE("the plain reader puts pictures together from any pieces") {
     CHECK_FALSE(capture.isOpened());
 }
 
+TEST_CASE("a thumbnail ending in an earlier packet is not a camera picture") {
+    const std::string thumb = encode(cv::Mat(8, 8, CV_8UC1, cv::Scalar(30)));
+    const size_t size = thumb.size() + 8;
+    const std::string header = std::string("\xff\xd8\xff\xe1") + char(size >> 8) + char(size) + std::string("Exif\0\0", 6) + thumb;
+    MjpegHttpCapture capture(std::make_unique<Pieces>(std::vector{header, eyes_jpeg().substr(2)}));
+    cv::Mat image;
+    REQUIRE(capture.read(image));
+    CHECK(image.cols == 400);
+}
+
 TEST_CASE("the plain reader skips a picture that does not decode") {
     const std::string broken = std::string("\xff\xd8\xff\xe0 no picture \xff\xd9");
     MjpegHttpCapture capture(std::make_unique<Pieces>(std::vector{eyes_jpeg(), broken, encode(cv::Mat(8, 8, CV_8UC3, cv::Scalar::all(9)))}));
@@ -165,6 +185,19 @@ TEST_CASE("the plain reader skips a picture that does not decode") {
     REQUIRE(capture.read(image));
     CHECK(image.cols == 8);
 }
+
+#ifdef ETVR_HAVE_JPEG
+TEST_CASE("a short scan with an end marker never becomes a picture, even in a reused buffer") {
+    const std::string jpeg = eyes_jpeg();
+    const std::string short_scan = jpeg.substr(0, jpeg.size() * 2 / 3) + "\xff\xd9";
+    MjpegHttpCapture capture(std::make_unique<Pieces>(std::vector{jpeg, short_scan, jpeg.substr(0, 120), jpeg, short_scan}));
+    cv::Mat image;
+    REQUIRE(capture.read(image));
+    REQUIRE(capture.read(image));
+    CHECK(mean(image.colRange(200, 400)) > 190);
+    CHECK_FALSE(capture.read(image));
+}
+#endif
 
 TEST_CASE("a server without a stream gives the reason") {
     const auto problem = [](Served served) {
@@ -185,12 +218,16 @@ TEST_CASE("a server without a stream gives the reason") {
     CHECK(opened.problem == "nothing is listening on port " + std::to_string(port) + " (connection refused)");
 }
 
-TEST_CASE("a normal stream uses FFmpeg on one connection, for both eyes") {
+TEST_CASE("a normal stream uses one camera for both eyes") {
     const Server server;
     const Run run(server.url());
     REQUIRE(run.frames.size() == 3);
     CHECK(run.status == CameraState::Connected);
-    CHECK(server.readers() == std::vector<std::string>{"ffmpeg"});
+#ifdef ETVR_HAVE_JPEG
+    CHECK(server.readers() == std::vector<std::string>{"plain"});
+#else
+    CHECK(server.readers() == std::vector<std::string>{"plain", "ffmpeg"});
+#endif
     REQUIRE(run.extra_frames.size() >= 3);
     const cv::Mat& image = run.extra_frames[0].image;
     CHECK(image.size() == cv::Size(400, 200));
@@ -204,5 +241,85 @@ TEST_CASE("a stream without part headers opens with the plain reader") {
     const Run run(server.url());
     CHECK(run.frames.size() == 3);
     CHECK(run.status == CameraState::Connected);
-    CHECK(server.readers() == std::vector<std::string>{"ffmpeg", "ffmpeg", "plain"});
+#ifdef ETVR_HAVE_JPEG
+    CHECK(server.readers() == std::vector<std::string>{"plain"});
+#endif
 }
+
+TEST_CASE("colour cameras use FFmpeg, including after a monochrome first frame") {
+    const std::string colour = encode(cv::Mat(200, 400, CV_8UC3, cv::Scalar(10, 100, 240)));
+    for (bool switches : {false, true}) {
+        CAPTURE(switches);
+        const Server server({.pictures = {switches ? eyes_jpeg() : colour, colour}});
+        const Run run(server.url());
+        REQUIRE(run.frames.size() == 3);
+        CHECK(server.readers() == std::vector<std::string>{"plain", "ffmpeg"});
+        const auto pixel = run.frames.back().image.at<cv::Vec3b>(0, 0);
+        CHECK(pixel[0] < 20);
+        CHECK(pixel[2] > 230);
+    }
+}
+
+TEST_CASE("other content and logins go on to FFmpeg") {
+    const Event never;
+    const Server video({.content_type = "video/mp4", .body = "video"});
+    const Server parts({.body = "--frame\r\nContent-Type: video/h264\r\n\r\nvideo"});
+    const Server login;
+    std::string address = login.url();
+    address.insert(7, "name:pass@");
+    for (const std::string& url : {video.url(), parts.url(), address}) {
+        const HttpProbe probe = probe_http_camera(url, never);
+        CHECK(probe.answered);
+        CHECK_FALSE(probe.capture);
+    }
+}
+
+#ifdef ETVR_HAVE_JPEG
+TEST_CASE("padding before a picture's end marker is fine") {
+    std::string padded = eyes_jpeg();
+    padded.insert(padded.size() - 2, 16, '\0');
+    const Server server({.pictures = {padded}});
+    const Event never;
+    HttpProbe probe = probe_http_camera(server.url(), never);
+    REQUIRE(probe.capture);
+    cv::Mat image;
+    CHECK(probe.capture->read(image));
+}
+
+TEST_CASE("a stream the plain reader cannot read goes on to FFmpeg") {
+    std::string endless = eyes_jpeg();
+    endless.resize(endless.size() - 2);
+    const Server server({.pictures = {endless}});
+    const Event never;
+    const HttpProbe probe = probe_http_camera(server.url(), never);
+    CHECK(probe.answered);
+    CHECK_FALSE(probe.capture);
+}
+
+TEST_CASE("a monochrome eye stays within two levels of FFmpeg") {
+    const cv::Mat eye = cv::imread(ETVR_FIXTURES "/trackers/eye_open.png", cv::IMREAD_GRAYSCALE);
+    REQUIRE_FALSE(eye.empty());
+    const Server server({.pictures = {encode(eye)}});
+    Event cancelled;
+    HttpProbe probe = probe_http_camera(server.url(), cancelled);
+    REQUIRE(probe.capture);
+    cv::Mat image, reference;
+    REQUIRE(probe.capture->read(image));
+    probe.capture.reset();
+    cv::VideoCapture ffmpeg(server.url(), cv::CAP_FFMPEG);
+    REQUIRE(ffmpeg.read(reference));
+    CHECK(cv::norm(image, reference, cv::NORM_INF) <= 2);
+}
+
+TEST_CASE("spaces, unusual multipart headers and changing sizes keep a single connection") {
+    const auto small = encode(cv::Mat(16, 16, CV_8UC1, cv::Scalar(90)));
+    const Server server({.content_type = "Multipart/X-Mixed-Replace ; boundary=\"--other\"",
+                         .pictures = {eyes_jpeg(), small}});
+    const Run run("  " + server.url() + "my eye.mjpg  ");
+    REQUIRE(run.frames.size() == 3);
+    CHECK(server.readers() == std::vector<std::string>{"plain"});
+    CHECK(run.frames.back().image.size() == cv::Size(16, 16));
+    CHECK(run.frames.back().image.type() == CV_8UC3);
+    CHECK(mean(run.frames.back().image) == 90);
+}
+#endif

@@ -23,7 +23,6 @@ namespace {
 const log::Logger logger("next_processing");
 
 constexpr double kRecenterDelayS = 0.2;  // the gaze is held this long before it becomes the centre
-constexpr double kLogEveryS = 5.0;
 constexpr double kClosedBelow = 0.08;
 
 double setting_number(const std::string& text) {
@@ -49,8 +48,6 @@ std::string list_text(const std::vector<double>& values) {
 
 }  // namespace
 
-bool next_lid_wanted(const Settings& settings) { return settings.gui_NEXT_lid && !next_selected(settings) && !settings.gui_LEAP; }
-
 // ---- Eyelids
 
 LidThresholds lid_thresholds_for_eye(const Settings& settings, EyeId eye) {
@@ -59,7 +56,10 @@ LidThresholds lid_thresholds_for_eye(const Settings& settings, EyeId eye) {
 }
 
 bool next_eyelid_tuning_active(const Settings& settings, EyeId eye) {
-    const LidThresholds thresholds = lid_thresholds_for_eye(settings, eye);
+    return custom_lid_thresholds(lid_thresholds_for_eye(settings, eye));
+}
+
+bool custom_lid_thresholds(const LidThresholds& thresholds) {
     return std::abs(thresholds.close - kDefaultLidCloseThreshold) > 1e-9 || std::abs(thresholds.widen - kDefaultLidWidenThreshold) > 1e-9;
 }
 
@@ -378,9 +378,6 @@ struct NextProcessing::Impl {
         out.squeeze = output.squeeze;
         out.pupil = frame.pupil;
         const cv::Point2d gaze = calibrate(model_gaze, *cal, settings);
-        out.raw_x = clip(gaze.x, 1.0);
-        out.raw_y = clip(gaze.y, 1.0);
-
         const auto transform = expression_transform(*cal, settings);
         const auto openness = transform->openness(output.eyelid, output.squeeze);
         out.openness = openness.tuned;
@@ -411,28 +408,6 @@ struct NextProcessing::Impl {
         if (out.openness < kClosedBelow) out.openness = 0.0;
         out.y = hold_squint(out.y, out.openness, frame, settings);
         return out;
-    }
-
-    std::optional<double> lid(const cv::Mat& raw, std::optional<double> capture_ts, const Config& config) {
-        std::optional<NextFrame> frame;
-        try {
-            frame = infer(raw, capture_ts, config);
-        } catch (const std::exception& e) {
-            const double now = clock();
-            if (!lid_error_logged || now - *lid_error_logged >= kLogEveryS) {
-                lid_error_logged = now;
-                logger.error("NEXT lid failed on a frame ({}); eyelid not updated: {}", static_cast<int>(eye), e.what());
-            }
-        }
-        if (!frame) return std::nullopt;
-        CalibrationPtr cal;
-        {
-            std::lock_guard lock(mutex);
-            cal = calibration;
-        }
-        const auto openness = expression_transform(*cal, config.settings)->openness(frame->output.eyelid, frame->output.squeeze);
-        runtime_state::set_value(raw_lid_key, openness.calibrated);
-        return openness.tuned < kClosedBelow ? 0.0 : openness.tuned;
     }
 
     // ---- The calibration, from any thread
@@ -473,7 +448,6 @@ struct NextProcessing::Impl {
     std::string model_path;
     bool fit_mismatch_logged = false;
     std::optional<SquintYHold> squint_hold;
-    std::optional<double> lid_error_logged;
     std::optional<double> armed_at;  // when this eye first saw the open recenter request
     int answered_request = 0;
     std::optional<cv::Point2d> centre;  // model gaze
@@ -519,10 +493,6 @@ std::optional<NextFrame> NextProcessing::infer(const cv::Mat& raw, std::optional
 }
 
 NextEyeState NextProcessing::apply(const NextFrame& frame, const Config& config) { return impl_->apply(frame, config); }
-
-std::optional<double> NextProcessing::lid(const cv::Mat& raw, std::optional<double> capture_ts, const Config& config) {
-    return impl_->lid(raw, capture_ts, config);
-}
 
 cv::Mat NextProcessing::picture(const cv::Mat& raw, const Config& config) { return impl_->picture(raw, config); }
 

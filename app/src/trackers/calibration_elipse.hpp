@@ -1,4 +1,4 @@
-// The pixel trackers' gaze calibration: an axis-aligned ellipse around the pupil positions seen (utils/calibration_elipse.py)
+// LEAP's gaze calibration: an axis-aligned ellipse around the pupil positions seen (utils/calibration_elipse.py)
 #pragma once
 #include <array>
 #include <optional>
