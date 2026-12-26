@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <system_error>
 
+#include <nlohmann/json.hpp>
+
+#include "core/ascii.hpp"
 #include "core/field_names.inc"
 #include "core/log.hpp"
 
@@ -37,8 +40,7 @@ bool read(const Json& j, bool& out) {
         return out = v == 1.0, true;
     }
     if (!j.is_string()) return false;
-    std::string text = j.get<std::string>();
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string text = ascii::lower(j.get_ref<const std::string&>());
     for (const char* yes : {"1", "true", "t", "yes", "y", "on"})
         if (text == yes) return out = true, true;
     for (const char* no : {"0", "false", "f", "no", "n", "off"})
@@ -55,7 +57,7 @@ bool read(const Json& j, double& out) {
     return v ? (out = *v, true) : false;
 }
 bool read(const Json& j, std::string& out) { return j.is_string() ? (out = j.get<std::string>(), true) : false; }
-bool read(const Json& j, Json& out) { return j.is_object() ? (out = j, true) : false; }
+bool read(const Json& j, JsonObject& out) { return j.is_object() ? (out = j, true) : false; }
 bool read(const Json& j, EyeId& out) {
     int v = 0;
     if (!read(j, v) || v < 0 || v > static_cast<int>(EyeId::Bsb2e)) return false;
@@ -105,6 +107,7 @@ Json write(const CaptureSource& s) {
     if (const auto* text = std::get_if<std::string>(&s)) return *text;
     return nullptr;
 }
+Json write(const JsonObject& object) { return *object; }
 template <class T>
 Json write(const T& v);
 template <class T>
@@ -216,6 +219,10 @@ bool present(const Json& object, const char* key) { return object.contains(key) 
 
 }  // namespace
 
+JsonObject::JsonObject() : JsonObject(Json::object()) {}
+JsonObject::JsonObject(Json value) : value_(std::make_shared<const Json>(std::move(value))) {}
+bool JsonObject::operator==(const JsonObject& other) const { return value_ == other.value_ || *value_ == *other.value_; }
+
 // ---- Capture sources
 
 bool has_source(const CaptureSource& source) {
@@ -236,14 +243,12 @@ std::string http_source_url(std::string_view address) {
 }
 
 CaptureSource parse_source(std::string_view typed) {
-    const auto first = typed.find_first_not_of(" \t\r\n");
-    if (first == std::string_view::npos) return {};
-    const std::string address(typed.substr(first, typed.find_last_not_of(" \t\r\n") - first + 1));
-    if (address.size() < 10 && std::all_of(address.begin(), address.end(), [](unsigned char c) { return std::isdigit(c); }))
-        return std::stoi(address);
-    const auto starts = [&](std::string_view p) { return address.rfind(p, 0) == 0; };
-    if (starts("COM") || starts("/dev") || starts("uvc:") || address.find("://") != std::string::npos) return address;
-    if (address.size() >= 4 && address.compare(address.size() - 4, 4, ".mp4") == 0) return address;
+    const std::string address(ascii::trimmed(typed));
+    if (address.empty()) return {};
+    if (address.size() < 10 && std::all_of(address.begin(), address.end(), ascii::is_digit)) return std::stoi(address);
+    if (address.starts_with("COM") || address.starts_with("/dev") || address.starts_with("uvc:") || address.ends_with(".mp4") ||
+        address.find("://") != std::string::npos)
+        return address;
     if (address.size() > 5) return http_source_url(address);
     return address;
 }
@@ -334,10 +339,9 @@ Json migrate_config(Json data) {
     if (stored < 5) settings.erase("gui_NEXT_calibration");
     if (stored < 6 && data.contains("settings")) {
         // "TOBII LARGE" became headset PSVR + size LARGE
-        std::string variant = truthy(settings, "gui_model_variant") && settings["gui_model_variant"].is_string()
-                                  ? settings["gui_model_variant"].get<std::string>()
-                                  : "ETVR";
-        std::transform(variant.begin(), variant.end(), variant.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        const std::string variant = truthy(settings, "gui_model_variant") && settings["gui_model_variant"].is_string()
+                                        ? ascii::upper(settings["gui_model_variant"].get_ref<const std::string&>())
+                                        : "ETVR";
         std::vector<std::string> parts;
         for (size_t at = 0; (at = variant.find_first_not_of(" \t", at)) != std::string::npos;) {
             const size_t end = std::min(variant.find_first_of(" \t", at), variant.size());
@@ -449,36 +453,8 @@ void ConfigStore::update(const Json& settings, bool save_now) {
             else logger.warning("Settings field {} does not exist", name);
         }
     });
-    notify(applied, std::nullopt);
+    notify(applied);
     if (save_now) save();
-}
-
-bool ConfigStore::update_eye(EyeId eye, const Json& fields, bool save_now, bool notify_listeners) {
-    if (eye != EyeId::Left && eye != EyeId::Right) return false;
-    CaptureSource source;
-    const bool has_new_source = fields.contains("capture_source");
-    if (has_new_source) {
-        read(fields["capture_source"], source);
-        if (const auto* text = std::get_if<std::string>(&source)) source = parse_source(*text);
-        const auto config = get();
-        if (config->eye(eye == EyeId::Left ? EyeId::Right : EyeId::Left).capture_source == source) {
-            logger.warning("Capture source {} already in use by the other camera.", source_text(source));
-            return false;
-        }
-    }
-    bool changed = false;
-    edit([&](Config& config) {
-        CameraConfig& camera = config.eye(eye);
-        const Json before = camera_to_json(camera);
-        Json rest = fields;
-        rest.erase("capture_source");
-        read_fields(rest, camera, EachCamera{}, "", nullptr);
-        if (has_new_source) camera.capture_source = source;
-        changed = camera_to_json(camera) != before;
-    });
-    if (save_now) save();
-    if (notify_listeners) notify(fields, eye);
-    return changed;
 }
 
 void ConfigStore::disable_saving() {
@@ -486,9 +462,9 @@ void ConfigStore::disable_saving() {
     saving_disabled_ = true;
 }
 
-void ConfigStore::save(bool write_backup) {
+bool ConfigStore::save(bool write_backup) {
     std::lock_guard lock(save_mutex_);
-    if (saving_disabled_) return;
+    if (saving_disabled_) return true;
     const std::string data = to_json(*get()).dump(-1, ' ', false, Json::error_handler_t::replace);
     std::optional<std::string> previous;
     std::error_code ec;
@@ -497,7 +473,7 @@ void ConfigStore::save(bool write_backup) {
     } catch (const std::exception&) {
     }
     const bool unchanged = previous == data;
-    if (write_backup && unchanged && paths::fs::exists(backup_file(), ec)) return;
+    if (write_backup && unchanged && paths::fs::exists(backup_file(), ec)) return true;
     try {
         // A corrupt main file must never overwrite a good backup; clearing the settings must not keep the old ones
         if (!write_backup) paths::atomic_write(backup_file(), data);
@@ -505,29 +481,29 @@ void ConfigStore::save(bool write_backup) {
     } catch (const std::exception& e) {
         logger.debug("Could not write the settings backup: {}", e.what());
     }
-    if (unchanged) return;
+    if (unchanged) return true;
     try {
         paths::atomic_write(file(), data);
     } catch (const std::exception& e) {
         logger.error("Could not save the settings: {}", e.what());
-        throw;
+        return false;
     }
     logger.info("Config saved successfully");
+    return true;
 }
 
-void ConfigStore::add_listener(Listener listener, std::optional<EyeId> eye) {
+void ConfigStore::add_listener(Listener listener) {
     std::lock_guard lock(mutex_);
-    listeners_.emplace_back(std::move(listener), eye);
+    listeners_.push_back(std::move(listener));
 }
 
-void ConfigStore::notify(const Json& changes, std::optional<EyeId> eye) {
+void ConfigStore::notify(const Json& changes) {
     decltype(listeners_) listeners;
     {
         std::lock_guard lock(mutex_);
         listeners = listeners_;
     }
-    for (const auto& [listener, wanted] : listeners)
-        if (!eye || !wanted || *eye == *wanted) listener(changes);
+    for (const Listener& listener : listeners) listener(changes);
 }
 
 }  // namespace etvr

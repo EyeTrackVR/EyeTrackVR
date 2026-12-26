@@ -137,8 +137,10 @@ std::vector<std::pair<std::string, std::string>> pnp_cameras() {
 
 std::vector<UvcCamera> windows_uvc_cameras() {
     const ComScope com;
+    const auto names = directshow_names();
+    if (names && names->empty()) return {};  // the ids cost far more than the names, and an unplugged camera is looked for all the time
     const auto pnp = pnp_cameras();
-    if (const auto names = directshow_names()) return pair_windows_cameras(*names, pnp);
+    if (names) return pair_windows_cameras(*names, pnp);
     std::vector<UvcCamera> cameras;
     for (const auto& [name, id] : pnp) cameras.push_back({static_cast<int>(cameras.size()), name, id});
     return cameras;

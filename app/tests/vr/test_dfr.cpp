@@ -15,7 +15,7 @@ using private_files::TempDir;
 namespace {
 
 ModuleLoaded with(std::set<std::string> modules) {
-    return [modules = std::move(modules)](std::string_view dll) { return std::optional(modules.count(std::string(dll)) > 0); };
+    return [modules = std::move(modules)](std::string_view dll) { return std::optional(modules.contains(std::string(dll))); };
 }
 using Found = std::pair<Method, std::string>;
 
@@ -37,7 +37,7 @@ TEST_CASE("the method follows the game and what it has loaded") {
 TEST_CASE("an OpenXR game's state comes from the layer's report") {
     constexpr int64_t kNow = 1'000'000'000;
     xr_apps::XrApp quad, reading, runtime, restart, dcs, none, steamvr;
-    for (xr_apps::XrApp* app : {&quad, &reading, &restart, &dcs}) app->gaze_source = xr_apps::kGazeEtvr;
+    for (xr_apps::XrApp* app : {&quad, &reading, &restart, &dcs}) app->gaze_source = "etvr";
     quad.qvf = true;
     quad.qvf_gaze_reads = 50;
     quad.last_gaze_unix_ms = kNow - 100;
@@ -88,10 +88,10 @@ TEST_CASE("every state, method and quality has a text") {
     i18n::init("en");
     for (const Method method : {Method::Auto, Method::Inject, Method::Native, Method::OpenXr, Method::None}) {
         CHECK(parse_method(method_key(method)) == method);
-        CHECK(tr(std::string("dfr.method_") + method_key(method)).rfind("dfr.", 0) != 0);
+        CHECK(!tr(std::string("dfr.method_") + method_key(method)).starts_with("dfr."));
     }
     CHECK_FALSE(parse_method("magic"));
-    for (const Quality& quality : kQualities) CHECK(tr(std::string("dfr.quality_") + quality.name).rfind("dfr.", 0) != 0);
+    for (const Quality& quality : kQualities) CHECK(!tr(std::string("dfr.quality_") + quality.name).starts_with("dfr."));
     CHECK(user_qualities(true) == std::vector<std::string>{"maximum", "balanced", "minimum"});
     CHECK(user_qualities(false).back() == "debug");
 }

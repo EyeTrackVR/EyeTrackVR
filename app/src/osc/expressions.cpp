@@ -79,7 +79,6 @@ uint8_t face_byte(double value) {
     return static_cast<uint8_t>(std::nearbyint(std::clamp(value, 0.0, 1.0) * 255.0));
 }
 
-bool starts_with(std::string_view text, std::string_view start) { return text.substr(0, start.size()) == start; }
 bool contains(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
 
 }  // namespace
@@ -348,9 +347,9 @@ std::array<uint8_t, kFaceV1Size> compute_face_v1(const UnifiedTrackingData& data
 }
 
 bool is_eye_param(std::string_view name) {
-    if (!starts_with(name, "v2/")) return true;
+    if (!name.starts_with("v2/")) return true;
     name.remove_prefix(3);
-    return starts_with(name, "Eye") || starts_with(name, "Pupil") || starts_with(name, "Brow") || starts_with(name, "CheekSquint");
+    return name.starts_with("Eye") || name.starts_with("Pupil") || name.starts_with("Brow") || name.starts_with("CheekSquint");
 }
 
 bool native_gaze_relevant(const std::vector<AvatarParameter>& parameters) {

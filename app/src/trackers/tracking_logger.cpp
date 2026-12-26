@@ -2,7 +2,6 @@
 
 #include <fmt/format.h>
 
-#include <ctime>
 #include <exception>
 #include <ios>
 #include <iterator>
@@ -10,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "core/local_time.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
 
@@ -21,18 +21,6 @@ const log::Logger logger("logging_utils");
 constexpr const char* kSentinel = "enable_tracking_log";
 constexpr double kCheckIntervalS = 1.0;
 constexpr int kFlushRows = 60;
-
-std::string file_name() {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    return fmt::format("tracking-{:04}{:02}{:02}-{:02}{:02}{:02}.csv", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
-                       local.tm_hour, local.tm_min, local.tm_sec);
-}
 
 }  // namespace
 
@@ -56,7 +44,7 @@ bool TrackingLogger::active() {
     for (const auto& directory : sentinel_directories_) wanted = wanted || std::filesystem::exists(directory / kSentinel, ec);
     if (wanted && !file_.is_open()) {
         try {
-            file_path_ = log_directory_() / file_name();
+            file_path_ = log_directory_() / local_time_text("tracking-%Y%m%d-%H%M%S.csv");
             file_.clear();
             file_.open(file_path_, std::ios::binary | std::ios::trunc);
             if (!file_) throw std::runtime_error("cannot write " + paths::to_utf8(file_path_));

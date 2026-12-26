@@ -1,8 +1,10 @@
 #include "ui/shell.hpp"
 
 #include <cui/cui_app.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <optional>
@@ -14,6 +16,11 @@
 #include "ui/dialogs.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets.hpp"
+
+#ifdef __APPLE__
+extern "C" void* objc_autoreleasePoolPush();
+extern "C" void objc_autoreleasePoolPop(void* pool);
+#endif
 
 namespace etvr {
 
@@ -160,7 +167,7 @@ void Shell::frame(cui_ctx* ctx) {
         const ui::Frame root(ctx, light);
         if (visible()) refresh_hz = content(ctx);
     }
-    if (window_ && title_bar_light_ != light) {
+    if (window_ && title_bar_light_ != int{light}) {
         native::set_title_bar(window_, theme::palette(light).bg, light);
         title_bar_light_ = light;
     }
@@ -292,7 +299,14 @@ bool Shell::run() {
     ui_thread::set_wake([this] {
         if (!woken_.exchange(true)) native::wake();
     });
-    const int result = cui_app_run(&desc, [](cui_ctx* ctx, void* self) { static_cast<Shell*>(self)->frame(ctx); }, this);
+    const auto draw = [](cui_ctx* ctx, void* self) {
+#ifdef __APPLE__
+        // CUI has none around the frame, and what AppKit leaves behind at every look at the window would pile up
+        const std::unique_ptr<void, decltype(&objc_autoreleasePoolPop)> pool(objc_autoreleasePoolPush(), objc_autoreleasePoolPop);
+#endif
+        static_cast<Shell*>(self)->frame(ctx);
+    };
+    const int result = cui_app_run(&desc, draw, this);
     ui_thread::set_wake({});
     native::set_wake_window(nullptr);
     window_ = nullptr;

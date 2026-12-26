@@ -6,6 +6,7 @@
 #include "next/next_helpers.hpp"
 #include "next/next_smooth.hpp"
 #include "next/next_stereo_model.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::next_test;
@@ -78,7 +79,7 @@ SharedPass pass_of(int64_t id, const std::array<float, 8>& result, bool both, do
 }  // namespace
 
 TEST_CASE("the filters of the shared model give Python's numbers") {
-    const Json golden = load_golden("filters.json");
+    const Json golden = golden_json("next/filters.json");
     for (const Json& run : golden["stereo"]) check_filter(run);
     check_filter(golden["stereo_8"]);
 
@@ -103,7 +104,7 @@ TEST_CASE("the filters of the shared model give Python's numbers") {
 }
 
 TEST_CASE("the eyes are synced as in Python, also for an eye that asks a pass late") {
-    const Json golden = load_golden("filters.json")["coupling"];
+    const Json golden = golden_json("next/filters.json")["coupling"];
     NextExpressionCoupler coupler;
     const SyncRange lid = lid_sync_range(kDefaultSync), brow = brow_sync_range(80);
     std::vector<SharedPass> passes;

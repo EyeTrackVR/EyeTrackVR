@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "camera/quest_link.hpp"
@@ -60,8 +61,11 @@ void paint_box(cui_ctx* ctx, cui_rect area, void* user) {
     const auto& p = *static_cast<const Painted*>(user);
     const float left = area.x + (area.w - p.width) / 2, top = area.y + (area.h - p.height) / 2;
     const auto at = [](double fraction, float size) { return std::round(static_cast<float>(fraction) * size); };
-    const float x0 = left + at(p.box[0], p.width), y0 = top + at(p.box[1], p.height);
-    const float x1 = left + at(p.box[0] + p.box[2], p.width), y1 = top + at(p.box[1] + p.box[3], p.height);
+    // On whole pixels: the dark areas meet there, and half covered rows would show as lines
+    const float dpi = cui_dpi_scale(ctx);
+    const auto whole = [dpi](float y) { return std::round(y * dpi) / dpi; };
+    const float x0 = left + at(p.box[0], p.width), y0 = whole(top + at(p.box[1], p.height));
+    const float x1 = left + at(p.box[0] + p.box[2], p.width), y1 = whole(top + at(p.box[1] + p.box[3], p.height));
     const cui_color dark = cui_alpha(cui_color{0, 0, 0, 255}, 2.0f / 3);  // outside the crop
     const auto fill = [&](float x, float y, float w, float h, cui_color color) {
         if (w > 0 && h > 0) cui_draw_rect(ctx, {x, y, w, h}, CUI_CORNERS(0), color);
@@ -158,7 +162,7 @@ void NextCropEditor::refresh(Eye& eye, const Config& config) {
 
 void NextCropEditor::canvas(cui_ctx* ctx, Eye& eye, const CameraConfig& camera) {
     const auto square = ui::stack(ctx, {.width = CUI_PX(kSize), .height = CUI_PX(kSize), .align = CUI_ALIGN_CENTER,
-                                        .justify = CUI_JUSTIFY_CENTER, .bg = theme::colors(ctx).surface});
+                                        .justify = CUI_JUSTIFY_CENTER, .bg = theme::colors(ctx).surface, .radius = 8});
     if (eye.picture.empty()) {
         eye.held = false;
         const auto pad = ui::column(ctx, {.width = CUI_FILL, .pad_x = 8});

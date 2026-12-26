@@ -42,7 +42,6 @@ class var:
 
 
 OVERLAY_RUN_SMARTCAL = "smartcal"
-OVERLAY_RUN_RANGE_CHECK = "range_check"
 OVERLAY_RUN_REFINE = "refine"
 
 

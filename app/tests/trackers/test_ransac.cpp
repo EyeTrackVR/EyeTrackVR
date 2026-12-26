@@ -4,12 +4,33 @@
 #include <opencv2/imgproc.hpp>
 
 #include "golden_images.hpp"
+#include "support.hpp"
 #include "trackers/ransac.hpp"
 
 using namespace etvr;
 
+TEST_CASE("the own blur equals OpenCV's in every pixel") {
+    cv::RNG rng(4);
+    PupilBlur blur;
+    const auto check = [&](const cv::Mat& picture) {
+        CAPTURE(picture.cols);
+        CAPTURE(picture.rows);
+        cv::Mat expected, found;
+        cv::GaussianBlur(picture, expected, {9, 9}, 10, 0, cv::BORDER_DEFAULT | cv::BORDER_ISOLATED);
+        blur.run(picture, found);
+        CHECK(cv::norm(found, expected, cv::NORM_INF) == 0);
+    };
+    cv::Mat large(240, 320, CV_8U);
+    rng.fill(large, cv::RNG::UNIFORM, 0, 256);
+    check(large);
+    check(large({37, 21, 101, 90}));
+    check(cv::Mat(64, 64, CV_8U, cv::Scalar(255)));
+    for (int height = 1; height <= 20; ++height)
+        for (int width = 1; width <= 20; ++width) check(large({height, width, width, height}));
+}
+
 TEST_CASE("the ellipse fit equals Python's for the same draws") {
-    const auto golden = golden_json("ransac.json");
+    const auto golden = golden_json("trackers/ransac.json");
     for (const auto& c : golden["fits"]) {
         std::vector<cv::Point> points;
         for (const auto& p : c["points"]) points.emplace_back(p[0].get<int>(), p[1].get<int>());
@@ -34,7 +55,7 @@ TEST_CASE("points that are no ellipse give no fit") {
 }
 
 TEST_CASE("RANSAC finds the pupils Python finds") {
-    const auto golden = golden_json("ransac.json");
+    const auto golden = golden_json("trackers/ransac.json");
     for (const auto& row : golden["frames"]) {
         const std::string name = row["image"];
         CAPTURE(name);

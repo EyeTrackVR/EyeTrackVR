@@ -1,11 +1,12 @@
 #include "calibration/next_refine_overlay.hpp"
 
 #include <array>
-#include <cmath>
 #include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "core/calibration_state.hpp"
 #include "core/i18n.hpp"
@@ -55,14 +56,14 @@ void log_eye(const char* name, const std::optional<refinement::EyeExpressionRefi
                 eye->pupil_range ? fmt::format("[{}, {}]", (*eye->pupil_range)[0], (*eye->pupil_range)[1]) : "None");
 }
 
-bool fit_and_store(const NextRefinement& refinement, const ExpressionCaptureController& controller,
-                   const std::vector<refinement::PassRecord>& frames, ConfigStore& config) {
+bool fit_expression(const NextRefinement& refinement, const ExpressionCaptureController& controller,
+                    const std::vector<refinement::PassRecord>& frames, ConfigStore& config) {
     const auto state = refinement::fit_expression_refinement(controller.step_frames(frames), refinement.model(), refinement.feat_dim());
     if (!state) {
         logger.warning("NEXT expression refinement: not enough usable frames ({} recorded); kept the previous one.", frames.size());
         return false;
     }
-    config.edit([&](Config& c) { c.settings.next_refine_expression = state->to_json(); }, true);
+    config.edit([&](Config& c) { c.settings.next_refine_expression = state->to_json(); });
     log_eye("l", state->left);
     log_eye("r", state->right);
     return true;
@@ -159,9 +160,10 @@ void next_expression_refine_overlay(ConfigStore& config, NextRefinement& refinem
         overlay->close();
         model.reset();
         if (frames) {
-            const bool stored = fit_and_store(refinement, controller, *frames, config);
-            announce(tools, tr(stored ? "refine.applied" : "refine.not_applied"), stored);
-            if (!stored && notify) calibration_state::notify_user("refine.failed");
+            const bool fitted = fit_expression(refinement, controller, *frames, config);
+            // One that is gone after a restart is no success
+            if (!fitted || config.save()) announce(tools, tr(fitted ? "refine.applied" : "refine.not_applied"), fitted);
+            if (!fitted && notify) calibration_state::notify_user("refine.failed");
         }
     } catch (const OverlayTimeout&) {
         logger.warning("NEXT expression refinement timed out before completion.");

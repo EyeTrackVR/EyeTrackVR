@@ -2,6 +2,8 @@
 
 #include <mutex>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "platform/bundle_paths.hpp"
 #include "platform/os.hpp"
@@ -93,11 +95,19 @@ const Api& load_api() {
 std::string error_name(const char* symbol, int code) {
     if (!symbol || !*symbol) return "error " + std::to_string(code);
     const std::string_view name(symbol);
-    return std::string(name.substr(0, 2) == "VR" ? name.substr(2) : name);
+    return std::string(name.starts_with("VR") ? name.substr(2) : name);
 }
 
 [[noreturn]] void throw_init_error(const Api& api, ::vr::EVRInitError error) {
     throw OpenVrInitError(error, error_name(api.error_symbol(error), error));
+}
+
+// A text of OpenVR: read(nullptr, 0) gives its size, with the zero at the end
+template <class Read>
+std::string read_string(const Read& read) {
+    std::string value(read(nullptr, 0), '\0');
+    if (!value.empty()) read(value.data(), static_cast<uint32_t>(value.size()));
+    return value.c_str();
 }
 
 template <class Interface>
@@ -211,10 +221,9 @@ public:
         const auto read = [&](char* text, uint32_t size) {
             return system_->GetStringTrackedDeviceProperty(::vr::k_unTrackedDeviceIndex_Hmd, property, text, size, &error);
         };
-        std::string value(read(nullptr, 0), '\0');
-        if (!value.empty()) read(value.data(), static_cast<uint32_t>(value.size()));
+        const std::string value = read_string(read);
         if (error != ::vr::TrackedProp_Success) throw OpenVrError(property_error_name(error));
-        return value.c_str();  // the size counts the end
+        return value;
     }
     std::pair<bool, ::vr::ETrackedPropertyError> hmd_bool(::vr::ETrackedDeviceProperty property) override {
         ::vr::ETrackedPropertyError error = ::vr::TrackedProp_Success;
@@ -239,11 +248,10 @@ public:
         const auto read = [&](char* text, uint32_t size) {
             return apps_->GetApplicationPropertyString(app_key.c_str(), property, text, size, &error);
         };
-        std::string value(read(nullptr, 0), '\0');
-        if (!value.empty()) read(value.data(), static_cast<uint32_t>(value.size()));
+        const std::string value = read_string(read);
         if (error == ::vr::VRApplicationError_PropertyNotSet) return "";
         check(error);
-        return value.c_str();
+        return value;
     }
     void add_application_manifest(const fs::path& manifest) override {
         check(apps_->AddApplicationManifest(paths::to_utf8(manifest).c_str()));

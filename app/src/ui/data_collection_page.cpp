@@ -45,7 +45,7 @@ void DataCollectionPage::on_show() {
         logger.warning("Contribution storage could not be used");
     }
     if (session_) return;
-    dialogs::show_error(tr("data_collection.storage_error_title"), tr("data_collection.storage_error"));
+    dialogs::show_message(tr("data_collection.storage_error_title"), tr("data_collection.storage_error"));
     context_.navigator.show("tracking");
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "core/ascii.hpp"
 #include "platform/os.hpp"
 #ifdef _WIN32
 #include "platform/win_util.hpp"
@@ -18,9 +19,7 @@ std::string lower(std::string_view text) {
                   static_cast<int>(wide.size()), nullptr, nullptr, 0);
     return win::utf8(wide);
 #else
-    std::string out(text);
-    std::transform(out.begin(), out.end(), out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; });
-    return out;
+    return ascii::lower(text);
 #endif
 }
 

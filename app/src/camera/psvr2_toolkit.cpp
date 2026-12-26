@@ -9,6 +9,7 @@
 
 #include "camera/byte_order.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/log.hpp"
 
@@ -21,7 +22,7 @@ constexpr double kPollS = 0.002;
 constexpr const char* kFolderNote = "psvr2tk_capi_path.txt";
 
 bool take_prefix(std::string_view& text, std::string_view prefix) {
-    if (!source_address::equals(text.substr(0, prefix.size()), prefix)) return false;
+    if (!ascii::equals(text.substr(0, prefix.size()), prefix)) return false;
     text.remove_prefix(prefix.size());
     return true;
 }
@@ -41,16 +42,16 @@ bool is_psvr2_mode(const Settings& settings) {
 
 bool replaceable(const CaptureSource& source) {
     const std::string address = source_text(source);
-    std::string_view text = source_address::trimmed(address);
+    std::string_view text = ascii::trimmed(address);
     if (text.empty()) return true;
     // http(s)://, then the address of a tracker's own page: etvr*.local or this PC
     if (!take_prefix(text, "http://")) take_prefix(text, "https://");
     if (!text.empty() && text.back() == '/') text.remove_suffix(1);
-    if (source_address::equals(text, "127.0.0.1") || source_address::equals(text, "localhost")) return true;
+    if (ascii::equals(text, "127.0.0.1") || ascii::equals(text, "localhost")) return true;
     constexpr std::string_view kDomain = ".local";
     if (!take_prefix(text, "etvr") || text.size() < kDomain.size()) return false;
     const std::string_view rest = text.substr(0, text.size() - kDomain.size());
-    return source_address::equals(text.substr(rest.size()), kDomain) && std::all_of(rest.begin(), rest.end(), [](char c) {
+    return ascii::equals(text.substr(rest.size()), kDomain) && std::all_of(rest.begin(), rest.end(), [](char c) {
                const auto byte = static_cast<unsigned char>(c);
                return byte >= 0x80 || std::isalnum(byte) || c == '_' || c == '-';
            });
@@ -80,11 +81,7 @@ bool fix_saved_source(ConfigStore& store, bool is_supported) {
     if (!has_source(source) && !config->settings.gui_setup_wizard_done) return false;  // the setup wizard opens and fills it in
     logger.info("PSVR2 mode: using the PSVR2 Toolkit's eye cameras instead of {}",
                 std::holds_alternative<std::monostate>(source) ? "None" : "'" + source_text(source) + "'");
-    try {
-        store.edit([](Config& change) { change.left_eye.capture_source = change.right_eye.capture_source = std::string(kSource); }, true);
-    } catch (const std::exception& e) {
-        logger.warning("Could not save the PSVR2 camera source: {}", e.what());
-    }
+    store.edit([](Config& change) { change.left_eye.capture_source = change.right_eye.capture_source = std::string(kSource); }, true);
     return true;
 }
 
@@ -123,9 +120,9 @@ bool toolkit_installed(const std::vector<std::string>& temp_folders, const std::
             std::ifstream file(paths::from_utf8(temp) / kFolderNote, std::ios::binary);
             std::array<char, 1024> note;
             file.read(note.data(), note.size());
-            const std::string folder(source_address::trimmed({note.data(), static_cast<size_t>(file.gcount())}));
+            const std::string folder(ascii::trimmed({note.data(), static_cast<size_t>(file.gcount())}));
             // A folder on this PC only: looking at \\server\share would sign in to it
-            const bool local = folder.size() >= 3 && source_address::lower(folder[0]) >= 'a' && source_address::lower(folder[0]) <= 'z' &&
+            const bool local = folder.size() >= 3 && ascii::is_alpha(folder[0]) &&
                                folder[1] == ':' && (folder[2] == '\\' || folder[2] == '/');
             if (local && folder.find('\0') == std::string::npos && is_folder(folder)) return true;
         } catch (const std::exception&) {  // a name this system can't have

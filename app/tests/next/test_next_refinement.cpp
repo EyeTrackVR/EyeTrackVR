@@ -2,21 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 
 #include "core/log.hpp"
 #include "doctest.h"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::refinement;
 
 namespace {
 
-Json golden() {
-    std::ifstream file(ETVR_FIXTURES "/next/refinement.json");
-    REQUIRE(file);
-    return Json::parse(file);
-}
+Json golden() { return golden_json("next/refinement.json"); }
 
 constexpr int kDim = 40, kChannels = 24, kHeight = 6, kWidth = 5;
 constexpr std::array<int, 3> kTapShape = {kChannels, kHeight, kWidth};
@@ -434,7 +430,7 @@ TEST_CASE("a mapping is inverted where it can be") {
 
 TEST_CASE("capture windows pair up by dot") {
     const std::vector<CaptureEvent> events = {{0.0, "ready", true}, {1.0, "capture", 0},  {1.5, "captured", 0}, {2.0, "capture", 1},
-                                              {3.0, "capture", 0},  {3.5, "captured", 0}, {4.0, "captured", 2}, {5.0, "end", nullptr}};
+                                              {3.0, "capture", 0},  {3.5, "captured", 0}, {4.0, "captured", 2}, {5.0, "end", {}}};
     const auto windows = capture_windows(events);
     REQUIRE(windows.size() == 1);
     CHECK(windows.at(0) == std::vector<std::pair<double, double>>{{1.0, 1.5}, {3.0, 3.5}});

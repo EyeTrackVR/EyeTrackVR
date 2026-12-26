@@ -294,6 +294,13 @@ Constant Model::constant(std::string_view tensor) const {
     return read_constant(found->second);
 }
 
+std::vector<int64_t> Model::integers(std::string_view tensor) const {
+    const Constant value = is_constant(tensor) ? constant(tensor) : Constant();
+    std::vector<int64_t> numbers(value.type == kInt64 ? value.data.size() / sizeof(int64_t) : 0);
+    std::memcpy(numbers.data(), value.data.data(), numbers.size() * sizeof(int64_t));
+    return numbers;
+}
+
 std::vector<std::string> Model::constants() const {
     std::vector<std::string> names;
     for (const auto& [name, bytes] : constants_) names.push_back(name);

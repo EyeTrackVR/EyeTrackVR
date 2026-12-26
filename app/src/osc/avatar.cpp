@@ -6,6 +6,8 @@
 #include <system_error>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
 #include "platform/os.hpp"
 
 namespace etvr::vrcft {
@@ -22,7 +24,7 @@ bool is_safe_avatar_id(const std::string& id) {
 // The UTF-16 unit of an escape like "\u00e9" that text starts with, else 0
 unsigned escaped_unit(std::string_view text) {
     unsigned unit = 0;
-    if (text.size() < 6 || text.substr(0, 2) != "\\u") return 0;
+    if (text.size() < 6 || !text.starts_with("\\u")) return 0;
     const auto [end, error] = std::from_chars(text.data() + 2, text.data() + 6, unit, 16);
     return error == std::errc() && end == text.data() + 6 ? unit : 0;
 }
@@ -48,7 +50,7 @@ std::string strict_json(std::string_view text) {
             in_string = !in_string;
         } else if (!in_string) {
             for (const std::string_view word : {"NaN", "Infinity", "-Infinity"}) {
-                if (text.substr(0, word.size()) != word) continue;
+                if (!text.starts_with(word)) continue;
                 size = word.size();
                 instead = "null";
             }
@@ -196,7 +198,7 @@ std::optional<AvatarInfo> load_avatar_config(const std::string& avatar_id, const
         std::error_code error;
         const paths::fs::directory_iterator end;
         for (paths::fs::directory_iterator user(directory, error); !error && user != end; user.increment(error)) {
-            if (paths::to_utf8(user->path().filename()).rfind("usr_", 0) != 0) continue;
+            if (!paths::to_utf8(user->path().filename()).starts_with("usr_")) continue;
             // Added as text: an id like "c:x" must not count as a drive
             paths::fs::path file = user->path() / "Avatars" / "";
             file += paths::from_utf8(avatar_id + ".json");

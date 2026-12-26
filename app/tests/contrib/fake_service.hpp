@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "capture_zip.hpp"
 #include "contrib/client.hpp"
 #include "platform/net.hpp"
@@ -66,7 +68,7 @@ public:
         std::lock_guard lock(mutex);
         return static_cast<size_t>(std::count_if(seen.begin(), seen.end(), [&](const Seen& s) {
             return s.method == method && s.path.size() >= path_end.size() &&
-                   s.path.compare(s.path.size() - path_end.size(), path_end.size(), path_end) == 0;
+                   s.path.ends_with(path_end);
         }));
     }
 
@@ -89,8 +91,8 @@ private:
             request.method = line.substr(0, space);
             request.path = line.substr(space + 1, line.rfind(' ') - space - 1);
             while (socket.read_line(line, 5) && line != "\r") {
-                if (line.rfind("Authorization: Bearer ", 0) == 0) request.token = line.substr(22, line.size() - 23);
-                if (line.rfind("Content-Length: ", 0) == 0) length = std::stoul(line.substr(16));
+                if (line.starts_with("Authorization: Bearer ")) request.token = line.substr(22, line.size() - 23);
+                if (line.starts_with("Content-Length: ")) length = std::stoul(line.substr(16));
             }
             request.body.resize(length);
             if (length && !socket.read_exact(request.body.data(), length, 5)) return;
@@ -113,7 +115,7 @@ private:
     Answer handle(const Seen& request) {
         if (request.path == "/v1/config") return {200, config, ""};
         const std::string base = "/v1/submissions";
-        if (request.path.rfind(base, 0) != 0) return {404, {}, ""};
+        if (!request.path.starts_with(base)) return {404, {}, ""};
         if (request.method == "POST" && request.path == base) {
             const Json record = Json::parse(request.body);
             submissions[record["id"]] = {record, "uploading", {}};

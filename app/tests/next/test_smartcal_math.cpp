@@ -1,10 +1,10 @@
 #include "next/smartcal_math.hpp"
 
 #include <cmath>
-#include <fstream>
 
 #include "core/log.hpp"
 #include "doctest.h"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::smartcal;
@@ -28,9 +28,7 @@ const std::string kLine =
 }  // namespace
 
 TEST_CASE("the mapping, its checks and its clamp give Python's numbers") {
-    std::ifstream file(ETVR_FIXTURES "/next/smartcal_math.json");
-    REQUIRE(file);
-    const Json golden = Json::parse(file);
+    const Json golden = golden_json("next/smartcal_math.json");
     Settings settings;
     const Json& s = golden["settings"];
     settings.gui_gaze_yaw_max_deg = s["gui_gaze_yaw_max_deg"];

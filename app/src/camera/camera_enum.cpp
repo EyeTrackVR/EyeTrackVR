@@ -10,9 +10,12 @@
 #include <system_error>
 #include <thread>
 
+#include <nlohmann/json.hpp>
 #include <opencv2/videoio.hpp>
 
+#include "camera/jpeg.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/log.hpp"
 #include "platform/net.hpp"
 #include "platform/process.hpp"
@@ -31,14 +34,6 @@ constexpr int kMaxProbeIndex = 10;
 
 std::string index_address(int index) { return fmt::format("{}{}", kIndexPrefix, index); }
 
-bool starts_with(std::string_view text, std::string_view prefix) { return text.substr(0, prefix.size()) == prefix; }
-
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out) c = source_address::lower(c);
-    return out;
-}
-
 std::optional<int> parse_int(std::string_view text) {
     int value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -51,7 +46,7 @@ std::optional<std::string> read_attribute(const paths::fs::path& file) {
     if (!in) return std::nullopt;
     char text[256];
     in.read(text, sizeof text);
-    return std::string(source_address::trimmed({text, static_cast<size_t>(in.gcount())}));
+    return std::string(ascii::trimmed({text, static_cast<size_t>(in.gcount())}));
 }
 
 std::vector<UvcCamera> macos_uvc_cameras() {
@@ -85,7 +80,7 @@ std::vector<int> probe_cv_indices() {
 
 bool is_uvc_named_source(const CaptureSource& source) {
     const auto* text = std::get_if<std::string>(&source);
-    return text && starts_with(*text, kUvcPrefix);
+    return text && text->starts_with(kUvcPrefix);
 }
 
 std::pair<std::string, std::string> parse_uvc_named_source(std::string_view source) {
@@ -102,7 +97,7 @@ std::string format_uvc_named_source(std::string_view name, std::string_view addr
 std::optional<ResolvedUvc> resolve_uvc_address(const std::vector<UvcCamera>& cameras, std::string_view name, std::string_view address,
                                                const std::set<std::string>& claimed_by_others) {
     if (!address.empty()) {
-        if (starts_with(address, kIndexPrefix)) {
+        if (address.starts_with(kIndexPrefix)) {
             // Good only while a camera has that index
             const auto index = parse_int(address.substr(kIndexPrefix.size()));
             if (index && std::any_of(cameras.begin(), cameras.end(), [&](const UvcCamera& c) { return c.index == *index; }))
@@ -117,7 +112,7 @@ std::optional<ResolvedUvc> resolve_uvc_address(const std::vector<UvcCamera>& cam
         for (const UvcCamera& camera : cameras) {
             if (camera.name != name) continue;
             ++matches;
-            if (claimed_by_others.count(camera.address)) continue;
+            if (claimed_by_others.contains(camera.address)) continue;
             ++unclaimed;
             match = &camera;
         }
@@ -247,7 +242,7 @@ std::vector<UvcCamera> linux_uvc_cameras(const paths::fs::path& dev_dir, const p
     std::error_code error;
     for (fs::directory_iterator it(dev_dir, error), end; !error && it != end; it.increment(error)) {
         const std::string node = paths::to_utf8(it->path().filename());
-        if (!starts_with(node, "video") || node.size() == 5 || node[5] < '0' || node[5] > '9') continue;
+        if (!node.starts_with("video") || node.size() == 5 || node[5] < '0' || node[5] > '9') continue;
         const auto number = parse_int(std::string_view(node).substr(5));
         if (!number) continue;
         const auto position = read_attribute(sysfs_dir / node / "index");
@@ -343,7 +338,7 @@ std::vector<std::string> discover_etvr_mdns_sources(std::vector<std::string> hos
 // ---- Trackers on serial ports
 
 std::string serial_port_key(std::string_view device) {
-    std::string key(source_address::trimmed(device));
+    std::string key(ascii::trimmed(device));
     if (key.empty()) return key;
     if constexpr (os::kIsWindows) {
         for (char& c : key)
@@ -359,7 +354,6 @@ std::string serial_port_key(std::string_view device) {
 }
 
 bool probe_serial_for_jpeg(const std::string& device, double timeout_s, const serial::PortOpener& open_port) {
-    constexpr std::string_view kSoi = "\xff\xd8\xff";
     serial::PortOptions options;
     options.baud = kSerialBaud;
     options.read_timeout_s = 0.15;
@@ -372,7 +366,7 @@ bool probe_serial_for_jpeg(const std::string& device, double timeout_s, const se
         while (now_s() < deadline) {
             char chunk[1024];
             buffer.append(chunk, port->read(chunk, sizeof chunk));
-            if (buffer.find(kSoi) != std::string::npos) return true;
+            if (buffer.find(kJpegStart) != std::string::npos) return true;
             if (buffer.size() > 8192) buffer.erase(0, buffer.size() - 2048);
         }
     } catch (const std::system_error&) {  // in use, not allowed or gone
@@ -387,13 +381,13 @@ std::vector<std::pair<std::string, std::string>> discover_etvr_serial_cameras(co
     std::set<std::string> skipped;
     for (const CaptureSource& source : skip) {
         const auto* text = std::get_if<std::string>(&source);
-        if (text && !source_address::trimmed(*text).empty()) skipped.insert(serial_port_key(*text));
+        if (text && !ascii::trimmed(*text).empty()) skipped.insert(serial_port_key(*text));
     }
     std::vector<serial::PortInfo> ports;
     for (serial::PortInfo& port : list_ports()) {
-        const std::string name = lower(port.device);
+        const std::string name = ascii::lower(port.device);
         if (name.find("bluetooth") != std::string::npos || name.find("debug-console") != std::string::npos) continue;
-        if (!skipped.count(serial_port_key(port.device))) ports.push_back(std::move(port));
+        if (!skipped.contains(serial_port_key(port.device))) ports.push_back(std::move(port));
     }
 
     std::vector<char> streaming(ports.size());
@@ -416,8 +410,8 @@ std::vector<std::pair<std::string, std::string>> discover_etvr_serial_cameras(co
     for (size_t i = 0; i < ports.size(); ++i) {
         if (!streaming[i]) continue;
         const std::string& device = ports[i].device;
-        const std::string_view description = source_address::trimmed(ports[i].description);
-        const bool says_more = !description.empty() && description != "n/a" && lower(description) != lower(device);
+        const std::string_view description = ascii::trimmed(ports[i].description);
+        const bool says_more = !description.empty() && description != "n/a" && ascii::lower(description) != ascii::lower(device);
         found.emplace_back(says_more ? fmt::format("{} ({})", description, device) : device, device);
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.second < b.second; });

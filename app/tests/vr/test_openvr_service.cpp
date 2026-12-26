@@ -3,6 +3,8 @@
 #include <atomic>
 #include <deque>
 
+#include <nlohmann/json.hpp>
+
 #include "core/ui_thread.hpp"
 #include "doctest.h"
 #include "platform/os.hpp"
@@ -332,6 +334,6 @@ TEST_CASE("the OpenVR library comes from the overlay's folder, then from SteamVR
     paths::atomic_write(tmp.path() / "openvr" / "openvrpaths.vrpath", R"({"runtime":["/steam/SteamVR", 5]})");
     const auto files = openvr_library_paths();
     REQUIRE(files.size() == 2);
-    CHECK(paths::to_utf8(files[1]).rfind("/steam/SteamVR", 0) == 0);
+    CHECK(paths::to_utf8(files[1]).starts_with("/steam/SteamVR"));
     CHECK(files[1].filename() == files[0].filename());
 }

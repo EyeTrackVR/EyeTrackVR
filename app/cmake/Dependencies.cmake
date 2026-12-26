@@ -31,7 +31,7 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(CURL REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio)
+find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc imgcodecs videoio)
 add_library(etvr_opencv INTERFACE)
 target_include_directories(etvr_opencv SYSTEM INTERFACE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(etvr_opencv INTERFACE opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio Threads::Threads)

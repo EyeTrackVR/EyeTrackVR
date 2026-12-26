@@ -1,6 +1,7 @@
 #include "platform/http.hpp"
 
 #include <curl/curl.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -11,6 +12,7 @@
 #include <system_error>
 #include <thread>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/paths.hpp"
 #include "platform/http_proxy.hpp"
@@ -23,20 +25,13 @@ constexpr int kMaxRedirects = 30;
 constexpr const char* kUserAgent = "EyeTrackVR";
 constexpr size_t kMaxIdleSessions = 4;
 
-char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; }
-
-bool same_name(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lower(x) == lower(y); });
-}
-
 const std::string* find_header(const Headers& headers, std::string_view name) {
-    const auto found = std::find_if(headers.begin(), headers.end(), [&](const auto& h) { return same_name(h.first, name); });
+    const auto found = std::find_if(headers.begin(), headers.end(), [&](const auto& h) { return ascii::equals(h.first, name); });
     return found == headers.end() ? nullptr : &found->second;
 }
 
 void remove_header(Headers& headers, std::string_view name) {
-    headers.erase(std::remove_if(headers.begin(), headers.end(), [&](const auto& h) { return same_name(h.first, name); }),
-                  headers.end());
+    std::erase_if(headers, [&](const auto& h) { return ascii::equals(h.first, name); });
 }
 
 // ---------------------------------------------------------------- handles
@@ -260,7 +255,7 @@ public:
 
     // Stream: the next bytes, "" at the end
     std::string read() {
-        if (data.empty() && !finished_) advance([this] { return !data.empty(); }, nullptr);
+        if (data.empty() && !finished_) advance([this] { return !data.empty(); }, request_.cancel);
         return std::exchange(data, {});
     }
 
@@ -431,7 +426,7 @@ private:
                 redirect_ = *location;
             return;
         }
-        if (line.substr(0, 5) == "HTTP/") {
+        if (line.starts_with("HTTP/")) {
             headers.clear();
             status = 0;
             line.remove_prefix(std::min(line.find(' '), line.size()));
@@ -488,7 +483,6 @@ class CurlStream final : public Stream {
 public:
     explicit CurlStream(const Request& request) : request_(request), transfer_(request_, true) {
         transfer_.run();
-        request_.cancel = nullptr;
     }
     int status() const override { return transfer_.status; }
     std::string header(std::string_view name) const override {
@@ -524,6 +518,8 @@ Request& Request::set_json(const nlohmann::json& value) {
     headers.emplace_back("Content-Type", "application/json");
     return *this;
 }
+
+nlohmann::json Response::json() const { return nlohmann::json::parse(body); }
 
 std::string Response::header(std::string_view name) const {
     const std::string* value = find_header(headers, name);

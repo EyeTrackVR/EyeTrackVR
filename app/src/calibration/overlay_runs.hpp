@@ -32,9 +32,8 @@ public:
     OverlayRuns(const OverlayRuns&) = delete;
     OverlayRuns& operator=(const OverlayRuns&) = delete;
 
-    // calibration_state::request_overlay_stop stops the first three; overlay_run tells which one is on
+    // calibration_state::request_overlay_stop stops the first two; overlay_run tells which one is on
     bool start_smartcal(Eyes eyes, bool notify);
-    bool start_range_check(Eyes eyes, bool notify);
     // False too, and told to the user with notify, when no shared NEXT model runs (yet)
     bool start_expression_refinement(bool notify);
     bool start_ellipse(Eyes eyes, bool notify);

@@ -14,7 +14,7 @@ const log::Logger logger("anticheat_guard");
 
 bool is_eac_process(std::string_view name) {
     const std::string lower = path_text::lower(name);
-    return lower == "start_protected_game.exe" || lower.rfind("easyanticheat", 0) == 0 || lower.rfind("eac_launcher", 0) == 0;
+    return lower == "start_protected_game.exe" || lower.starts_with("easyanticheat") || lower.starts_with("eac_launcher");
 }
 
 bool eac_running() {

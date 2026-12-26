@@ -2,13 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 #include <limits>
 #include <set>
 #include <string_view>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
 #include "core/i18n.hpp"
+#include "core/local_time.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "next/next_eye_gaze.hpp"
@@ -35,6 +37,7 @@ constexpr double kCaptureWindowS = 0.45;
 constexpr double kMaxYawDeg = 30.0;
 constexpr double kMaxUpDeg = 20.0;
 constexpr double kMaxDownDeg = 28.0;
+constexpr double kCalibrationCoverage = 0.9;  // the share of the headset's view the dots may reach
 
 // The run must see the model's own gaze, and it records the passes to fit the next refinement on
 class RecordedModel {
@@ -58,6 +61,62 @@ private:
     std::shared_ptr<NextRefinement> refinement_;
 };
 
+// The overlay flags that keep the dots in the range the eyes work in
+std::vector<std::string> calibration_range_args() {
+    return {fmt::format("--coverage={:g}", kCalibrationCoverage), fmt::format("--max-deg={:g}", kMaxYawDeg),
+            fmt::format("--max-deg-up={:g}", kMaxUpDeg), fmt::format("--max-deg-down={:g}", kMaxDownDeg)};
+}
+
+// Starts the pass on the centre dot, waits until the gaze rests on it (15 s at most), and hides the text
+void start_when_ready(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, const RunTools& tools) {
+    overlay.send(kCmdStartPass);
+    overlay.wait_for(kSigPassRunning, tools.keep_going);
+    overlay.send(kCmdDot, {0.0f, 0.0f});
+    overlay.wait_for(kSigDotHeld, tools.keep_going);
+    const bool rested = trace.wait_until_resting(kReadyTimeoutS, kReadyRestS, tools.keep_going);
+    if (!tools.keep_going()) throw OverlayStopped();
+    if (!rested) logger.warning("Calibration overlay: the gaze did not rest on the first dot. Starting anyway.");
+    overlay.send(kCmdHideText);
+    events.push_back({tools.now(), "ready", rested});
+    overlay.pause(kReactionS, tools.keep_going);
+}
+
+// Moves to a dot (position nullopt: it is there already) and returns each eye's frames of it at rest, or of its steadiest
+// moment. Every dot stays up for 0.8 s from its arrival
+std::vector<GazeTrace::EyeFrames> show_dot_and_capture(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, int dot,
+                                                       std::optional<cv::Point2d> position, const RunTools& tools) {
+    if (position) {
+        overlay.send(kCmdDot, {static_cast<float>(position->x), static_cast<float>(position->y)});
+        events.push_back({tools.now(), "show", dot});
+        overlay.wait_for(kSigDotHeld, tools.keep_going);
+    }
+    const double held = tools.now();
+    const double leave = held + kDotDwellS;
+    events.push_back({held, "held", dot});
+    const bool rested = trace.wait_until_resting(kDotRestTimeoutS, kSettleS, tools.keep_going);
+    if (!tools.keep_going()) throw OverlayStopped();
+
+    std::optional<std::pair<double, double>> window;
+    if (rested) {
+        const double start = tools.now();
+        overlay.pause(std::max(kDotMinCaptureS, std::min(kCaptureWindowS, leave - start)), tools.keep_going);
+        window = {start, tools.now()};
+    } else {
+        events.push_back({tools.now(), "unrested", dot});
+        window = trace.steadiest_stretch();
+    }
+    std::vector<GazeTrace::EyeFrames> captured;
+    if (window) {
+        events.push_back({window->first, "capture", dot});
+        events.push_back({window->second, "captured", dot});
+        captured = trace.frames(window->first, window->second);
+    } else {
+        for (CalibrationEye* eye : trace.eyes()) captured.push_back({eye, {}});
+    }
+    overlay.pause(std::max(0.0, leave - tools.now()), tools.keep_going);
+    return captured;
+}
+
 // The whole run in the headset. One capture per eye, in the order of trace.eyes()
 std::vector<EyeCapture> show_dots(Overlay& overlay, GazeTrace& trace, smartcal::Layout layout, CaptureEvents& events, const RunTools& tools) {
     std::vector<EyeCapture> captures;
@@ -77,11 +136,11 @@ std::vector<EyeCapture> show_dots(Overlay& overlay, GazeTrace& trace, smartcal::
     }
     overlay.send(kCmdEndPass);
     overlay.wait_for(kSigPassEnded, tools.keep_going);
-    events.push_back({tools.now(), "end", nullptr});
+    events.push_back({tools.now(), "end", {}});
 
     std::set<int> unrested;
     for (const refinement::CaptureEvent& event : events) {
-        if (event.kind == "unrested") unrested.insert(event.key.get<int>());
+        if (event.kind == "unrested") unrested.insert(std::get<int>(event.key));
     }
     for (EyeCapture& capture : captures) {
         capture.unrested.assign(unrested.begin(), unrested.end());
@@ -122,28 +181,11 @@ void refit_gaze_refinement(const NextRefinement& refinement, std::span<Calibrati
         store_gaze_refinement(config, state ? std::optional(state->to_payload()) : std::nullopt);
     } catch (const std::exception& e) {
         logger.error("NEXT gaze refinement: fit failed; continuing without it: {}", e.what());
-        try {
-            store_gaze_refinement(config, std::nullopt);
-        } catch (const std::exception& error) {
-            logger.error("NEXT gaze refinement: could not save the cleared refinement: {}", error.what());
-        }
+        store_gaze_refinement(config, std::nullopt);
     }
 }
 
 double rounded(double value, double scale) { return std::round(value * scale) / scale; }
-
-std::string file_name_now() {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char name[32];
-    std::strftime(name, sizeof(name), "%Y%m%d-%H%M%S.json", &local);
-    return name;
-}
 
 void delete_old_recordings(const fs::path& folder) {
     std::vector<fs::path> files;
@@ -158,63 +200,9 @@ void delete_old_recordings(const fs::path& folder) {
 
 }  // namespace
 
-// ---- Showing dots ----
-
-std::vector<std::string> calibration_range_args() {
-    return {fmt::format("--coverage={:g}", kCalibrationCoverage), fmt::format("--max-deg={:g}", kMaxYawDeg),
-            fmt::format("--max-deg-up={:g}", kMaxUpDeg), fmt::format("--max-deg-down={:g}", kMaxDownDeg)};
-}
-
-void start_when_ready(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, const RunTools& tools) {
-    overlay.send(kCmdStartPass);
-    overlay.wait_for(kSigPassRunning, tools.keep_going);
-    overlay.send(kCmdDot, {0.0f, 0.0f});
-    overlay.wait_for(kSigDotHeld, tools.keep_going);
-    const bool rested = trace.wait_until_resting(kReadyTimeoutS, kReadyRestS, tools.keep_going);
-    if (!tools.keep_going()) throw OverlayStopped();
-    if (!rested) logger.warning("Calibration overlay: the gaze did not rest on the first dot. Starting anyway.");
-    overlay.send(kCmdHideText);
-    events.push_back({tools.now(), "ready", rested});
-    overlay.pause(kReactionS, tools.keep_going);
-}
-
-std::vector<GazeTrace::EyeFrames> show_dot_and_capture(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, int dot,
-                                                       std::optional<cv::Point2d> position, const RunTools& tools) {
-    if (position) {
-        overlay.send(kCmdDot, {static_cast<float>(position->x), static_cast<float>(position->y)});
-        events.push_back({tools.now(), "show", dot});
-        overlay.wait_for(kSigDotHeld, tools.keep_going);
-    }
-    const double held = tools.now();
-    const double leave = held + kDotDwellS;
-    events.push_back({held, "held", dot});
-    const bool rested = trace.wait_until_resting(kDotRestTimeoutS, kSettleS, tools.keep_going);
-    if (!tools.keep_going()) throw OverlayStopped();
-
-    std::optional<std::pair<double, double>> window;
-    if (rested) {
-        const double start = tools.now();
-        overlay.pause(std::max(kDotMinCaptureS, std::min(kCaptureWindowS, leave - start)), tools.keep_going);
-        window = {start, tools.now()};
-    } else {
-        events.push_back({tools.now(), "unrested", dot});
-        window = trace.steadiest_stretch();
-    }
-    std::vector<GazeTrace::EyeFrames> captured;
-    if (window) {
-        events.push_back({window->first, "capture", dot});
-        events.push_back({window->second, "captured", dot});
-        captured = trace.frames(window->first, window->second);
-    } else {
-        for (CalibrationEye* eye : trace.eyes()) captured.push_back({eye, {}});
-    }
-    overlay.pause(std::max(0.0, leave - tools.now()), tools.keep_going);
-    return captured;
-}
-
 // ---- The run ----
 
-void fit_next_smartcal(std::span<CalibrationEye* const> eyes, std::span<const EyeCapture> captures, ConfigStore& config,
+bool fit_next_smartcal(std::span<CalibrationEye* const> eyes, std::span<const EyeCapture> captures, ConfigStore& config,
                        const smartcal::OverlayGazeRange& range, smartcal::Layout layout, std::vector<EyeResult>& results) {
     const Settings settings = config.get()->settings;
     const auto tangents = smartcal::dot_tangents(range, layout);
@@ -251,7 +239,7 @@ void fit_next_smartcal(std::span<CalibrationEye* const> eyes, std::span<const Ey
             changed |= neutrals.lid || neutrals.brow;
         }
     }
-    if (changed) config.save();
+    return !changed || config.save();
 }
 
 void next_smartcal_overlay(std::span<CalibrationEye* const> eyes, ConfigStore& config, const std::shared_ptr<NextRefinement>& refinement,
@@ -282,11 +270,11 @@ void next_smartcal_overlay(std::span<CalibrationEye* const> eyes, ConfigStore& c
         overlay->finish();
         overlay->close();
         if (captures && recording.range) {
-            fit_next_smartcal(eyes, *captures, config, *recording.range, layout, recording.results);
+            const bool saved = fit_next_smartcal(eyes, *captures, config, *recording.range, layout, recording.results);
             if (refinement) refit_gaze_refinement(*refinement, eyes, config, passes, recording.events, *recording.range, layout);
             finished = true;
             model.reset();
-            if (!recording.results.empty() && tools.keep_going()) {
+            if (saved && !recording.results.empty() && tools.keep_going()) {
                 announce(tools, smartcal_headset_report(recording.results), smartcal::gaze_fit_applied(recording.results), tools.keep_going);
             }
         }
@@ -321,7 +309,10 @@ std::optional<fs::path> save_recording(const SmartCalRecording& recording, const
     const auto time = [&recording](double at) { return rounded(at - recording.started, 1e4); };
     for (const refinement::CaptureEvent& event : recording.events) {
         if (event.kind == "end") ended = std::min(ended, event.t);
-        events.push_back({time(event.t), event.kind, event.key});
+        Json key;
+        if (const int* dot = std::get_if<int>(&event.key)) key = *dot;
+        else if (const bool* rested = std::get_if<bool>(&event.key)) key = *rested;
+        events.push_back({time(event.t), event.kind, key});
     }
     Json eyes = Json::object();
     for (const auto& [eye, frames] : recording.traces) {
@@ -352,7 +343,7 @@ std::optional<fs::path> save_recording(const SmartCalRecording& recording, const
         {"results", std::move(results)},
     };
     fs::create_directories(folder);
-    const fs::path path = folder / file_name_now();
+    const fs::path path = folder / local_time_text("%Y%m%d-%H%M%S.json");
     paths::atomic_write(path, json.dump());
     delete_old_recordings(folder);
     return path;

@@ -17,7 +17,6 @@ inline constexpr size_t kMaxFiles = 64;
 inline constexpr size_t kMaxFileBytes = 16 * 1024;
 inline constexpr double kUnseenDeleteS = 24 * 3600;  // Linux: when reports for pids not visible here are deleted
 
-inline constexpr const char* kGazeEtvr = "etvr";
 inline constexpr const char* kGazeRuntime = "runtime";
 inline constexpr const char* kGazeNone = "none";
 
@@ -34,7 +33,7 @@ struct XrApp {
     std::string graphics;  // "d3d11", "vulkan"...
     bool eye_gaze_enabled = false;
     bool quad_views_requested = false;
-    std::string gaze_source = kGazeNone;  // kGaze...
+    std::string gaze_source = kGazeNone;  // "etvr" when it is ours
     bool gaze_published = false;
     std::optional<bool> supports_reported;  // supportsEyeGazeInteraction as the layer last answered
     bool qvf = false;                       // Quad-Views-Foveated is in the app

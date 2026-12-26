@@ -14,7 +14,7 @@ namespace etvr::calibration_state {
 // -- the in-headset overlay: one run at a time --
 
 // The runs the user can ask to stop
-enum class OverlayRun { Smartcal, RangeCheck, Refine };
+enum class OverlayRun { Smartcal, Refine };
 
 // Takes the overlay; false when another run has it. nullopt: a run that can't be asked to stop (center, ellipse, 3D, preview)
 bool begin_overlay_run(std::optional<OverlayRun> run);

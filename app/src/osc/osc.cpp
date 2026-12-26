@@ -13,6 +13,9 @@
 #include <type_traits>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
+#include "core/ascii.hpp"
 #include "core/log.hpp"
 #include "osc/pyvrcft_sender.hpp"
 #include "osc/vrcft_module_messenger.hpp"
@@ -31,12 +34,12 @@ bool has_any(const Json& changes, std::initializer_list<const char*> keys) {
 
 // What a running sender or receiver was built from: a change of any of these restarts it
 auto sender_signature(const Settings& s) {
-    return std::tuple(s.gui_osc_port, trimmed(s.gui_VRCFTModuleIPAddress), s.gui_VRCFTModulePort, s.gui_use_module, s.gui_pyvrcft,
-                      s.gui_pyvrcft_native_face, trimmed(s.gui_osc_address), pyvrcft_receive_port(s), s.gui_babble, s.gui_babble_port,
+    return std::tuple(s.gui_osc_port, std::string(ascii::trimmed(s.gui_VRCFTModuleIPAddress)), s.gui_VRCFTModulePort, s.gui_use_module, s.gui_pyvrcft,
+                      s.gui_pyvrcft_native_face, std::string(ascii::trimmed(s.gui_osc_address)), pyvrcft_receive_port(s), s.gui_babble, s.gui_babble_port,
                       s.gui_foveation_gaze);
 }
 auto receiver_signature(const Settings& s) {
-    return std::tuple(s.gui_ROSC, s.gui_osc_receiver_port, trimmed(s.gui_osc_address), s.gui_osc_oscquery);
+    return std::tuple(s.gui_ROSC, s.gui_osc_receiver_port, std::string(ascii::trimmed(s.gui_osc_address)), s.gui_osc_oscquery);
 }
 
 // The text of a setting that holds an OSC address
@@ -341,7 +344,7 @@ struct OscManager::Impl {
         return true;
     }
     std::string target_address(const Settings& settings) {
-        if (!streaming_target::is_auto(settings.gui_osc_address)) return trimmed(settings.gui_osc_address);
+        if (!streaming_target::is_auto(settings.gui_osc_address)) return std::string(ascii::trimmed(settings.gui_osc_address));
         std::lock_guard lock(auto_mutex);
         // The Steam logs only: asking over mDNS is left to the watcher
         if (!auto_address) store_auto_address(deps.resolve_target(false, nullptr));

@@ -9,6 +9,7 @@
 #include "next/next_input.hpp"
 #include "next/next_session.hpp"
 #include "next/next_stereo_model.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::next_test;
@@ -69,11 +70,11 @@ TEST_CASE("a calibration is named after the model, whatever its precision and fo
 }
 
 TEST_CASE("one eye alone gives Python's numbers with a shipped model") {
-    const Json golden = load_golden("models.json");
+    const Json golden = golden_json("next/models.json");
     for (const EyeId eye : {EyeId::Left, EyeId::Right}) {
         const std::string name = eye == EyeId::Left ? "left" : "right";
         double now = 100.0;
-        NextRunner runner("ETVR", false, eye, load_next_session(kShipped, false, "NEXT ETVR"), [&] { return now; });
+        NextRunner runner(eye, load_next_session(kShipped, false, "NEXT ETVR"), [&] { return now; });
         CHECK_FALSE(runner.raw_gaze());
         size_t row = 0;
         const Json& want = golden["etvr_" + name];
@@ -94,7 +95,7 @@ TEST_CASE("one eye alone gives Python's numbers with a shipped model") {
 }
 
 TEST_CASE("a model that takes several normalized pictures gets the ones Python gives it") {
-    const Json golden = load_golden("models.json")["input"];
+    const Json golden = golden_json("next/models.json")["input"];
 
     auto shared = fake_model(18, 8, std::vector<float>(12, 0.0f));
     shared->metadata = {{"hybrid", "per-eye-gaze"}, {"temporal_frames", "3"}, {"frame_stride", "2"}};
@@ -102,7 +103,7 @@ TEST_CASE("a model that takes several normalized pictures gets the ones Python g
     StereoNextCoordinator coordinator(NextSession("m", std::make_unique<FakeSession>(shared)), {[&] { return now; }, 0.0});
     auto one_eye = fake_model(9, 8, std::vector<float>(5, 0.0f));
     one_eye->metadata = {{"temporal_frames", "3"}, {"frame_stride", "2"}};
-    NextRunner runner("ETVR", false, EyeId::Left, NextSession("m", std::make_unique<FakeSession>(one_eye)), [&] { return now; });
+    NextRunner runner(EyeId::Left, NextSession("m", std::make_unique<FakeSession>(one_eye)), [&] { return now; });
 
     for (const Json& pose : golden["poses"]) {
         now += 0.01;
@@ -125,7 +126,7 @@ TEST_CASE("a model that takes several normalized pictures gets the ones Python g
 TEST_CASE("a model of one eye keeps its own y") {
     double now = 5.0;
     auto model = fake_model(3, 8, {0.1f, 0.2f, 0.3f, 0.4f, 0.65f});
-    NextRunner runner("ETVR", false, EyeId::Right, NextSession("m", std::make_unique<FakeSession>(model)), [&] { return now; });
+    NextRunner runner(EyeId::Right, NextSession("m", std::make_unique<FakeSession>(model)), [&] { return now; });
     NextEyeOutput out;
     for (int i = 0; i < 300; ++i, now += 0.01) out = runner.run(picture(8, 4, 4, 3), 10.0, 0.0);
     check_near(std::array{out.gaze_x, out.gaze_y, out.eyebrow, out.eyelid, out.squeeze}, {0.4, 0.65, 0.1, 0.2, 0.3}, 1e-2, "output");
@@ -145,5 +146,5 @@ TEST_CASE("files that are no NEXT model are refused when they load") {
     flat->inputs[0].shape = {-1, 192};
     CHECK_THROWS_AS(load(flat), std::runtime_error);
     CHECK_THROWS_AS(StereoNextCoordinator(load(fake_model(3, 8, std::vector<float>(5)))), std::runtime_error);
-    CHECK_THROWS_AS(NextRunner("ETVR", false, EyeId::Left, load(fake_model(6, 8, std::vector<float>(8))), now_s), std::runtime_error);
+    CHECK_THROWS_AS(NextRunner(EyeId::Left, load(fake_model(6, 8, std::vector<float>(8)))), std::runtime_error);
 }

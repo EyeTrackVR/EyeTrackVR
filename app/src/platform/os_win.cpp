@@ -33,6 +33,15 @@ const char* release(const OSVERSIONINFOEXW& info) {
     return info.dwBuildNumber >= 17763 ? "2019Server" : "2016Server";
 }
 
+// Windows 11 gives a covered or minimized window, the normal state in VR, the slow timer again unless the process objects.
+// Older versions may refuse the flag, and need none
+void keep_timer_resolution(bool on) {
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = on ? PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION : 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+
 }  // namespace
 
 std::string machine() {
@@ -66,6 +75,7 @@ void set_timer_resolution(bool high) {
         logger.warning("Failed to set timer resolution: {}", result);
         return;
     }
+    keep_timer_resolution(high);
     on = high;
 }
 

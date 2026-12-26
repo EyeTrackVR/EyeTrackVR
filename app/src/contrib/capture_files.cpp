@@ -3,6 +3,7 @@
 #include <exception>
 #include <system_error>
 
+#include <nlohmann/json.hpp>
 #include <opencv2/videoio.hpp>
 
 #include "contrib/round3.hpp"
@@ -18,10 +19,7 @@ namespace {
 namespace fs = paths::fs;
 const log::Logger logger("data_collection");
 
-bool ends_with(const fs::path& path, std::string_view suffix) {
-    const std::string name = paths::to_utf8(path.filename());
-    return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
+bool ends_with(const fs::path& path, std::string_view suffix) { return paths::to_utf8(path.filename()).ends_with(suffix); }
 
 // Links are followed: the page keeps resolved paths
 bool is_app_capture(const fs::path& path) {

@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -67,9 +68,6 @@ struct SpatialAdapter {
     cv::Mat b3;      // 1 x 2
     int grid = 3;
     std::optional<Range> d_range;
-
-    // tap: CV_32F, eyes x channels x height x width. nullopt when the shapes do not fit
-    std::optional<cv::Vec2d> delta(const cv::Mat& tap, cv::Vec2d z) const;
 };
 
 struct GazeRefinement {
@@ -151,7 +149,7 @@ std::vector<PassRecord> frames_between(std::span<const PassRecord> frames, doubl
 struct CaptureEvent {
     double t = 0.0;    // now_s()
     std::string kind;  // "ready", "show", "held", "unrested", "capture", "captured", "end"
-    Json key;          // the dot's index; for "ready" whether the gaze rested; null for "end"
+    std::variant<std::monostate, int, bool> key;  // the dot's index; for "ready" whether the gaze rested; none for "end"
 };
 // The (start, end) spans between "capture" and "captured", by dot
 std::map<int, std::vector<std::pair<double, double>>> capture_windows(std::span<const CaptureEvent> events);
@@ -310,7 +308,7 @@ private:
     std::mutex sync_mutex_;  // the three below; taken before mutex_
     bool synced_ = false;
     std::optional<std::string> gaze_source_;
-    std::optional<Json> expression_source_;
+    std::optional<JsonObject> expression_source_;
 
     mutable std::mutex mutex_;  // the rest but the flags
     Entry<refinement::GazeRefinement> gaze_;

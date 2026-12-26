@@ -13,6 +13,7 @@ set "TESTS="
 set "RELEASE=OFF"
 set "INSTALLER=1"
 set "PAUSE=1"
+set "TESTS_FAILED="
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--tests" set "TESTS=1" & shift & goto :parse_args
@@ -103,13 +104,16 @@ echo [3/6] Building the app (slow the first time: OpenCV is built too) ...
 cmake -P app\packaging\windows\fetch_overlay.cmake
 if errorlevel 1 goto :fail
 pushd app
-cmake --preset windows-release -DETVR_RELEASE_BUILD=%RELEASE% && cmake --build --preset windows-release --parallel
+cmake --preset windows-release -DETVR_RELEASE_BUILD=%RELEASE% && cmake --build --preset windows-release --parallel --target EyeTrackVR etvr_runtime_dlls
 if errorlevel 1 goto :fail
 if not defined TESTS goto :tests_done
 echo.
-echo     Running the tests ...
+echo     Building and running the tests ...
+REM Goes on after a failure, so that one run shows all that is wrong
+cmake --build --preset windows-release --parallel
+if errorlevel 1 set "TESTS_FAILED=1"
 ctest --preset windows-release
-if errorlevel 1 goto :fail
+if errorlevel 1 set "TESTS_FAILED=1"
 :tests_done
 popd
 
@@ -149,6 +153,10 @@ if not defined ISCC (
 if errorlevel 1 goto :fail
 
 :done
+if defined TESTS_FAILED (
+    echo ERROR: the tests failed, see above. The app was built all the same.
+    goto :fail
+)
 echo.
 echo DONE. Start it with:
 echo   "%OUT%\EyeTrackVR\EyeTrackVR.exe"

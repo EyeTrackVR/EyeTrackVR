@@ -2,8 +2,9 @@
 
 #include <algorithm>
 
+#include <nlohmann/json.hpp>
+
 #include "camera/quest_link.hpp"
-#include "core/log.hpp"
 #include "core/ui_thread.hpp"
 #include "pipeline/eye_processor.hpp"
 #include "ui/widgets.hpp"
@@ -11,8 +12,6 @@
 namespace etvr {
 
 namespace {
-
-const log::Logger logger("setup_wizard");
 
 constexpr float kColumnWidth = 632;  // a comfortable reading width, centred on wide windows
 constexpr float kPadding = 24;
@@ -110,19 +109,14 @@ void WizardPage::show_step(WizardStep step) {
 
 void WizardPage::next() {
     Run& run = *run_;
-    // A choice that can't be saved still counts for this session
-    try {
-        if (run.step == WizardStep::Headset) {
-            tracking_.choose_headset(run.headset);
-        } else if (run.step == WizardStep::Cameras) {
-            if (!run.cameras.can_apply()) return;
-            const auto [left, right] = run.cameras.selected();
-            tracking_.set_sources(left, right);
-        } else if (run.step == WizardStep::Foveation) {
-            foveation_.save_auto_choice();
-        }
-    } catch (const std::exception& e) {
-        logger.warning("Could not save the choice: {}", e.what());
+    if (run.step == WizardStep::Headset) {
+        tracking_.choose_headset(run.headset);
+    } else if (run.step == WizardStep::Cameras) {
+        if (!run.cameras.can_apply()) return;
+        const auto [left, right] = run.cameras.selected();
+        tracking_.set_sources(left, right);
+    } else if (run.step == WizardStep::Foveation) {
+        foveation_.save_auto_choice();
     }
     if (run.step == WizardStep::Done) {
         end();
@@ -141,11 +135,7 @@ void WizardPage::back() {
 }
 
 void WizardPage::end() {
-    try {
-        tracking_.finish_setup();
-    } catch (const std::exception& e) {
-        logger.warning("Could not save the setup wizard state: {}", e.what());
-    }
+    tracking_.finish_setup();
     run_.reset();
     app_.navigator.show("tracking");
 }
@@ -175,11 +165,7 @@ void WizardPage::pick_language(const std::string& code) {
     // After this frame: its texts are still in use
     ui_thread::post([this, code, alive = std::weak_ptr(alive_)] {
         if (alive.expired()) return;
-        try {
-            if (app_.config.get()->settings.gui_language != code) app_.config.update({{"gui_language", code}}, true);
-        } catch (const std::exception& e) {
-            logger.warning("Could not save the language: {}", e.what());
-        }
+        if (app_.config.get()->settings.gui_language != code) app_.config.update({{"gui_language", code}}, true);
         i18n::init(code);
     });
 }

@@ -1,15 +1,15 @@
 // The Python app's own output (tests/golden/osc_core.py)
 #pragma once
-#include <fstream>
 #include <string>
 #include <string_view>
 
 #include "core/config.hpp"
+#include "support.hpp"
 
 namespace etvr::osc_test {
 
 inline const Json& golden() {
-    static const Json data = Json::parse(std::ifstream(ETVR_FIXTURES "/osc/osc_core.json"));
+    static const Json data = golden_json("osc/osc_core.json");
     return data;
 }
 

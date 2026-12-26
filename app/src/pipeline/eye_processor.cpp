@@ -26,8 +26,7 @@ namespace {
 
 const log::Logger logger("eye_processor");
 
-constexpr double kTimerSlackS = 0.001;  // a wait that ends later than this, on a busy computer, must not slow the tracking
-constexpr double kPollS = 0.1;          // how late the loop may notice a changed setting
+constexpr double kPollS = 0.1;  // how late the loop may notice a changed setting
 constexpr double kPreviewIntervalS = 1.0 / 60.0;
 constexpr double kLogEveryS = 5.0;
 constexpr double kMaxLatencyMs = 10'000.0;  // more is a clock gone wrong, or the first frame after a stall
@@ -100,6 +99,23 @@ cv::Size2d dilation_axes(EyeInfoOrigin tracker, cv::Size2d measured, double radi
     return {diameter, diameter};
 }
 
+std::optional<TrackingLimit::Early> TrackingLimit::early(double now, int max_hz, bool spaced) {
+    if (max_hz <= 0) return std::nullopt;
+    const double interval = 1.0 / max_hz, open = due_ + (1.0 - kEarly) * interval;
+    const double apart = spaced && now < last_ + kTogether * interval ? last_ + interval : kNever;
+    const double start = std::max(open, apart);
+    if (now >= start) return std::nullopt;
+    const bool patient = now < open && now >= no_patience_until_;
+    if (!patient) planned_ = start;
+    return Early{start - now, patient ? kPatience * interval : 0.0};
+}
+
+void TrackingLimit::track(double now, int max_hz) {
+    const double interval = max_hz > 0 ? 1.0 / max_hz : 0.0;
+    due_ = std::max(due_ + interval, now - kCredit * interval);
+    last_ = std::min(now, std::exchange(planned_, -kNever));
+}
+
 int dilation_filter_samples(double fps, double calibration_duration_s) {
     const double rate = fps > 0 ? fps : 60.0;
     return std::max(30, static_cast<int>(std::nearbyint(std::max(1.0, calibration_duration_s) * rate)));
@@ -123,7 +139,7 @@ struct EyeProcessor::Impl {
 
     void loop(const Event& cancelled) {
         const Event::Watch stopped(&cancelled, [this] { frames->wake(); });
-        std::optional<double> last_pull;
+        TrackingLimit limit;
         std::optional<double> error_logged;
         while (!cancelled.is_set()) {
             const ConfigPtr config = store.get();
@@ -136,15 +152,18 @@ struct EyeProcessor::Impl {
             take_newer(frame);
             if (models_paused_for_recording().is_set()) continue;
 
-            double due = deps.clock();
-            if (const int max_hz = config->settings.gui_max_tracking_speed; max_hz > 0 && last_pull) {
-                if (const double early = *last_pull + 1.0 / max_hz - due; early > 0) {
-                    if (cancelled.wait_for(early)) break;
-                    take_newer(frame);
-                    due = std::min(due + early + kTimerSlackS, deps.clock());
+            const int max_hz = config->settings.gui_max_tracking_speed;
+            const bool next_runs = next_selected(config->settings) || next_lid_wanted(config->settings);
+            if (const auto early = limit.early(deps.clock(), max_hz, next_runs)) {
+                if (cancelled.wait_for(early->pause)) break;
+                take_newer(frame);
+                if (early->for_next > 0) {
+                    if (auto next_one = frames->pop_for(early->for_next)) frame = std::move(next_one);
+                    else limit.none_came(deps.clock());
                 }
+                if (cancelled.is_set()) break;
             }
-            last_pull = due;
+            limit.track(deps.clock(), max_hz);
             try {
                 process(std::move(*frame));
             } catch (const std::exception& e) {
@@ -189,11 +208,7 @@ struct EyeProcessor::Impl {
             set_roi(camera, bigscreen_default_roi(frame, eye == EyeId::Left));
             camera.bigscreen_auto_crop_frame = {frame.width, frame.height};
         });
-        try {
-            store.save();
-        } catch (const std::exception& e) {
-            logger.warning("Could not save the auto-crop region: {}", e.what());
-        }
+        store.save();
         return true;
     }
 

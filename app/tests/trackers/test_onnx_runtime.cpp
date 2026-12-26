@@ -1,22 +1,13 @@
 // Provider choice: the CPU unless the GPU is asked for, accelerators in their order of preference
-#include <cmath>
 #include <limits>
 #include <stdexcept>
-#ifdef __APPLE__
-#include <cstdlib>
-#include <fstream>
-#endif
-
-#include <opencv2/imgproc.hpp>
 
 #include "core/paths.hpp"
 #include "doctest.h"
-#include "golden_images.hpp"
+#include "real_models.hpp"
 #include "trackers/core_ml_model.hpp"
-#include "trackers/daddy.hpp"
 #include "trackers/onnx_model.hpp"
 #include "trackers/onnx_runtime.hpp"
-#include "trackers/temp_dir.hpp"
 
 using namespace etvr;
 using Providers = std::vector<std::string>;
@@ -55,69 +46,6 @@ struct FakeOrt {
         return create_inference_session_with(backend, "model.onnx", {}, use_gpu, "test", logger);
     }
 };
-
-// The eye tracking model of LEAP
-std::unique_ptr<OnnxSession> pfld(bool use_gpu) {
-    OnnxOptions options;
-    options.mem_pattern = false;
-    options.background = false;
-    return create_inference_session(paths::resource("assets/models/pfld-sim.onnx"), options, use_gpu, "test", logger);
-}
-
-std::vector<float> landmarks(OnnxSession& session) {
-    std::vector<float> pixels(112 * 112);
-    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<float>(i % 112) / 111.0f;
-    std::vector<Tensor> outputs;
-    session.run({TensorType::Float32, pixels.data(), {1, 1, 112, 112}}, outputs);
-    CHECK(outputs.at(0).shape == std::vector<int64_t>{1, 14});
-    return outputs[0].data;
-}
-
-void check_near(const std::vector<float>& actual, const std::vector<float>& expected, double tolerance) {
-    REQUIRE(actual.size() == expected.size());
-    for (size_t i = 0; i < actual.size(); ++i) CHECK(std::abs(actual[i] - expected[i]) < tolerance);
-}
-
-// What DADDY's model sees in a picture: 11 heatmaps
-std::vector<float> heatmaps(OnnxSession& session, const std::string& picture) {
-    cv::Mat pixels;
-    cv::resize(golden_image(picture), pixels, {kDaddyInputSize, kDaddyInputSize});
-    pixels.convertTo(pixels, CV_32F, 1 / 255.0);
-    std::vector<Tensor> outputs;
-    session.run({TensorType::Float32, pixels.data, {1, 1, kDaddyInputSize, kDaddyInputSize}}, outputs);
-    CHECK(outputs.at(0).shape == std::vector<int64_t>{1, 11, kDaddyHeatmapSize, kDaddyHeatmapSize});
-    return outputs[0].data;
-}
-
-std::unique_ptr<OnnxSession> daddy(bool use_gpu) {
-    OnnxOptions options = daddy_options();
-    options.background = false;
-    return create_inference_session(paths::resource("assets/models/daddy230210.onnx"), options, use_gpu, "test", logger);
-}
-
-// In shares of the picture
-std::vector<float> daddy_landmarks(OnnxSession& session, const std::string& picture) {
-    std::vector<float> values = heatmaps(session, picture), points;
-    std::vector<cv::Mat> maps;
-    for (int i = 0; i < 11; ++i) {
-        maps.emplace_back(kDaddyHeatmapSize, kDaddyHeatmapSize, CV_32F, &values[i * kDaddyHeatmapSize * kDaddyHeatmapSize]);
-    }
-    for (const HeatmapPeak& peak : get_final_preds(maps, {1, 1})) {
-        points.push_back(static_cast<float>(peak.x));
-        points.push_back(static_cast<float>(peak.y));
-    }
-    return points;
-}
-
-#ifdef __APPLE__
-// A home folder of its own while it lives
-struct HomeDir {
-    TempDir dir;
-    std::string before = paths::env("HOME");
-    HomeDir() { setenv("HOME", dir.path.c_str(), 1); }
-    ~HomeDir() { setenv("HOME", before.c_str(), 1); }
-};
-#endif
 
 }  // namespace
 
@@ -161,20 +89,12 @@ TEST_CASE("a half precision model takes float32 and half pixels, and answers in 
     CHECK(outputs[0].data == answer);
 }
 
+#ifndef __APPLE__  // test_core_ml_mac.cpp has it with the cache
 TEST_CASE("the accelerated session agrees with the CPU one") {
     // Without an accelerator this compares two CPU sessions
-#ifdef __APPLE__
-    const HomeDir home;  // for the cache
-#endif
-    const std::vector<float> expected = landmarks(*pfld(false));
-    REQUIRE(expected.size() == 14);
-    check_near(landmarks(*pfld(true)), expected, 0.01);
-    const auto daddy_cpu = daddy(false), daddy_gpu = daddy(true);
-    for (const char* picture : {"eye_open.png", "eye_side.png", "eye_squint.png"}) {
-        CAPTURE(picture);
-        check_near(daddy_landmarks(*daddy_gpu, picture), daddy_landmarks(*daddy_cpu, picture), 0.01);
-    }
+    check_like_the_cpu(*pfld(true), *daddy(true));
 }
+#endif
 
 TEST_CASE("a model for Core ML gives the same on the CPU") {
     const auto prepared = [](const std::string& name) {
@@ -203,34 +123,3 @@ TEST_CASE("the steps of a model run one after the other") {
                           {}};
     check_near(landmarks(*open_onnx_parts(parts, {}, wanted_providers(false))), landmarks(*pfld(false)), 1e-5);
 }
-
-#ifdef __APPLE__
-TEST_CASE("a damaged Core ML cache is made again") {
-    namespace fs = std::filesystem;
-    const HomeDir home;
-    const std::vector<float> expected = landmarks(*pfld(false));
-    pfld(true);
-    const fs::path all = home.dir.path / "Library/Caches/EyeTrackVR/Core ML";
-    std::vector<fs::path> files;
-    for (const auto& entry : fs::recursive_directory_iterator(all)) {
-        if (entry.is_regular_file() && entry.file_size() > 0) files.push_back(entry.path());
-    }
-    REQUIRE_FALSE(files.empty());
-    for (const fs::path& file : files) std::ofstream(file, std::ios::trunc) << "damaged";
-    std::string log;
-    log::set_sink([&](log::Level, std::string_view, std::string_view message) { log += std::string(message) + "\n"; });
-    const std::vector<float> actual = landmarks(*pfld(true));
-    log::set_sink(nullptr);
-    CHECK(log.find("ms with Core ML") != std::string::npos);
-    check_near(actual, expected, 0.01);
-}
-
-TEST_CASE("Core ML works without a cache, and the app hears of the copies that makes") {
-    const HomeDir home;
-    const std::vector<float> expected = landmarks(*pfld(false));
-    std::filesystem::create_directories(home.dir.path / "Library");
-    std::ofstream(home.dir.path / "Library/Caches") << "no folder";
-    check_near(landmarks(*pfld(true)), expected, 0.01);
-    CHECK(leaves_model_copies());
-}
-#endif

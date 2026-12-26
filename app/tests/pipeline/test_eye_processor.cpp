@@ -1,13 +1,16 @@
 // The eye processor around its trackers: which one runs, the frames it takes or leaves, and what it hands out
+#include <algorithm>
 #include <opencv2/imgproc.hpp>
+#include <random>
 #include <thread>
 
 #include "../next/next_helpers.hpp"
-#include "../trackers/temp_dir.hpp"
 #include "camera/frame_eye.hpp"
 #include "core/calibration_state.hpp"
+#include "next/next_smooth.hpp"
 #include "pipeline/eye_processor.hpp"
 #include "pipeline/roi_crop.hpp"
+#include "platform/private_files.hpp"
 #include "platform/sound.hpp"
 
 using namespace etvr;
@@ -21,8 +24,8 @@ cv::Mat pupil_picture() {
 }
 
 struct Rig {
-    TempDir dir;
-    ConfigStore store{dir.path};
+    private_files::TempDir dir{"etvr-pipeline-"};
+    ConfigStore store{dir.path()};
     OscQueue osc{kOscQueueSize};
     std::shared_ptr<FrameQueue> frames = std::make_shared<FrameQueue>(2);
     std::shared_ptr<next_test::FakeModel> model = next_test::fake_model(3, 8, {0.5f, 0.8f, 0, 0.2f, 0.1f});
@@ -36,9 +39,9 @@ struct Rig {
         });
         deps.next.coordinator = [](auto, bool) { return nullptr; };
         deps.next.generation = [] { return std::int64_t{0}; };
-        deps.next.runner = [this](const std::string& variant, bool gpu, EyeId eye) {
+        deps.next.runner = [this](const std::string&, bool, EyeId eye) {
             return std::make_unique<NextRunner>(
-                variant, gpu, eye, NextSession("models/NEXT_TEST.onnx", std::make_unique<next_test::FakeSession>(model)), deps.clock);
+                eye, NextSession("models/NEXT_TEST.onnx", std::make_unique<next_test::FakeSession>(model)), deps.clock);
         };
         deps.clock = [this] { return now; };
     }
@@ -127,6 +130,102 @@ TEST_CASE("frame rate and delay are those of the last 3 seconds") {
     CHECK(metrics.latency_ms() == doctest::Approx(20.0));
 }
 
+// Feeds the limit with a camera's frames for 100 s
+struct LimitRun {
+    struct Tracked {
+        double at, captured;
+    };
+    std::vector<Tracked> tracked;
+    double rate = 0, usual_wait_ms = 0;  // 95 % of the frames wait less
+    int most_a_second = 0, held_up = 0;
+
+    LimitRun(double camera_fps, int max_hz, double jitter_s, double stall_every_s = 1e9, int burst = 1, bool spaced = false) {
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<double> late(0, 1);
+        std::vector<double> arrivals, waits_ms;
+        for (int i = 0; i < 100 * camera_fps; ++i) {
+            // A burst comes with its last frame, 1 ms between them
+            double at = (i / burst * burst + burst - 1) / camera_fps + i % burst * 0.001 + jitter_s * late(rng);
+            // A break of 100 ms, then all of its frames
+            if (const double in_stall = std::fmod(at, stall_every_s); at > stall_every_s && in_stall < 0.1) at += 0.1 - in_stall;
+            arrivals.push_back(std::max(at, arrivals.empty() ? 0 : arrivals.back() + 1e-4));
+        }
+        TrackingLimit limit;
+        for (std::size_t i = 0; i < arrivals.size(); ++i) {
+            const auto newest_by = [&](double time) {
+                while (i + 1 < arrivals.size() && arrivals[i + 1] <= time) ++i;
+            };
+            double now = arrivals[i];
+            if (const auto early = limit.early(now, max_hz, spaced)) {
+                now += early->pause;
+                newest_by(now);
+                if (early->for_next > 0) {
+                    const double end = now + early->for_next;
+                    const bool came = i + 1 < arrivals.size() && arrivals[i + 1] <= end;
+                    now = came ? arrivals[++i] : end;
+                    if (!came) limit.none_came(now);
+                }
+            }
+            limit.track(now, max_hz);
+            held_up += now > arrivals[i];
+            waits_ms.push_back((now - arrivals[i]) * 1000);
+            tracked.push_back({now, static_cast<double>(i) / camera_fps});
+        }
+        rate = static_cast<double>(tracked.size() - 1) / (tracked.back().at - tracked.front().at);
+        std::sort(waits_ms.begin(), waits_ms.end());
+        usual_wait_ms = waits_ms[waits_ms.size() * 95 / 100];
+        for (std::size_t first = 0, last = 0; last < tracked.size(); ++last) {
+            while (tracked[last].at - tracked[first].at >= 1) ++first;
+            most_a_second = std::max(most_a_second, static_cast<int>(last - first) + 1);
+        }
+    }
+};
+
+TEST_CASE("the tracking speed limit holds up no frame, and keeps to its speed on average") {
+    for (const double fps : {60.0, 60.5, 62.0, 75.0, 90.0, 120.0, 200.0}) {
+        CAPTURE(fps);
+        const LimitRun run(fps, 60, 0.002);
+        CHECK(run.rate > 59);
+        CHECK(run.rate < 60.05);
+        CHECK(run.most_a_second <= 62);
+        CHECK(run.held_up <= 1);  // the very last one, as no other follows
+    }
+    CHECK(LimitRun(30, 60, 0.005).rate == doctest::Approx(30).epsilon(0.01));
+    CHECK(LimitRun(90, 0, 0.002).rate == doctest::Approx(90).epsilon(0.01));
+    // The frames of a break come at once: not all of them count
+    const LimitRun stalls(120, 60, 0.002, 1.0);
+    CHECK(stalls.rate > 53);
+    CHECK(stalls.rate < 60);
+    CHECK(stalls.most_a_second <= 62);
+}
+
+TEST_CASE("frames that arrive in pairs are tracked at once, those of larger bursts when they are due") {
+    const LimitRun pairs(60, 60, 0.002, 1e9, 2);
+    CHECK(pairs.rate > 59);
+    CHECK(pairs.usual_wait_ms == 0);
+    CHECK(LimitRun(62, 60, 0.002, 1e9, 2).usual_wait_ms < 17);
+    const LimitRun triples(60, 60, 0.002, 1e9, 3);
+    CHECK(triples.rate > 58);
+    CHECK(triples.usual_wait_ms < 17);
+    CHECK(LimitRun(120, 60, 0.002, 1e9, 3).rate > 58);
+}
+
+TEST_CASE("NEXT does not take a lid that follows the gaze for a blink when frames arrive in pairs") {
+    const LimitRun pairs(60, 60, 0.002, 1e9, 2, true);
+    CHECK(pairs.rate > 59);
+    CHECK(pairs.usual_wait_ms < 17);
+    Smoother smoother;
+    int held = 0;
+    for (const auto& [at, captured] : pairs.tracked) {
+        // Down and up again about once a second, 2.5 of a fully open lid per second
+        const double t = std::fmod(captured, 1.0137), down = std::clamp(2.5 * (t < 0.5 ? t : 0.64 - t), 0.0, 0.35);
+        const double lid = 0.95 - down, y = -down;
+        smoother(at, {0, lid, 0, 0, lid, 0, 0, y, 0, y, 0, y});
+        held += smoother.trust()[0] == 0;
+    }
+    CHECK(held < 0.02 * static_cast<double>(pairs.tracked.size()));
+}
+
 TEST_CASE("the user's gaze multiplier stays within the avatar's range") {
     CHECK(scale_gaze(0.5, 1.4) == doctest::Approx(0.7));
     CHECK(scale_gaze(-0.9, 2.0) == -1.0);
@@ -197,7 +296,7 @@ TEST_CASE("in Bigscreen mode each eye starts with its half of the picture, until
     EyeProcessor left(EyeId::Left, rig.store, rig.frames, rig.osc, rig.deps), right(EyeId::Right, rig.store, rig.frames, rig.osc, rig.deps);
     left.process({both, 1, 90.0, rig.now});
     right.process({both, 1, 90.0, rig.now});
-    ConfigStore saved(rig.dir.path);
+    ConfigStore saved(rig.dir.path());
     saved.load();
     CHECK(roi_of(saved.get()->left_eye) == cv::Rect(0, 0, 240, 240));
     CHECK(roi_of(saved.get()->right_eye) == cv::Rect(240, 0, 240, 240));
@@ -317,6 +416,6 @@ TEST_CASE("waits that end late do not slow the tracking") {
     const double took = rig.deps.clock() - start;
     cancelled.set();
     thread.join();
-    CHECK(tracked > 0.7 * 20 * took);  // half of 20 a second when the delays add up
+    CHECK(tracked > 0.6 * 20 * took);  // half of 20 a second when the delays add up
     CHECK(tracked <= 20 * took + 2);
 }

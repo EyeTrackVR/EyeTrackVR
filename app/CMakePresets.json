@@ -89,7 +89,7 @@
       },
       "generator": "Ninja",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/opencv;/opt/homebrew/opt/libsodium"
+        "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/opencv@4;/opt/homebrew/opt/opencv;/opt/homebrew/opt/libsodium"
       }
     },
     {
@@ -145,6 +145,7 @@
         "outputOnFailure": true
       },
       "execution": {
+        "jobs": 4,
         "noTestsAction": "error"
       }
     },

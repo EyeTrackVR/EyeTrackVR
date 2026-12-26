@@ -13,15 +13,13 @@ namespace etvr::dialogs {
 void ask_yes_no(std::string title, std::string message, std::function<void(bool yes)> answer, bool destructive = false);
 
 // Yes or No, or the two choices named by yes and no; Escape is nullopt: not answered yet
-void ask_yes_no_later(std::string title, std::string message, std::function<void(std::optional<bool>)> answer, std::string yes = {},
-                      std::string no = {});
+void ask_yes_no_later(std::string title, std::string message, std::function<void(std::optional<bool>)> answer,
+                      const std::string& yes = {}, const std::string& no = {});
 
 // A question about something that cannot be undone. confirm is the text of the button that does it
 void ask_confirm(std::string heading, std::string message, std::string confirm, std::function<void(bool confirmed)> answer);
 
-void show_info(std::string title, std::string message, std::function<void()> closed = {});
-void show_warning(std::string title, std::string message, std::function<void()> closed = {});
-void show_error(std::string title, std::string message, std::function<void()> closed = {});
+void show_message(std::string title, std::string message, std::function<void()> closed = {});
 
 // UI thread: draws the current one. The shell calls it at the end of every frame
 void frame(cui_ctx* ctx);

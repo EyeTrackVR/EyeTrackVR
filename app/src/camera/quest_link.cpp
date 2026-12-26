@@ -19,6 +19,7 @@
 #include "camera/byte_order.hpp"
 #include "camera/quest_stream.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/log.hpp"
 #include "core/sync.hpp"
 #include "platform/net.hpp"
@@ -88,7 +89,7 @@ std::optional<int> port_of(const Json& reply, const char* key) {
     if (found == reply.end()) return 0;
     double port = 0;
     if (found->is_string()) {
-        const std::string_view text = source_address::trimmed(found->get_ref<const std::string&>());
+        const std::string_view text = ascii::trimmed(found->get_ref<const std::string&>());
         int64_t number = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
         if (error == std::errc::invalid_argument || end != text.data() + text.size()) return std::nullopt;
@@ -216,9 +217,7 @@ std::optional<QuestSwitchOffer> quest_switch_offer(const QuestDevice& device, st
     };
     const auto same = [](const CaptureSource& a, const CaptureSource& b) {
         const std::string first = source_text(a), second = source_text(b);
-        std::string wanted(source_address::trimmed(first));
-        std::transform(wanted.begin(), wanted.end(), wanted.begin(), source_address::lower);
-        return source_address::equals(source_address::trimmed(second), wanted);
+        return ascii::equals(ascii::trimmed(first), ascii::trimmed(second));
     };
     QuestSwitchOffer offer{device, target(device.left, "left", left), target(device.right, "right", right)};
     if (same(offer.left, left) && same(offer.right, right)) return std::nullopt;
@@ -496,15 +495,6 @@ void start(ConfigStore& store) {
     auto link = std::make_shared<QuestLink>(store);
     link->start();
     shared().link = std::move(link);
-}
-
-void stop() {
-    std::shared_ptr<QuestLink> link;
-    {
-        std::lock_guard lock(shared().mutex);
-        link.swap(shared().link);
-    }
-    if (link) link->stop();
 }
 
 std::optional<QuestPass> latest_pass() {

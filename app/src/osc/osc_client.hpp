@@ -30,9 +30,6 @@ public:
 std::unique_ptr<OscClient> open_osc_client(const std::string& host, int port);
 using OscClientFactory = std::function<std::unique_ptr<OscClient>(const std::string& host, int port)>;
 
-// Without the white space around it (str.strip), as every typed address is read
-std::string trimmed(std::string_view text);
-
 struct OscEndpoint {
     std::string host;
     int port = 0;

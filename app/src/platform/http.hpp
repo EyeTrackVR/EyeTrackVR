@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include "core/sync.hpp"
 
@@ -47,7 +47,7 @@ struct Request {
     std::function<void(uint64_t sent, uint64_t total)> on_upload;
     // Takes the body of a 2xx answer as it arrives; Response::body then stays empty
     std::function<void(std::string_view chunk)> on_data;
-    const Event* cancel = nullptr;  // once set, the transfer fails with Cancelled at once. Must outlive the call
+    const Event* cancel = nullptr;  // once set, the transfer fails with Cancelled at once. Must outlive it, also a Stream
 
     Request& set_json(const nlohmann::json& value);  // the body and its Content-Type
 };
@@ -70,7 +70,7 @@ struct Response {
     bool ok() const { return status >= 200 && status < 300; }
     std::string header(std::string_view name) const;  // any case; "" when missing
     void raise_for_status() const;                    // throws a Status error from 400 up
-    nlohmann::json json() const { return nlohmann::json::parse(body); }
+    nlohmann::json json() const;
 };
 
 // An answer read piece by piece, for a camera's endless MJPEG. One thread; the destructor drops the connection

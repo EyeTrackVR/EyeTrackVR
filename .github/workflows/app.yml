@@ -77,12 +77,15 @@ jobs:
           path: build/vcpkg-cache
           key: ${{ steps.vcpkg.outputs.cache-primary-key }}
 
+      # Also after a failed test, so that one run shows all that is wrong
       - name: Test the installer
+        if: ${{ !cancelled() && hashFiles('build/app/windows/EyeTrackVR-Setup-*.exe') != '' }}
         shell: pwsh
         timeout-minutes: 15
         run: app/packaging/windows/test_installer.ps1 (Get-Item build/app/windows/EyeTrackVR-Setup-*.exe).FullName
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && hashFiles('build/app/windows/EyeTrackVR-Setup-*.exe') != '' }}
         with:
           name: windows-installer
           path: build/app/windows/EyeTrackVR-Setup-*.exe
@@ -90,6 +93,7 @@ jobs:
           retention-days: 14
           compression-level: 0
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && hashFiles('build/app/windows/EyeTrackVR/EyeTrackVR.exe') != '' }}
         with:
           name: windows-folder
           path: build/app/windows/EyeTrackVR
@@ -137,6 +141,7 @@ jobs:
           key: deps-${{ matrix.runner }}-${{ hashFiles('app/packaging/linux/deps.sh') }}-${{ steps.image.outputs.version }}
           restore-keys: deps-${{ matrix.runner }}-${{ hashFiles('app/packaging/linux/deps.sh') }}-
       - name: Build the libraries
+        id: libraries
         run: bash app/packaging/linux/deps.sh "$ETVR_BUILD_ROOT/deps"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.deps.outputs.cache-hit != 'true'
@@ -149,22 +154,30 @@ jobs:
         run: |
           if [[ "$PACKAGE" == steamframe ]]; then platform=linux-arm64; else platform=linux; fi
           python3 packaging/fetch_overlay.py "$platform"
-      - name: Build and run the tests
-        run: |
-          deps="$ETVR_BUILD_ROOT/deps"
-          export PKG_CONFIG_PATH="$deps/lib/pkgconfig" LD_LIBRARY_PATH="$deps/lib"
-          cd app
-          cmake --preset linux-release -DCMAKE_PREFIX_PATH="$deps" -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON \
-            -DCMAKE_EXE_LINKER_FLAGS="-L$deps/lib -Wl,-rpath-link,$deps/lib"
-          cmake --build --preset linux-release
-          ctest --preset linux-release
-
       - name: Build the package
+        id: package
+        env:
+          ETVR_BUILD_TESTS: "ON"
         run: |
           version="$(sed -n '1s/[[:space:]]*$//p' version.txt)"
           bash "app/packaging/$PACKAGE/build.sh" "$version" "${version// /-}" "$PWD" "$PWD/dist"
 
+      # In the app's build folder: the same objects, flags and libraries. A release build does not look for the source tree.
+      # Goes on after a failure, so that one run shows all that is wrong. The font is for the Japanese text in the ui tests
+      - name: Build and run the tests
+        if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
+        env:
+          ETVR_RESOURCE_DIR: ${{ github.workspace }}/eyetrackapp
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends fonts-droid-fallback
+          export LD_LIBRARY_PATH="$ETVR_BUILD_ROOT/deps/lib"
+          failed=0
+          cmake --build "$ETVR_BUILD_ROOT/app" -- -k 0 || failed=1
+          ctest --test-dir "$ETVR_BUILD_ROOT/app" --output-on-failure --no-tests=error -j 4 || failed=1
+          exit "$failed"
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: ${{ matrix.package }}
           path: dist
@@ -182,25 +195,50 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Install packages
+        id: image
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
-        run: brew install libsodium ninja opencv pkgconf
-      - name: Build and run the tests
-        working-directory: app
         run: |
-          cmake --preset macos-release
-          cmake --build --preset macos-release
-          ctest --preset macos-release
-      - name: Collect the app folder
-        run: |
-          cmake --install build/app/macos-release --component EyeTrackVR --prefix dist/EyeTrackVR
-          tar -C dist -czf EyeTrackVR-macos-arm64.tar.gz EyeTrackVR
-      # For developers: it needs Homebrew's opencv and libsodium
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          brew install ninja pkgconf
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: deps
         with:
-          name: macos-needs-homebrew-opencv
-          path: EyeTrackVR-macos-arm64.tar.gz
+          path: build/app/macos-deps
+          key: deps-macos-15-${{ hashFiles('app/packaging/macos/deps.sh') }}-${{ steps.image.outputs.version }}
+          restore-keys: deps-macos-15-${{ hashFiles('app/packaging/macos/deps.sh') }}-
+      - name: Build the app
+        id: package
+        run: bash app/packaging/macos/build.sh -DETVR_BUILD_TESTS=ON
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.deps.outputs.cache-hit != 'true' && hashFiles('build/app/macos-deps/.done-opencv') != '' }}
+        with:
+          path: build/app/macos-deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      # In the app's build folder: the same objects, flags and libraries. A release build does not look for the source tree.
+      # Goes on after a failure, so that one run shows all that is wrong
+      - name: Build and run the tests
+        if: ${{ !cancelled() }}
+        env:
+          ETVR_RESOURCE_DIR: ${{ github.workspace }}/eyetrackapp
+        run: |
+          failed=0
+          cmake --build build/app/macos-bundle -- -k 0 || failed=1
+          ctest --test-dir build/app/macos-bundle --output-on-failure --no-tests=error -j 4 || failed=1
+          exit "$failed"
+
+      # Without extended attributes: unpacked by unzip, their ._ files break the signature
+      - name: Zip the app
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: ditto -c -k --norsrc --noextattr --noacl --keepParent build/app/macos/EyeTrackVR.app EyeTrackVR-macos-arm64.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        with:
+          name: macos
+          path: EyeTrackVR-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

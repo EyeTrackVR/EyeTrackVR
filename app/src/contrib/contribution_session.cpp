@@ -36,8 +36,8 @@ std::string without_trailing_dots(std::string text) {
     for (bool cut = true; cut;) {
         cut = false;
         for (const std::string_view end : {".", "…", "。", " "}) {
-            if (text.size() < end.size() || text.compare(text.size() - end.size(), end.size(), end) != 0) continue;
-            text.resize(text.size() - end.size());
+            if (!text.ends_with(end)) continue;
+            text.erase(text.size() - end.size());
             cut = true;
         }
     }
@@ -445,7 +445,7 @@ void ContributionSession::stop_capture() {
 
 bool ContributionSession::can_upload() const {
     const auto& config = impl_->config;
-    return !impl_->blocked() && impl_->recording && impl_->sealed.empty() && config && config->enabled && config->terms.count(Kind::Dataset) &&
+    return !impl_->blocked() && impl_->recording && impl_->sealed.empty() && config && config->enabled && config->terms.contains(Kind::Dataset) &&
            impl_->consented();
 }
 std::string ContributionSession::upload_hint() const {

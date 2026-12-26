@@ -5,13 +5,12 @@
 #include <nlohmann/json.hpp>
 
 #include "contrib/unicode_text.hpp"
+#include "core/ascii.hpp"
 #include "core/i18n.hpp"
 #include "core/paths.hpp"
 
 namespace etvr::contrib {
 namespace {
-
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
 std::vector<std::string_view> split(std::string_view text, std::string_view separator) {
     std::vector<std::string_view> parts;
@@ -44,7 +43,7 @@ std::optional<Section> lead_in(std::string_view paragraph) {
 }
 
 bool is_numbered(std::string_view line) {
-    const auto dot = static_cast<size_t>(std::find_if_not(line.begin(), line.end(), is_digit) - line.begin());
+    const auto dot = static_cast<size_t>(std::find_if_not(line.begin(), line.end(), ascii::is_digit) - line.begin());
     return dot > 0 && line.substr(dot, 2) == ". ";
 }
 
@@ -79,7 +78,7 @@ std::vector<NoticeLine> layout_notice(std::string_view notice, bool title) {
             paragraph = section->text;
         }
         for (const std::string_view line : split(paragraph, "\n")) {
-            if (line.substr(0, 2) == "- ") add(Style::Item, "•  " + std::string(line.substr(2)));
+            if (line.starts_with("- ")) add(Style::Item, "•  " + std::string(line.substr(2)));
             else add(is_numbered(line) ? Style::Item : Style::Body, line);
         }
     }
@@ -90,12 +89,12 @@ std::string version_label(std::string_view version) {
     // (\d{4})-(\d{2})-(\d{2})-v(\d+)$
     const auto other = [&] { return tr("contributions.agreement_version_other", {{"version", std::string(version)}}); };
     size_t number = version.size();
-    while (number > 0 && is_digit(version[number - 1])) --number;
+    while (number > 0 && ascii::is_digit(version[number - 1])) --number;
     constexpr std::string_view kShape = "0000-00-00-v";
     if (number == version.size() || number < kShape.size()) return other();
     const std::string_view date = version.substr(number - kShape.size(), kShape.size());
     for (size_t i = 0; i < kShape.size(); ++i)
-        if (kShape[i] == '0' ? !is_digit(date[i]) : date[i] != kShape[i]) return other();
+        if (kShape[i] == '0' ? !ascii::is_digit(date[i]) : date[i] != kShape[i]) return other();
 
     const auto two_digits = [&](size_t at) { return static_cast<size_t>((date[at] - '0') * 10 + (date[at + 1] - '0')); };
     const size_t month = two_digits(5);

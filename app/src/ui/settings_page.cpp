@@ -1,9 +1,7 @@
 #include "ui/settings_page.hpp"
 
-#include <algorithm>
 #include <cmath>
 
-#include "ui/dialogs.hpp"
 #include "ui/settings_outputs.hpp"
 #include "ui/update_dialog.hpp"
 #include "ui/widgets.hpp"

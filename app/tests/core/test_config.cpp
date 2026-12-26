@@ -2,6 +2,8 @@
 #include <random>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "core/config.hpp"
 #include "doctest.h"
 
@@ -27,7 +29,7 @@ TEST_CASE("settings survive a save and a load") {
         c.left_eye.calib_evecs = {{{1.0, 0.5}, {-0.5, 1.0}}};
         c.left_eye.calibration_points = {{{1.0, std::nullopt}}};
         c.left_eye.next_crop = std::array<double, 4>{0.1, 0.2, 0.3, 0.4};
-        c.settings.gui_dfr_games = {{"steam.app.1", {{"enabled", true}}}};
+        c.settings.gui_dfr_games = Json{{"steam.app.1", {{"enabled", true}}}};
         c.settings.gui_language = "de";
         c.settings.gui_gpu_drawing = !c.settings.gui_gpu_drawing;
     }, true);
@@ -65,6 +67,15 @@ TEST_CASE("a broken file falls back to the backup, and never replaces it") {
     CHECK(again.get()->settings.gui_osc_port == 9100);
     again.save();
     CHECK(Json::parse(paths::read_file(again.backup_file()))["settings"]["gui_osc_port"] == 9100);
+}
+
+TEST_CASE("a folder that cannot be written costs only the file") {
+    TempDir dir;
+    ConfigStore store(dir.path / "missing");
+    store.edit([](Config& c) { c.settings.gui_osc_port = 9100; });
+    CHECK_FALSE(store.save());
+    CHECK(store.get()->settings.gui_osc_port == 9100);
+    CHECK_FALSE(fs::exists(store.file()));
 }
 
 TEST_CASE("files written by the Python app load, NaN included") {
@@ -108,21 +119,6 @@ TEST_CASE("a typed camera address is stored as the camera needs it") {
     CHECK(source_text(parse_source("cam.local/stream")) == "http://cam.local/stream");
     CHECK(source_text(parse_source("COM12345")) == "COM12345");
     CHECK(source_text(parse_source("video.mp4")) == "video.mp4");
-}
-
-TEST_CASE("one camera cannot feed both eyes, and an eye's listener hears only its own") {
-    TempDir dir;
-    ConfigStore store(dir.path);
-    int left = 0, right = 0;
-    store.add_listener([&](const Json&) { ++left; }, EyeId::Left);
-    store.add_listener([&](const Json&) { ++right; }, EyeId::Right);
-    CHECK(store.update_eye(EyeId::Left, {{"capture_source", 1}}));
-    CHECK_FALSE(store.update_eye(EyeId::Right, {{"capture_source", "1"}}));
-    CHECK(left == 1);
-    CHECK(right == 0);
-    store.update({{"gui_NEXT", false}});
-    CHECK(left == 2);
-    CHECK(right == 1);
 }
 
 TEST_CASE("concurrent edits are all kept and every save is valid JSON") {

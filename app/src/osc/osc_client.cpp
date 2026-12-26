@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/ascii.hpp"
 #include "platform/net.hpp"
 
 namespace etvr {
@@ -52,15 +53,8 @@ std::unique_ptr<OscClient> open_osc_client(const std::string& host, int port) {
     return std::make_unique<UdpOscClient>(net::Endpoint{addresses[0], static_cast<uint16_t>(port)});
 }
 
-std::string trimmed(std::string_view text) {
-    constexpr std::string_view kSpace = " \t\r\n\v\f";
-    const size_t start = text.find_first_not_of(kSpace);
-    if (start == std::string_view::npos) return "";
-    return std::string(text.substr(start, text.find_last_not_of(kSpace) - start + 1));
-}
-
 std::optional<OscEndpoint> validate_osc_endpoint(std::string_view label, std::string_view address, int port) {
-    std::string host = trimmed(address);
+    std::string host(ascii::trimmed(address));
     if (host.empty()) {
         logger.error("{} OSC output disabled: address is empty", label);
         return std::nullopt;

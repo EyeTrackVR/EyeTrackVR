@@ -77,16 +77,6 @@ class BoundedQueue {
 public:
     explicit BoundedQueue(size_t max_size) : max_size_(max_size) {}
 
-    // False when full
-    bool try_push(T value) {
-        {
-            std::lock_guard lock(mutex_);
-            if (items_.size() >= max_size_) return false;
-            items_.push_back(std::move(value));
-        }
-        cv_.notify_one();
-        return true;
-    }
     // Drops the oldest item when full
     void push_latest(T value) {
         {

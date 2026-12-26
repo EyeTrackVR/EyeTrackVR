@@ -2,6 +2,8 @@
 
 #include <system_error>
 
+#include <nlohmann/json.hpp>
+
 #include "platform/os.hpp"
 #include "platform/process.hpp"
 

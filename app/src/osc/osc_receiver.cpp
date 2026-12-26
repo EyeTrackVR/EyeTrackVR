@@ -10,9 +10,9 @@
 #include <type_traits>
 #include <utility>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/log.hpp"
-#include "core/sync.hpp"
 #include "osc/oscquery.hpp"
 #include "osc/vrcft_client.hpp"
 #include "platform/net.hpp"
@@ -25,11 +25,7 @@ const log::Logger logger("osc");
 constexpr const char* kEveryAddress = "0.0.0.0";
 constexpr double kReceiveWaitS = 3600;  // closing the socket ends it early
 
-bool is_localhost(std::string_view address) {
-    constexpr std::string_view kName = "localhost";
-    return std::equal(address.begin(), address.end(), kName.begin(), kName.end(),
-                      [](unsigned char a, char b) { return std::tolower(a) == b; });
-}
+bool is_localhost(std::string_view address) { return ascii::equals(address, "localhost"); }
 
 // bool() of the value a listener got in Python
 bool pressed(const OscArgs& args) {
@@ -81,9 +77,9 @@ std::vector<std::string> OscListeners::addresses() const {
 }
 
 std::string receiver_bind_address(std::string_view osc_address) {
-    std::string address = trimmed(osc_address);
+    std::string address(ascii::trimmed(osc_address));
     if (is_localhost(address) || address == "::1") return address;
-    if (address.rfind("127.", 0) == 0 && net::is_ipv4(address)) return address;
+    if (address.starts_with("127.") && net::is_ipv4(address)) return address;
     return kEveryAddress;
 }
 

@@ -6,6 +6,7 @@
 #include "platform/named_mutex.hpp"
 #include "platform/os.hpp"
 #include "platform/private_files.hpp"
+#include "support.hpp"
 #include "vr/gaze_selftest.hpp"
 #include "vr/steamvr_driver_registration.hpp"
 
@@ -114,7 +115,7 @@ Probes probes_for(const Json& c, int64_t now_ns) {
 }
 
 const Json& golden() {
-    static const Json data = Json::parse(paths::read_file(ETVR_FIXTURES "/vr/gaze_selftest.json"));
+    static const Json data = golden_json("vr/gaze_selftest.json");
     return data;
 }
 
@@ -145,7 +146,7 @@ TEST_CASE("a probe that throws is a failed check, not a crash") {
     probes.layer_state = []() -> LayerState { throw std::runtime_error("boom"); };
     Settings settings;
     const auto checks = run_checks(settings, probes);
-    CHECK(checks.size() == 12);
+    REQUIRE(checks.size() == 12);
     CHECK(checks[4].status == Result::Fail);
     CHECK(checks[4].message.find("boom") != std::string::npos);
     CHECK(checks[7].status == Result::Pass);
@@ -243,7 +244,7 @@ TEST_CASE("the gaze block is read, never made") {
         now += 0.5;
         CHECK_FALSE(reader.read());  // not looked for at every call
         now += 1;
-        CHECK(reader.read()->sample_count == 1);
+        CHECK(reader.read().value().sample_count == 1);
     }
     gaze_shm::GazeSharedMemory again(name);  // EyeTrackVR restarted
     REQUIRE(again.open());

@@ -38,7 +38,7 @@ std::pair<double, double> logged_ellipse_scale(const Overlay& overlay) {
 
 void finish_ellipse(ConfigStore& config) {
     config.edit([](Config& c) { c.settings.calib_mode = "classic"; });
-    play_sound(paths::resource("assets/audio/completed.wav"));
+    if (config.save()) play_sound(paths::resource("assets/audio/completed.wav"));
 }
 
 void run_ellipse(Overlay& overlay, std::span<CalibrationEye* const> eyes, ConfigStore& config, bool notify, const RunTools& tools) {
@@ -117,7 +117,7 @@ void overlay_ellipse_calibrate(std::span<CalibrationEye* const> eyes, ConfigStor
         logger.warning("Ellipse overlay calibration error: {}", e.what());
         report_overlay_failure(e, overlay.get(), notify);
     } catch (const std::exception& e) {
-        logger.error("Ellipse cal: the fit was not saved: {}", e.what());
+        logger.error("Ellipse overlay calibration failed: {}", e.what());
     }
     for (CalibrationEye* eye : eyes) eye->set_ellipse_sampling(false);
     if (overlay) overlay->close();

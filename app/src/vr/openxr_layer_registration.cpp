@@ -22,9 +22,7 @@ std::string manifest_path(const fs::path& layer_dir) { return path_text::native_
 std::vector<std::pair<std::string, RegistryValue>> our_values(const Registry& registry) {
     auto values = registry.values(Registry::Root::CurrentUser, kRegistryKey);
     const std::string ours = path_text::lower(kManifest);
-    values.erase(std::remove_if(values.begin(), values.end(),
-                                [&](const auto& v) { return path_text::lower(path_text::windows_name(v.first)) != ours; }),
-                 values.end());
+    std::erase_if(values, [&](const auto& v) { return path_text::lower(path_text::windows_name(v.first)) != ours; });
     return values;
 }
 

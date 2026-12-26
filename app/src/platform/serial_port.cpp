@@ -6,6 +6,8 @@
 #include <fstream>
 #include <tuple>
 
+#include "core/ascii.hpp"
+
 namespace etvr::serial {
 
 namespace fs = std::filesystem;
@@ -18,22 +20,13 @@ std::optional<int> parse_hex(std::string_view text) {
     return error == std::errc() && end != text.data() ? std::optional(value) : std::nullopt;
 }
 
-std::string upper(std::string_view text) {
-    std::string out(text);
-    for (char& c : out)
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - ('a' - 'A'));
-    return out;
-}
-
 // The first line of a file in /sys, nullopt when there is no such file
 std::optional<std::string> read_line(const fs::path& file) {
     std::ifstream in(file);
     if (!in) return std::nullopt;
     std::string line;
     std::getline(in, line);
-    const size_t first = line.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return "";
-    return line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
+    return std::string(ascii::trimmed(line));
 }
 
 std::string subsystem_of(const fs::path& device) {
@@ -44,8 +37,8 @@ std::string subsystem_of(const fs::path& device) {
 }  // namespace
 
 void parse_hardware_id(std::string_view hardware_id, PortInfo& info) {
-    const std::string id = upper(hardware_id);
-    if (id.rfind("USB", 0) != 0 && id.rfind("FTDIBUS", 0) != 0) return;
+    const std::string id = ascii::upper(hardware_id);
+    if (!id.starts_with("USB") && !id.starts_with("FTDIBUS")) return;
     const size_t vid = id.find("VID_");
     if (vid == std::string::npos) return;
     info.vid = parse_hex(std::string_view(id).substr(vid + 4, 4));
@@ -60,7 +53,7 @@ std::vector<PortInfo> list_linux_ports(const fs::path& dev, const fs::path& sys)
     for (fs::directory_iterator it(dev, error), end; !error && it != end; it.increment(error)) {
         const std::string name = it->path().filename().string();
         for (size_t kind = 0; kind < kPrefixes.size(); kind++)
-            if (name.rfind(kPrefixes[kind], 0) == 0) names.emplace_back(kind, name);
+            if (name.starts_with(kPrefixes[kind])) names.emplace_back(kind, name);
     }
     std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
         return std::tuple(a.first, a.second.size(), a.second) < std::tuple(b.first, b.second.size(), b.second);

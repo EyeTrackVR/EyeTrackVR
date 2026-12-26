@@ -10,8 +10,10 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "camera/http_open.hpp"
 #include "camera/jpeg.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/log.hpp"
 
 namespace etvr {
@@ -24,15 +26,8 @@ constexpr double kWaitS = 0.1;           // between tries
 constexpr double kPictureWaitS = 0.25;   // for a picture from a shared reader
 constexpr double kLogEveryS = 5.0;       // for what would repeat on every try or frame
 constexpr double kUvcNotFoundWaitS = 3.0;
-// Wireless trackers that lose power or Wi-Fi send no TCP reset: give up after these
-constexpr int kNetworkTimeoutMs = 5000;
+constexpr double kOpenPollS = 0.02;  // how often a waiting open looks whether it is still wanted
 constexpr double kNetworkRetryMinS = 0.5, kNetworkRetryMaxS = 5.0;
-const std::vector<int> kHttpOptions = {cv::CAP_PROP_OPEN_TIMEOUT_MSEC, kNetworkTimeoutMs, cv::CAP_PROP_READ_TIMEOUT_MSEC, kNetworkTimeoutMs,
-#if CV_VERSION_MAJOR > 4 || CV_VERSION_MINOR >= 6
-                                       // FFmpeg would start one per CPU core for each camera, to share out these tiny pictures
-                                       cv::CAP_PROP_N_THREADS, 1
-#endif
-};
 // Failed HTTP opens in a row before open_mjpeg tries the address, and how often after
 constexpr int kHttpFallbackAfter = 2, kHttpFallbackEvery = 6;
 // A USB camera "won't open next to the other one" only after this many failed opens in a row over this long
@@ -47,16 +42,12 @@ constexpr int kSerialDriverBytes = 32768;
 constexpr size_t kSerialStaleBytes = 16384;        // this many waiting: the pictures are old
 constexpr size_t kSerialMaxBuffer = 256 * 1024;    // about 6 pictures. With no whole one in it the stream is out of step
 constexpr double kSerialFrameTimeoutS = 2.0;
-constexpr std::string_view kSoi = "\xff\xd8\xff";
-constexpr std::string_view kEoi = "\xff\xd9";
 
 const int kMjpg = cv::VideoWriter::fourcc('M', 'J', 'P', 'G');
 
-bool starts_with(std::string_view text, std::string_view prefix) { return text.substr(0, prefix.size()) == prefix; }
-
 bool is_serial_path(std::string_view address) {
     for (const std::string_view prefix : {"COM", "/dev/cu", "/dev/tty", "/dev/serial/"})  // Windows, macOS, Linux
-        if (starts_with(address, prefix)) return true;
+        if (address.starts_with(prefix)) return true;
     return false;
 }
 
@@ -121,7 +112,7 @@ SourceKind kind_of(const CaptureSource& source) {
 bool is_serial_capture_source(const CaptureSource& source, const std::function<std::string(std::string_view)>& port_key) {
     const auto* address = std::get_if<std::string>(&source);
     if (!address) return false;
-    return is_serial_path(*address) || (starts_with(*address, "/dev/") && is_serial_path(port_key(*address)));
+    return is_serial_path(*address) || (address->starts_with("/dev/") && is_serial_path(port_key(*address)));
 }
 
 bool is_http_capture_source(const CaptureSource& source) {
@@ -131,10 +122,10 @@ bool is_http_capture_source(const CaptureSource& source) {
 bool is_local_file_video_capture_source(const CaptureSource& source) {
     const auto* address = std::get_if<std::string>(&source);
     if (!address) return false;
-    const std::string_view path = source_address::trimmed(*address);
+    const std::string_view path = ascii::trimmed(*address);
     for (const std::string_view extension :
          {".mp4", ".avi", ".mkv", ".mov", ".webm", ".m4v", ".wmv", ".flv", ".mpeg", ".mpg", ".m2v", ".3gp"}) {
-        if (path.size() >= extension.size() && source_address::equals(path.substr(path.size() - extension.size()), extension)) return true;
+        if (path.size() >= extension.size() && ascii::equals(path.substr(path.size() - extension.size()), extension)) return true;
     }
     return false;
 }
@@ -219,7 +210,9 @@ struct Camera::Impl {
     double file_frame_at = 0.0;
     double network_retry_at = 0.0;
     double network_retry_delay = 0.0;
-    int http_failures = 0;  // attempts in a row that gave no picture
+    int http_failures = 0;          // attempts in a row that gave no picture
+    bool http_asked = false;        // before the last open
+    bool http_failed_fast = false;  // the last open
     bool http_awaiting_first = false;
 
     // USB cameras
@@ -294,6 +287,7 @@ struct Camera::Impl {
         uvc_size = {};
         uvc_rebinding = false;
         http_failures = 0;
+        http_failed_fast = false;
         retry_log_at = 0.0;
         network_retry_at = network_retry_delay = 0.0;
         quest_seq.reset();
@@ -533,7 +527,7 @@ struct Camera::Impl {
 
     // Moves the next picture to the front of the buffer, waiting for its end once it has begun. Its size, 0 when there is none
     size_t next_jpeg_end(const Event& cancelled) {
-        const size_t begin = buffer.find(kSoi);
+        const size_t begin = buffer.find(kJpegStart);
         if (begin == std::string::npos) {
             if (buffer.size() > kSerialMaxBuffer) {
                 logger.warning("Serial buffer overrun without JPEG SOI; discarding.");
@@ -543,7 +537,7 @@ struct Camera::Impl {
         }
         buffer.erase(0, begin);
         const double deadline = deps.now() + kSerialFrameTimeoutS;
-        size_t end = buffer.find(kEoi);
+        size_t end = buffer.find(kJpegEnd);
         while (end == std::string::npos) {
             if (cancelled.is_set() || source_changed()) return 0;
             if (deps.now() > deadline) {
@@ -553,14 +547,14 @@ struct Camera::Impl {
             }
             const size_t before = buffer.size();
             fill(std::clamp<size_t>(port->available(), 1, kSerialStaleBytes));
-            end = buffer.find(kEoi, before - 1);
+            end = buffer.find(kJpegEnd, before - 1);
             if (buffer.size() > kSerialMaxBuffer) {
                 logger.warning("Serial buffer overrun without JPEG EOI; discarding.");
                 buffer.clear();
                 return 0;
             }
         }
-        return end + kEoi.size();
+        return end + kJpegEnd.size();
     }
 
     // ---- What OpenCV reads: USB cameras, addresses and video files
@@ -584,6 +578,22 @@ struct Camera::Impl {
         return false;
     }
 
+    // False when the camera is no longer wanted. Otherwise capture is open, or not when that failed
+    bool open_http(const std::string& address, const Event& cancelled) {
+        // OpenCV opens one address at a time: a tracker that is off or silent must not keep the other eye waiting. Not asked again
+        // after a fast failure: a tracker with room for one client may have refused OpenCV because it was still serving the question
+        const CaptureSource other = store.get()->eye(eye == EyeId::Left ? EyeId::Right : EyeId::Left).capture_source;
+        http_asked = is_http_capture_source(other) && other != current && !http_failed_fast;
+        std::function<bool(const Event&)> answers;
+        if (http_asked) answers = [ask = deps.http_answers, address](const Event& abandoned) { return ask(address, abandoned); };
+        HttpOpening opening(std::move(capture), address, deps.now, std::move(answers));
+        while (!opening.wait_for(kOpenPollS))
+            if (cancelled.is_set() || source_changed()) return false;
+        http_failed_fast = opening.failed_fast();
+        capture = opening.take();
+        return true;
+    }
+
     // False: try again in the next step. True also when a camera on this computer did not open
     bool open_capture(const Event& cancelled) {
         double now = deps.now();
@@ -600,14 +610,14 @@ struct Camera::Impl {
         if (is_uvc_named_source(current)) {
             const auto found = find_uvc();
             if (!found) return failed(cancelled);
-            if (os::kIsLinux && starts_with(found->address, "/dev/"))
+            if (os::kIsLinux && found->address.starts_with("/dev/"))
                 target = found->address;
             else
                 target = found->index;
         }
         const int* index = std::get_if<int>(&target);
         const std::string* address = std::get_if<std::string>(&target);
-        const bool device_path = os::kIsLinux && address && starts_with(*address, "/dev/");
+        const bool device_path = os::kIsLinux && address && address->starts_with("/dev/");
         const bool is_uvc = index || device_path;
         const int backend = index && deps.directshow ? cv::CAP_DSHOW : device_path ? cv::CAP_V4L2 : cv::CAP_ANY;
         const bool as_mjpg = index && deps.directshow && uvc_try_mjpg;
@@ -621,14 +631,11 @@ struct Camera::Impl {
                 open_uvc_as_mjpg(*index);
             } else if (index) {
                 capture->open(*index, backend);
+            } else if (is_http) {
+                http_awaiting_first = true;
+                if (!open_http(*address, cancelled)) return false;
             } else {
-                bool opened = false;
-                if (is_http) {
-                    http_awaiting_first = true;
-                    opened = capture->open(*address, cv::CAP_FFMPEG, kHttpOptions);
-                }
-                // Not for a network open that timed out: that would wait again
-                if (!opened && deps.now() - started < 1.0) capture->open(*address, backend);
+                capture->open(*address, backend);
             }
         } catch (const cv::Exception& e) {
             logger.warning("Failed to open capture source {}: {}", source_text(current), e.what());
@@ -637,10 +644,13 @@ struct Camera::Impl {
             return failed(cancelled);
         }
         if (is_uvc && !as_mjpg && capture->isOpened()) request_mjpg();
-        if (is_http && !capture->isOpened() && !try_http_fallback(cancelled)) {
-            release_capture();
-            delay_network_retry();
-            return failed(cancelled);
+        if (is_http && !capture->isOpened()) {
+            const bool refused = http_asked && http_failed_fast;  // no failure yet: tried again at once, without asking
+            if (refused || !try_http_fallback(cancelled)) {
+                release_capture();
+                if (!refused) delay_network_retry();
+                return failed(cancelled);
+            }
         }
         if (capture->isOpened())
             status = CameraState::Connecting;
@@ -664,6 +674,7 @@ struct Camera::Impl {
             cv::Mat image = target;
             uvc_size = image.size();
             http_failures = 0;
+            http_failed_fast = false;
             http_awaiting_first = false;
             const bool scaled = scaling;
             scaling = image.cols > kMaxWidth;
@@ -687,11 +698,12 @@ struct Camera::Impl {
             if (uvc_streaming) deps.uvc_streams->update(this, rate.last(), uvc_size);
             deliver(std::move(image), number, deps.now());
         } catch (const std::exception& e) {
+            status = CameraState::Disconnected;
+            if (is_http && cancelled.is_set()) return;  // that ended the read
             if (is_http)
                 logger.warning("HTTP capture source problem; reconnecting: {}", e.what());
             else
                 logger.warning("Capture source problem, assuming camera disconnected and waiting for reconnect: {}", e.what());
-            status = CameraState::Disconnected;
             if (is_http && http_awaiting_first && try_http_fallback(cancelled)) return;
             uvc_search_at = 0.0;  // look for it at once
             file_frame_at = 0.0;
@@ -725,8 +737,9 @@ struct Camera::Impl {
         // A server with room for one client must see the failed connection close first
         release_capture();
         const std::string address = source_text(current);
-        OpenedMjpeg opened = deps.open_mjpeg(address);
+        OpenedMjpeg opened = deps.open_mjpeg(address, cancelled);
         if (!opened.capture) {
+            if (cancelled.is_set()) return false;
             logger.warning("Could not open {}: {}", address, opened.problem);
             return false;
         }
@@ -753,7 +766,7 @@ struct Camera::Impl {
         }
         deps.uvc->claim(this, found->address);
         uvc_claimed = true;
-        if (found->address != address && !starts_with(found->address, "index:")) {
+        if (found->address != address && !found->address.starts_with("index:")) {
             const CaptureSource moved = format_uvc_named_source(name, found->address);
             bool stored_moved = false;
             store.edit([&](Config& config) {
@@ -873,7 +886,6 @@ void Camera::run(const Event& cancelled) {
 void Camera::step(const Event& cancelled) { impl_->step(cancelled); }
 void Camera::close() { impl_->close(); }
 
-EyeId Camera::eye() const { return impl_->eye; }
 CameraState Camera::status() const { return impl_->status; }
 bool Camera::usb_conflict() const { return impl_->usb_conflict; }
 Psvr2Problem Camera::psvr2_problem() const { return impl_->psvr2_problem; }
@@ -890,7 +902,7 @@ void Camera::add_extra_output(std::shared_ptr<FrameQueue> queue) {
 void Camera::remove_extra_output(const std::shared_ptr<FrameQueue>& queue) {
     std::lock_guard lock(impl_->extra_mutex);
     auto changed = std::make_shared<Impl::Outputs>(*impl_->extra);
-    changed->erase(std::remove(changed->begin(), changed->end(), queue), changed->end());
+    std::erase(*changed, queue);
     impl_->extra = std::move(changed);
 }
 

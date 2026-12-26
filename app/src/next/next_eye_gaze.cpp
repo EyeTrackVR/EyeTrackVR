@@ -4,18 +4,13 @@
 #include <cmath>
 #include <string>
 
+#include "core/ascii.hpp"
+
 namespace etvr {
 namespace {
 
 constexpr double kOffsetTauS = 0.3;
 constexpr double kSquintReleaseTauS = 1.5;
-
-std::string lower(std::string text) {
-    for (char& c : text) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return text;
-}
 
 double smoothstep(double edge0, double edge1, double x) {
     const double t = std::min(1.0, std::max(0.0, (x - edge0) / (edge1 - edge0)));
@@ -25,12 +20,12 @@ double smoothstep(double edge0, double edge1, double x) {
 }  // namespace
 
 GazeMode gaze_mode_from_settings(const Settings& settings) {
-    const auto found = std::find(kGazeModes.begin(), kGazeModes.end(), lower(settings.gui_NEXT_gaze_mode));
+    const auto found = std::find(kGazeModes.begin(), kGazeModes.end(), ascii::lower(settings.gui_NEXT_gaze_mode));
     return found == kGazeModes.end() ? GazeMode::Fused : static_cast<GazeMode>(found - kGazeModes.begin());
 }
 
 EyeId dominant_eye_from_settings(const Settings& settings) {
-    return lower(settings.gui_NEXT_dominant_eye) == kDominantEyes[1] ? EyeId::Right : EyeId::Left;
+    return ascii::lower(settings.gui_NEXT_dominant_eye) == kDominantEyes[1] ? EyeId::Right : EyeId::Left;
 }
 
 cv::Point2d select_eye_gaze(const EyeGaze& gaze, EyeId eye, GazeMode mode, EyeId dominant) {

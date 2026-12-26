@@ -270,7 +270,7 @@ def test_the_centre_follows_a_flip_and_a_gaze_limit_changed_later(state):
     assert frame(left, 0.1) == pytest.approx((0.0, 0.0))
 
 
-@pytest.mark.parametrize("run", ["smartcal", "range_check", "refine"])
+@pytest.mark.parametrize("run", ["smartcal", "refine"])
 def test_pressing_during_a_calibration_does_nothing(monkeypatch, run):
     left, _ = eye_pair()
     monkeypatch.setattr(var, "overlay_run", run)

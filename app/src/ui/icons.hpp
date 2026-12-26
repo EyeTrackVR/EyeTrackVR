@@ -12,7 +12,6 @@ inline constexpr const char* kHome = CUI_ICON_HOUSE;
 inline constexpr const char* kSettings = CUI_ICON_SETTINGS;
 inline constexpr const char* kConfig = CUI_ICON_SLIDERS_HORIZONTAL;
 inline constexpr const char* kFace = CUI_ICON_SMILE;
-inline constexpr const char* kWarning = CUI_ICON_TRIANGLE_ALERT;
 
 enum class Drawn { TurnLeft, TurnRight, FlipHorizontal, FlipVertical };
 // Paints the icon in the middle of rect. Call while painting

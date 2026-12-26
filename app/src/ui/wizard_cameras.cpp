@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "camera/psvr2_toolkit.hpp"
+#include "core/ascii.hpp"
 #include "core/i18n.hpp"
 #include "core/log.hpp"
 #include "core/ui_thread.hpp"
@@ -14,12 +15,6 @@ namespace etvr {
 namespace {
 
 const log::Logger logger("setup_wizard");
-
-std::string trimmed(std::string_view text) {
-    const auto first = text.find_first_not_of(" \t\r\n");
-    if (first == std::string_view::npos) return "";
-    return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
-}
 
 CaptureSource as_source(std::string text) { return text.empty() ? CaptureSource{} : CaptureSource{std::move(text)}; }
 
@@ -75,8 +70,12 @@ std::string WizardCameras::add_label(const CaptureSource& source) {
     return label;
 }
 
+WizardCameras::Fields WizardCameras::typed() const {
+    return {std::string(ascii::trimmed(fields_.left)), std::string(ascii::trimmed(fields_.right))};
+}
+
 std::string WizardCameras::value_for(std::string_view text) const {
-    const std::string label = trimmed(text);
+    const std::string label(ascii::trimmed(text));
     if (label == not_used_) return "";
     for (const auto& [known, value] : values_)
         if (known == label) return value;
@@ -170,7 +169,7 @@ void WizardCameras::end_scan() {
 
 void WizardCameras::autofill() {
     // Never over a choice the user made
-    const Fields current{trimmed(fields_.left), trimmed(fields_.right)};
+    const Fields current = typed();
     if (current != Fields{} && current != autofilled_) return;
     const Assignment proposed = proposed_assignment(headset_, found_);
     if (proposed.left.empty() && proposed.right.empty()) {
@@ -235,7 +234,7 @@ void WizardCameras::frame(cui_ctx* ctx) {
         if (!one_camera()) ui::muted(ctx, tr("wizard.cameras_help_quest"), {.width = CUI_FILL});
     }
     fields(ctx);
-    if (!scanning_ && !found_.empty() && guessed_ && Fields{trimmed(fields_.left), trimmed(fields_.right)} == autofilled_)
+    if (!scanning_ && !found_.empty() && guessed_ && typed() == autofilled_)
         ui::text(ctx, tr("wizard.cameras_guess"), {.size = 12, .width = CUI_FILL});
     if (!scanning_ && found_.empty()) ui::muted(ctx, tr("wizard.cameras_manual_hint"), {.width = CUI_FILL});
 }

@@ -58,7 +58,6 @@ public:
     // ---- The window. UI thread, while run() runs; without a window it counts as visible and focused ----
 
     bool visible() const;  // on the screen: not hidden and not minimized. Other windows may cover it
-    bool focused() const { return focused_; }
     void hide_window();     // gone from the screen and the taskbar. Frames go on, without content
     void show_window();     // from hidden or minimized: on top, with the keyboard
     void show_minimized();  // from hidden: on the taskbar

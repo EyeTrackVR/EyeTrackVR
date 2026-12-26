@@ -35,18 +35,6 @@ const bool home_moved = [] {
     return true;
 }();
 
-struct Folder {
-    fs::path path;
-    explicit Folder(const char* name) : path(fs::temp_directory_path() / "etvr-ui-app" / name) {
-        fs::remove_all(path);
-        fs::create_directories(path);
-    }
-    ~Folder() {
-        std::error_code ignored;
-        fs::remove_all(path, ignored);
-    }
-};
-
 // ---- The window's shell ----
 
 struct LoggedPage : Page {
@@ -64,8 +52,8 @@ struct LoggedPage : Page {
 }  // namespace
 
 TEST_CASE("a hidden window goes on ticking without drawing") {
-    Folder folder("shell");
-    ConfigStore config(folder.path);
+    private_files::TempDir folder{"etvr-ui-"};
+    ConfigStore config(folder.path());
     std::vector<std::string> log;
     Shell shell(config, {.hidden = true});
     shell.add_page("one", std::make_unique<LoggedPage>(log, "one"));
@@ -102,8 +90,8 @@ namespace {
 
 // AppOffers with a made-up PC, and the dialogs on a screen
 struct Offers {
-    Folder folder{"offers"};
-    ConfigStore config{folder.path};
+    private_files::TempDir folder{"etvr-ui-"};
+    ConfigStore config{folder.path()};
     std::optional<QuestSwitchOffer> quest;
     std::vector<std::string> running;
     bool missing = false;
@@ -258,8 +246,8 @@ struct NoService : http::Client {
 
 // The real app without cameras, a network, VR or other programs
 struct Running {
-    Folder folder{"app"};
-    ConfigStore config{folder.path};
+    private_files::TempDir folder{"etvr-ui-"};
+    ConfigStore config{folder.path()};
     NoService service;
     std::atomic<int> update_checks{0};
     std::mutex mutex;
@@ -273,7 +261,7 @@ struct Running {
         dialogs::clear();
         log::set_sink([this](log::Level level, std::string_view, std::string_view message) {
             const std::lock_guard lock(mutex);
-            if (level >= log::Level::Error && message.find("Error in ") == 0) errors.emplace_back(message);
+            if (level >= log::Level::Error && message.starts_with("Error in ")) errors.emplace_back(message);
         });
         config.edit([&](Config& c) {
             Settings& s = c.settings;

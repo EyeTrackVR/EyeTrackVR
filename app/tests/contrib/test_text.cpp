@@ -11,6 +11,7 @@
 #include "core/i18n.hpp"
 #include "doctest.h"
 #include "platform/private_files.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::contrib;
@@ -19,7 +20,7 @@ namespace fs = etvr::paths::fs;
 namespace {
 
 const Json& golden() {
-    static const Json data = Json::parse(paths::read_file(fs::path(ETVR_FIXTURES) / "contrib/text.json"));
+    static const Json data = golden_json("contrib/text.json");
     return data;
 }
 
@@ -117,7 +118,7 @@ TEST_CASE("a short log is attached as it is, a damaged one as valid text") {
                                                                           "end\n",
                                                                           6));
     const std::string tail = read_tail(source, 64);
-    CHECK(tail.rfind("[this session's log is 0.0 MiB: ", 0) == 0);
+    CHECK(tail.starts_with("[this session's log is 0.0 MiB: "));
     CHECK(tail.find("neue Zeile ü\n\xEF\xBF\xBD"
                     "end\n") != std::string::npos);
 }
@@ -204,6 +205,8 @@ TEST_CASE("the bundled agreement is readable offline and its version is translat
 
 TEST_CASE("JSON is spaced and escaped as Python writes it") {
     const Json value = {{"b", {1, 2.0, 1e-7, 1e22, 0.1}}, {"a", "é\n\"\x7f"}, {"c", nullptr}, {"d", Json::object()}, {"e", true}};
-    CHECK(python_dumps(value) == R"({"a": "\u00e9\n\"\u007f", "b": [1, 2.0, 1e-07, 1e+22, 0.1], "c": null, "d": {}, "e": true})");
+    // Not in the CHECK: MSVC reads the escapes of a raw string in a macro
+    const char* const expected = R"({"a": "\u00e9\n\"\u007f", "b": [1, 2.0, 1e-07, 1e+22, 0.1], "c": null, "d": {}, "e": true})";
+    CHECK(python_dumps(value) == expected);
     CHECK(python_dumps({{"a", "é"}}, false) == "{\"a\": \"é\"}");
 }

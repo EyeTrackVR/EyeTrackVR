@@ -19,10 +19,7 @@ struct DfrPanelDeps {
     bool linux_pc = os::kIsLinux;
     std::function<dfr::Status()> status;  // empty: the controller's
     // Blocks, on a thread of its own
-    std::function<paths::fs::path(const paths::fs::path& tool_dir, const std::function<void(dfr_setup::Step)>& progress)> set_up =
-        [](const paths::fs::path& tool_dir, const std::function<void(dfr_setup::Step)>& progress) {
-            return dfr_setup::run(tool_dir, progress);
-        };
+    dfr_setup::Run set_up = [](const auto& tool_dir, const auto& progress) { return dfr_setup::run(tool_dir, progress); };
 };
 
 class DfrPanel {

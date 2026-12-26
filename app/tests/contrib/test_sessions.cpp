@@ -419,7 +419,7 @@ TEST_CASE("the app details name the setup and nothing personal") {
     Settings settings;
     settings.gui_NEXT = true;
     const std::string details = app_details(settings);
-    CHECK(details.rfind("App: ", 0) == 0);
+    CHECK(details.starts_with("App: "));
     CHECK(contains(details, "\nTracker: NEXT"));
     CHECK(redact(details) == details);
 }

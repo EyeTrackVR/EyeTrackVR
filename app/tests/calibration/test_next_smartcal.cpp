@@ -5,6 +5,8 @@
 #include <random>
 #include <set>
 
+#include <nlohmann/json.hpp>
+
 #include "core/calibration_state.hpp"
 #include "core/i18n.hpp"
 #include "core/paths.hpp"
@@ -40,7 +42,7 @@ struct Bench : RunEnv {
 
     Bench() {
         headset.on_command = [this](const std::string& line) {
-            if (line.rfind("111 ", 0) != 0) return;
+            if (!line.starts_with("111 ")) return;
             looks.emplace_back(headset.now, model(headset.looks.back()));
             if (static_cast<int>(looks.size()) == stop_at_dot) calibration_state::request_overlay_stop();
         };
@@ -113,7 +115,7 @@ TEST_CASE("a run shows every dot, fits, tells the user and keeps a recording") {
           std::vector<std::string>{"interactive", "--coverage=0.9", "--max-deg=30", "--max-deg-up=20", "--max-deg-down=28"});
     CHECK(bench.headset.launches[1][0] == "toast");
     const auto& commands = bench.headset.commands;
-    CHECK(commands[0].rfind("50 Look at the dot|", 0) == 0);
+    CHECK(commands[0].starts_with("50 Look at the dot|"));
     // The centre dot comes up with the instruction, which goes away once the gaze rests on it
     CHECK(std::vector(commands.begin() + 1, commands.begin() + 4) == std::vector<std::string>{"110", "111 0.0000 0.0000", "98"});
     std::vector<std::string> shown;
@@ -272,7 +274,7 @@ TEST_CASE("a run against the overlay program, in real time") {
     ScriptedEye eye(EyeId::Left, clock, [&](double) {
         cv::Point2d dot;
         for (const std::string& line : fake.commands()) {
-            if (line.rfind("111 ", 0) != 0) continue;
+            if (!line.starts_with("111 ")) continue;
             const size_t space = line.find(' ', 4);
             dot = {std::stod(line.substr(4)), std::stod(line.substr(space))};
         }
@@ -337,7 +339,7 @@ TEST_CASE("a stopped or failed run changes nothing") {
     SUBCASE("the overlay is not installed") {
         bench.headset.missing = true;
         bench.calibrate({&eye});
-        CHECK(bench.notices() == std::vector<std::string>{"status.overlay_missing"});
+        CHECK(bench.notices() == std::vector<std::string>{kOverlayMissing});
         CHECK(bench.recordings().empty());
     }
     CHECK(eye.calibration == before);
@@ -347,9 +349,35 @@ TEST_CASE("a stopped or failed run changes nothing") {
     CHECK(bench.sounds().empty());
 }
 
+TEST_CASE("a stop at any moment of a run leaves the old calibration or the finished new one") {
+    const smartcal::Calibration before{smartcal::Transform{{0.7, 0.0, 0.0, 1.1, 0.0, 0.6}, {0.0, 0.01}, "angle"}, "norm", 0.6, 0.4};
+    int checks = 0, kept = 0, replaced = 0;
+    for (int stop_at = 1; stop_at == 1 || checks >= stop_at - 1; ++stop_at) {
+        CAPTURE(stop_at);
+        Bench bench;
+        bench.config.edit([](Config& c) { c.settings.gui_NEXT_smartcal_recording = false; });
+        ScriptedEye eye = bench.eye();
+        eye.calibration = before;
+        RunTools tools = bench.headset.tools();
+        checks = 0;
+        tools.keep_going = [&] { return ++checks < stop_at; };
+        CalibrationEye* eyes[] = {&eye};
+        next_smartcal_overlay(eyes, bench.config, nullptr, true, tools);
+        const bool changed = !(eye.calibration == before);
+        ++(changed ? replaced : kept);
+        REQUIRE(bench.config_written() == changed);
+        REQUIRE_FALSE(eye.tracing);
+        REQUIRE(bench.notices().empty());
+        REQUIRE(bench.headset.closed == static_cast<int>(bench.headset.launches.size()));
+        REQUIRE((changed || (bench.last_command() == "200" && bench.sounds().empty())));
+    }
+    CHECK(kept > 100);
+    CHECK(replaced > 0);
+}
+
 TEST_CASE("a fit whose settings can't be written is in use and in the recording all the same") {
     Bench bench;
-    std::filesystem::create_directories(bench.config.file() / "in the way");
+    bench.block_settings_file();
     ScriptedEye eye = bench.eye();
     bench.calibrate({&eye});
     CHECK(eye.calibration.fit);
@@ -383,7 +411,7 @@ TEST_CASE("only the newest recordings are kept, and none without frames") {
     CHECK_FALSE(save_recording(recording, {}, folder.path()));
     recording.started = 1.0;
     recording.traces[EyeId::Left] = {{2.123456, {0.1234567, 0.2, 0.7, 0.5}}, {4.0, {}}};
-    recording.events = {{3.0, "end", nullptr}};
+    recording.events = {{3.0, "end", {}}};
     const auto path = save_recording(recording, {}, folder.path());
     REQUIRE(path);
     CHECK(Json::parse(paths::read_file(*path))["eyes"] == Json{{"left", Json::array({{1.1235, 0.12346, 0.2, 0.7, 0.5}})}});

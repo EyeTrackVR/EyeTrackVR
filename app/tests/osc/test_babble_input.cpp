@@ -5,10 +5,10 @@
 #include "doctest.h"
 #include "osc/babble_input.hpp"
 #include "osc_test_util.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace std::string_literals;
-using osc_test::wait_for;
 using vrcft::Shape;
 
 namespace {
@@ -39,7 +39,7 @@ struct BabbleTest {
         app.send_to({net::kLoopback, static_cast<uint16_t>(port)}, osc::encode_message(address, {value}));
     }
     bool becomes(BabbleState state) const {
-        return wait_for([&] { return input.state() == state; });
+        return wait_until([&] { return input.state() == state; });
     }
 };
 
@@ -70,14 +70,14 @@ TEST_CASE("Babble's names become the shapes of its VRCFaceTracking module") {
 TEST_CASE("silence and stopping put the mouth back to neutral") {
     BabbleTest t(osc_test::free_udp_port());
     CHECK(t.becomes(BabbleState::Waiting));
-    CHECK(wait_for([&] {  // the port may not be bound yet
+    CHECK(wait_until([&] {  // the port may not be bound yet
         t.send("/jawOpen", 0.5);
         return !t.seen().empty();
     }));
     CHECK(t.seen()[0] == BabbleTest::Call{{{Shape::JawOpen, 0.5}}, true});
     CHECK(t.input.state() == BabbleState::Receiving);
     const BabbleTest::Call neutral{babble::neutral_shapes(), false};
-    CHECK(wait_for([&] {  // its eyes keep coming: still no mouth
+    CHECK(wait_until([&] {  // its eyes keep coming: still no mouth
         t.send("/LeftEyeX", 0.5);
         return t.seen().back() == neutral;
     }));
@@ -93,15 +93,15 @@ TEST_CASE("silence and stopping put the mouth back to neutral") {
 
 TEST_CASE("the packets of one camera frame arrive together") {
     BabbleTest t(osc_test::free_udp_port());
-    CHECK(wait_for([&] {
+    CHECK(wait_until([&] {
         t.send("/tongueOut", 0.5);
         return !t.seen().empty();
     }));
     const auto newest_has_all = [&t] {
         const FaceShapes shapes = t.seen().back().first;
-        return shapes.count(Shape::JawOpen) && shapes.count(Shape::TongueUp) && shapes.at(Shape::JawOpen) == 0.75;
+        return shapes.contains(Shape::JawOpen) && shapes.contains(Shape::TongueUp) && shapes.at(Shape::JawOpen) == 0.75;
     };
-    CHECK(wait_for([&] {
+    CHECK(wait_until([&] {
         t.send("/jawOpen", 0.5);
         t.send("/tongueUp", 0.5);
         t.send("/jawOpen", 0.75);
@@ -118,7 +118,7 @@ TEST_CASE("a port in use is tried again") {
     other.reset();
     CHECK(t.becomes(BabbleState::Waiting));
     t.send("/jawOpen", 0.5);
-    CHECK(wait_for([&] { return !t.seen().empty(); }));
+    CHECK(wait_until([&] { return !t.seen().empty(); }));
 
     BabbleTest impossible(70000);
     CHECK(impossible.becomes(BabbleState::Blocked));
@@ -128,7 +128,7 @@ TEST_CASE("Babble is offered only when nothing sends its mouth") {
     const auto offered = [](const std::function<void(Settings&)>& change, std::set<std::string> running) {
         Settings settings;
         change(settings);
-        return babble::should_offer(settings, [&running](std::string_view name) { return running.count(std::string(name)) > 0; });
+        return babble::should_offer(settings, [&running](std::string_view name) { return running.contains(std::string(name)); });
     };
     const auto defaults = [](Settings&) {};
     CHECK(offered(defaults, {"Babble_App"}));

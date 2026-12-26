@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -11,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
 #include "core/config.hpp"
@@ -18,12 +18,6 @@
 #include "trackers/onnx_runtime.hpp"
 
 namespace etvr::next_test {
-
-inline Json load_golden(const std::string& name) {
-    std::ifstream file(ETVR_FIXTURES "/next/" + name);
-    REQUIRE(file);
-    return Json::parse(file);
-}
 
 template <class Values>
 void check_near(const Values& got, const Json& want, double tolerance, const char* what) {

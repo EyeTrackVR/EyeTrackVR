@@ -3,37 +3,21 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/ascii.hpp"
 #include "core/paths.hpp"
 
 namespace etvr::http {
 
 namespace {
 
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-    return out;
-}
-
-std::string_view strip(std::string_view text) {
-    const size_t first = text.find_first_not_of(" \t\r\n");
-    if (first == std::string_view::npos) return {};
-    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
-}
-
 std::vector<std::string> split(std::string_view text, char separator) {
     std::vector<std::string> parts;
     while (!text.empty()) {
         const size_t end = std::min(text.find(separator), text.size());
-        if (const auto part = strip(text.substr(0, end)); !part.empty()) parts.emplace_back(part);
+        if (const auto part = ascii::trimmed(text.substr(0, end)); !part.empty()) parts.emplace_back(part);
         text.remove_prefix(std::min(end + 1, text.size()));
     }
     return parts;
-}
-
-bool ends_with(std::string_view text, std::string_view end) {
-    return text.size() >= end.size() && text.substr(text.size() - end.size()) == end;
 }
 
 // * and ?, as fnmatch
@@ -107,13 +91,13 @@ bool bypassed(const ProxySettings& settings, const Url& url) {
     if (settings.bypass_simple_names && url.host.find('.') == std::string::npos) return true;
     const std::string with_port = url.port ? url.host + ":" + std::to_string(*url.port) : url.host;
     for (const std::string& entry : settings.bypass) {
-        const std::string rule = lower(entry);
+        const std::string rule = ascii::lower(entry);
         if (address && in_range(*address, rule, !settings.from_environment)) return true;
         if (!settings.from_environment) {
             if (matches(url.host, rule)) return true;
             continue;
         }
-        if (rule == "*" || ends_with(url.host, rule) || ends_with(with_port, rule)) return true;
+        if (rule == "*" || url.host.ends_with(rule) || with_port.ends_with(rule)) return true;
         if (rule.front() == '.' && url.host == rule.substr(1)) return true;
     }
     return false;
@@ -153,12 +137,12 @@ ProxySettings parse_windows_proxies(std::string_view server, std::string_view by
     std::string socks;
     for (const std::string& part : split(server, ';')) {
         const size_t equals = part.find('=');
-        const std::string kind = equals == std::string::npos ? "" : lower(strip(std::string_view(part).substr(0, equals)));
-        std::string address(equals == std::string::npos ? std::string_view(part) : strip(std::string_view(part).substr(equals + 1)));
+        const std::string kind = equals == std::string::npos ? "" : ascii::lower(ascii::trimmed(std::string_view(part).substr(0, equals)));
+        std::string address(equals == std::string::npos ? std::string_view(part) : ascii::trimmed(std::string_view(part).substr(equals + 1)));
         const bool has_scheme = address.find("://") != std::string::npos;
         if (kind == "socks") {
             // Windows' SOCKS proxies speak version 4
-            if (lower(address).rfind("socks://", 0) == 0) address = address.substr(8);
+            if (ascii::lower(address).starts_with("socks://")) address = address.substr(8);
             socks = address.find("://") == std::string::npos ? "socks4://" + address : address;
             continue;
         }

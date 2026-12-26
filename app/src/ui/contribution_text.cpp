@@ -23,8 +23,8 @@ Item split_item(std::string_view line) {
         while (from < line.size() && line[from] == ' ') from++;
         return std::string(line.substr(from));
     };
-    if (line.substr(0, 3) == kBullet) return {kBullet, rest(3)};
-    if (line.substr(0, 2) == "- ") return {kBullet, rest(2)};
+    if (line.starts_with(kBullet)) return {kBullet, rest(3)};
+    if (line.starts_with("- ")) return {kBullet, rest(2)};
     size_t digits = 0;
     while (digits < line.size() && std::isdigit(static_cast<unsigned char>(line[digits]))) digits++;
     if (digits > 0 && line.substr(digits, 2) == ". ") return {std::string(line.substr(0, digits + 1)), rest(digits + 2)};

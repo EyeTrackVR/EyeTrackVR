@@ -4,7 +4,7 @@
 
 #include "core/paths.hpp"
 #include "doctest.h"
-#include "temp_dir.hpp"
+#include "platform/private_files.hpp"
 #include "trackers/tracking_logger.hpp"
 
 using namespace etvr;
@@ -21,15 +21,15 @@ std::vector<fs::path> logs(const fs::path& directory) {
 }  // namespace
 
 TEST_CASE("the tracking log is on while its marker file is there") {
-    TempDir marks, user, out;
+    private_files::TempDir marks{"etvr-trackers-"}, user{"etvr-trackers-"}, out{"etvr-trackers-"};
     double now = 0;
-    TrackingLogger logger({marks.path, user.path}, [&] { return out.path; }, [&] { return now; });
+    TrackingLogger logger({marks.path(), user.path()}, [&] { return out.path(); }, [&] { return now; });
     TrackingLogRow row;
     CHECK_FALSE(logger.active());
     logger.record(row);
-    CHECK(logs(out.path).empty());
+    CHECK(logs(out.path()).empty());
 
-    std::ofstream(user.path / "enable_tracking_log").flush();
+    std::ofstream(user.path() / "enable_tracking_log").flush();
     CHECK_FALSE(logger.active());  // looks once a second
     now = 1.5;
     REQUIRE(logger.active());
@@ -48,13 +48,13 @@ TEST_CASE("the tracking log is on while its marker file is there") {
     row.latch = "1";
     logger.record(row);
 
-    fs::remove(user.path / "enable_tracking_log");
+    fs::remove(user.path() / "enable_tracking_log");
     now = 3;
     CHECK_FALSE(logger.active());
     logger.record(row);
-    const auto files = logs(out.path);
+    const auto files = logs(out.path());
     REQUIRE(files.size() == 1);
-    CHECK(files[0].filename().string().rfind("tracking-", 0) == 0);
+    CHECK(files[0].filename().string().starts_with("tracking-"));
     CHECK(files[0].extension() == ".csv");
     // The bytes Python's csv module writes
     CHECK(paths::read_file(files[0]) ==
@@ -64,9 +64,9 @@ TEST_CASE("the tracking log is on while its marker file is there") {
 }
 
 TEST_CASE("a folder that can't be written does not stop the tracking") {
-    TempDir marks;
-    std::ofstream(marks.path / "enable_tracking_log").flush();
-    TrackingLogger logger({marks.path}, [&] { return marks.path / "missing"; }, [] { return 10.0; });
+    private_files::TempDir marks{"etvr-trackers-"};
+    std::ofstream(marks.path() / "enable_tracking_log").flush();
+    TrackingLogger logger({marks.path()}, [&] { return marks.path() / "missing"; }, [] { return 10.0; });
     CHECK_FALSE(logger.active());
     logger.record({});
 }

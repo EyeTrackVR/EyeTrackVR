@@ -1,5 +1,7 @@
 #include <fstream>
 
+#include <nlohmann/json.hpp>
+
 #include "doctest.h"
 #include "osc/vrcft_app.hpp"
 #include "osc/vrcft_module_messenger.hpp"

@@ -280,7 +280,7 @@ def test_a_stop_is_only_taken_from_a_run_that_can_stop():
 
     request_overlay_stop()  # nothing runs: not left behind for the next run
     assert not var.overlay_stop_requested
-    assert begin_overlay_run("smartcal") and not begin_overlay_run("range_check")
+    assert begin_overlay_run("smartcal") and not begin_overlay_run("refine")
     try:
         assert overlay_keep_going() and var.overlay_run == "smartcal"
         request_overlay_stop()
@@ -349,21 +349,19 @@ OVERLAY_RUN_SETTINGS = SimpleNamespace(
 
 
 def test_a_missing_overlay_is_reported_only_when_the_user_asked(monkeypatch, no_overlay_binary, notices):
-    import gaze_range_check
     import next_smartcal
 
     monkeypatch.setattr(next_smartcal, "_save_recording_safely", lambda *_a: None)
     runs = [
         lambda **kw: calibration.overlay_ellipse_calibrate([], OVERLAY_RUN_SETTINGS, None, **kw),
         lambda **kw: next_smartcal.next_smartcal_overlay([], OVERLAY_RUN_SETTINGS, None, **kw),
-        lambda **kw: gaze_range_check.gaze_range_check_overlay([], OVERLAY_RUN_SETTINGS, **kw),
     ]
     for run in runs:
         run().wait(timeout=10)  # started by an OSC trigger: nobody is at the window
     assert notices == []
     for run in runs:
         run(notify=True).wait(timeout=10)  # the user clicked the button
-    assert notices == ["status.overlay_missing"] * 3
+    assert notices == ["status.overlay_missing"] * 2
     assert not calibration.var.overlay_active
 
 

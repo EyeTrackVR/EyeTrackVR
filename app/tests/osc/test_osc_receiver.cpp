@@ -6,10 +6,10 @@
 #include "osc/vrcft_client.hpp"
 #include "osc_test_util.hpp"
 #include "platform/http.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace std::string_literals;
-using osc_test::wait_for;
 
 namespace {
 
@@ -77,7 +77,7 @@ TEST_CASE("VRChat on this PC gets any free port, advertised, until the receiver 
     const auto client = open_osc_client(net::kLoopback, receiver.port());
     client->send_message("/avatar/parameters/other", {true});
     client->send_message("/avatar/parameters/recenter", {true});
-    CHECK(wait_for([&] { return !received.get().empty(); }));
+    CHECK(wait_until([&] { return !received.get().empty(); }));
     CHECK(received.get() == std::vector<OscArgs>{{true}});
 
     const int port = receiver.port();
@@ -137,7 +137,7 @@ TEST_CASE("a failing listener does not stop the receiver") {
     const net::Endpoint to{net::kLoopback, static_cast<uint16_t>(receiver.port())};
     vrchat.send_to(to, "garbage");
     vrchat.send_to(to, osc::pack_bundles({osc::encode_message("/bad", {}), osc::encode_message("/good", {int32_t{1}, int32_t{2}})})[0]);
-    CHECK(wait_for([&] { return !received.get().empty(); }));
+    CHECK(wait_until([&] { return !received.get().empty(); }));
     CHECK(received.get() == std::vector<OscArgs>{{int32_t{1}, int32_t{2}}});
 }
 

@@ -239,7 +239,6 @@ public:
 
     // The chosen PimaxMagic4All folder, or the first complete one in a default place, or ""
     paths::fs::path tool_dir() const;
-    bool auto_enable() const;
     struct GameSettings {
         bool enabled = false;
         bool automatic = false;  // no saved switch: follows "turn on automatically"

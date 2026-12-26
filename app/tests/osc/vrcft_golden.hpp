@@ -1,15 +1,15 @@
 // The Python app's own pyvrcft output (tests/golden/osc_vrcft.py)
 #pragma once
-#include <fstream>
 #include <string>
 
 #include "core/config.hpp"
 #include "osc/avatar.hpp"
+#include "support.hpp"
 
 namespace etvr::osc_test {
 
 inline const Json& vrcft_golden() {
-    static const Json data = Json::parse(std::ifstream(ETVR_FIXTURES "/osc/osc_vrcft.json"));
+    static const Json data = golden_json("osc/osc_vrcft.json");
     return data;
 }
 

@@ -6,7 +6,6 @@
 #include <deque>
 #include <exception>
 #include <list>
-#include <mutex>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -14,9 +13,11 @@
 #include <thread>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/log.hpp"
-#include "core/sync.hpp"
 #include "platform/http.hpp"
 #include "platform/net.hpp"
 
@@ -34,12 +35,6 @@ constexpr double kAcceptS = 10.0;  // stop() ends it early
 constexpr double kRequestS = 10.0;
 constexpr size_t kMaxLine = 8192;
 constexpr int kMaxHeaders = 100;
-
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
 
 std::string be16(int value) { return {static_cast<char>(value >> 8), static_cast<char>(value)}; }
 
@@ -205,7 +200,7 @@ MdnsResponder::MdnsResponder(std::string instance, std::map<std::string, int> se
     : impl_(std::make_unique<Impl>()) {
     impl_->host = instance + ".local";
     impl_->instance = std::move(instance);
-    for (const auto& [service, port] : services) impl_->services[lower(service)] = port;
+    for (const auto& [service, port] : services) impl_->services[ascii::lower(service)] = port;
     impl_->open = std::move(open);
     impl_->interfaces = std::move(interfaces);
 }
@@ -251,8 +246,8 @@ MdnsResponder::Answer MdnsResponder::answer(const std::vector<mdns::Question>& q
     for (const mdns::Question& question : questions) {
         const auto asks = [&question](uint16_t type) { return question.type == type || question.type == mdns::kTypeAny; };
         const auto instance = std::find_if(impl_->services.begin(), impl_->services.end(),
-                                           [&](const auto& service) { return lower(impl_->full_name(service.first)) == question.name; });
-        if (impl_->services.count(question.name) && asks(mdns::kTypePtr)) {
+                                           [&](const auto& service) { return ascii::lower(impl_->full_name(service.first)) == question.name; });
+        if (impl_->services.contains(question.name) && asks(mdns::kTypePtr)) {
             add(reply.answers, impl_->ptr(question.name, ttl_s));
             add(reply.additionals, impl_->srv(question.name, ttl_s));
             add(reply.additionals, impl_->txt(question.name, ttl_s));
@@ -265,7 +260,7 @@ MdnsResponder::Answer MdnsResponder::answer(const std::vector<mdns::Question>& q
             if (asks(mdns::kTypeSrv)) add(reply.answers, impl_->srv(instance->first, ttl_s));
             if (asks(mdns::kTypeTxt)) add(reply.answers, impl_->txt(instance->first, ttl_s));
             add(reply.additionals, impl_->a(ttl_s));
-        } else if (question.name == lower(impl_->host) && asks(mdns::kTypeA)) {
+        } else if (question.name == ascii::lower(impl_->host) && asks(mdns::kTypeA)) {
             add(reply.answers, impl_->a(ttl_s));
         } else {
             continue;
@@ -322,8 +317,7 @@ struct Advertiser::Impl {
         const Json* node = find_node(tree, path);
         if (!node) return {404, ""};
         if (query.empty()) return {200, node->dump()};
-        std::string attribute(query);
-        for (char& c : attribute) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const std::string attribute = ascii::upper(query);
         const auto value = node->find(attribute);
         if (value == node->end()) return {204, ""};
         return {200, Json::object({{attribute, *value}}).dump()};

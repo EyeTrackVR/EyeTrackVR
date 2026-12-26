@@ -10,6 +10,7 @@
 #include <ctime>
 #include <utility>
 
+#include "core/local_time.hpp"
 #include "platform/os.hpp"
 
 namespace etvr::zip {
@@ -196,12 +197,7 @@ bool is_video(std::string_view name) {
 }
 
 uint32_t dos_time(std::time_t when) {
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &when);
-#else
-    localtime_r(&when, &local);
-#endif
+    const std::tm local = local_time(when);
     const int year = local.tm_year + 1900;  // the format holds 1980 to 2107
     if (year < 1980) return Member().dos_time;
     const int date = (std::min(year, 2107) - 1980) << 9 | (local.tm_mon + 1) << 5 | local.tm_mday;

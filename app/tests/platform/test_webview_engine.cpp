@@ -120,7 +120,7 @@ TEST_CASE("both kinds of Linux computer have a browser, from the project that ma
     for (const char* machine : {"x86_64", "aarch64"}) {
         const auto release = engine_release(machine);
         REQUIRE(release);
-        CHECK(release->url.rfind("https://github.com/electron/electron/releases/download/", 0) == 0);
+        CHECK(release->url.starts_with("https://github.com/electron/electron/releases/download/"));
         CHECK(release->sha256.size() == 64);
     }
     CHECK_FALSE(engine_release("riscv64"));

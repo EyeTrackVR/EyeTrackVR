@@ -4,7 +4,8 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "golden_images.hpp"
-#include "temp_dir.hpp"
+#include "platform/private_files.hpp"
+#include "support.hpp"
 #include "trackers/ellipse_based_pupil_dilation.hpp"
 
 using namespace etvr;
@@ -45,10 +46,10 @@ TEST_CASE("32-bit counts survive the 16-bit PNG, in Python's channel order") {
 }
 
 TEST_CASE("dilation equals Python's frame by frame") {
-    const auto golden = golden_json("dilation.json");
-    TempDir dir;
+    const auto golden = golden_json("trackers/dilation.json");
+    private_files::TempDir dir{"etvr-trackers-"};
     double now = golden["start"];
-    EllipseBasedPupilDilation tracker(EyeId::Left, dir.path, dir.path, [&] { return now; });
+    EllipseBasedPupilDilation tracker(EyeId::Left, dir.path(), dir.path(), [&] { return now; });
     int frame = 0;
     for (const auto& row : golden["rows"]) {
         CAPTURE(frame);
@@ -60,23 +61,23 @@ TEST_CASE("dilation equals Python's frame by frame") {
 }
 
 TEST_CASE("the stored range is used again only for the same crop, from the old folder too") {
-    TempDir dir, legacy;
-    const double fresh = first_output(dir.path, legacy.path, 3);
+    private_files::TempDir dir{"etvr-trackers-"}, legacy{"etvr-trackers-"};
+    const double fresh = first_output(dir.path(), legacy.path(), 3);
     CHECK(fresh == doctest::Approx(0.5).epsilon(0.02));
-    write_map(legacy.path, 100);
-    const double stored = first_output(dir.path, legacy.path, 3);
+    write_map(legacy.path(), 100);
+    const double stored = first_output(dir.path(), legacy.path(), 3);
     CHECK(std::abs(stored - fresh) > 0.1);
-    CHECK(first_output(dir.path, legacy.path, 9) == doctest::Approx(fresh));
-    paths::atomic_write(dir.path / "EBPD_LEFT.png", "not a picture");
-    CHECK(first_output(dir.path, legacy.path, 3) == doctest::Approx(fresh));
+    CHECK(first_output(dir.path(), legacy.path(), 9) == doctest::Approx(fresh));
+    paths::atomic_write(dir.path() / "EBPD_LEFT.png", "not a picture");
+    CHECK(first_output(dir.path(), legacy.path(), 3) == doctest::Approx(fresh));
 }
 
 TEST_CASE("the range is saved every 15 seconds with its crop and largest pupil") {
-    TempDir dir;
-    const fs::path file = dir.path / "EBPD_RIGHT.png";
+    private_files::TempDir dir{"etvr-trackers-"};
+    const fs::path file = dir.path() / "EBPD_RIGHT.png";
     {
         double now = 0;
-        EllipseBasedPupilDilation tracker(EyeId::Right, dir.path, {}, [&] { return now; });
+        EllipseBasedPupilDilation tracker(EyeId::Right, dir.path(), {}, [&] { return now; });
         tracker.change_roi(-90, 7, 8);
         for (int i = 0; i < 16; ++i, ++now) tracker.intense(10 - i * 0.1, 10, 5, 6, kFrame, 100, 0);
         CHECK_FALSE(fs::exists(file));
@@ -93,8 +94,8 @@ TEST_CASE("the range is saved every 15 seconds with its crop and largest pupil")
 }
 
 TEST_CASE("a pupil centre outside the frame does no harm") {
-    TempDir dir;
-    EllipseBasedPupilDilation tracker(EyeId::Left, dir.path, dir.path);
+    private_files::TempDir dir{"etvr-trackers-"};
+    EllipseBasedPupilDilation tracker(EyeId::Left, dir.path(), dir.path());
     CHECK(tracker.intense(20, 20, -5, 5, kFrame, 100, 0) == 0.5);
     CHECK(tracker.intense(20, 20, std::nan(""), 5, kFrame, 100, 0) == 0.5);
     const double out = tracker.intense(20, 20, 1e12, 500, kFrame, 100, 0);

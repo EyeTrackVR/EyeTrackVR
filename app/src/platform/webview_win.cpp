@@ -313,7 +313,7 @@ private:
         listen(page_.Get(), slot::kAddNavigationStarting, kNavigationHandler, [](IUnknown*, IUnknown* event) {
             LPWSTR url = nullptr;
             call(event, slot::kNavigationGetUri, &url);
-            if (take_text(url).rfind("file:", 0) == 0) call(event, slot::kNavigationPutCancel, BOOL{TRUE});
+            if (take_text(url).starts_with("file:")) call(event, slot::kNavigationPutCancel, BOOL{TRUE});
         });
         listen(page_.Get(), slot::kAddNewWindowRequested, kNewWindowHandler,
                [](IUnknown*, IUnknown* event) { call(event, slot::kNewWindowPutHandled, BOOL{TRUE}); });
@@ -410,8 +410,6 @@ struct ComApartment {
 };
 
 }  // namespace
-
-bool available() { return !find_engine().empty(); }
 
 void run(const Options& options, const std::function<void(Window&)>& control) {
     const ComApartment apartment;

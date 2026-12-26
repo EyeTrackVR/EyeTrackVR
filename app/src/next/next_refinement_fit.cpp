@@ -10,6 +10,7 @@
 #include "core/log.hpp"
 #include "next/next_refinement.hpp"
 #include "next/refinement_math.hpp"
+#include "trackers/stats.hpp"
 
 namespace etvr::refinement {
 
@@ -947,15 +948,6 @@ std::vector<const PassRecord*> usable_frames(const std::vector<PassRecord>& fram
         if (ok && (out.empty() || frame.feat.cols == out.front()->feat.cols)) out.push_back(&frame);
     }
     return out;
-}
-
-double percentile(Doubles values, double percent) {
-    std::sort(values.begin(), values.end());
-    const double at = percent / 100.0 * static_cast<double>(values.size() - 1);
-    const auto below = static_cast<size_t>(at);
-    const double low = values[below], high = values[std::min(below + 1, values.size() - 1)];
-    const double t = at - static_cast<double>(below);
-    return t < 0.5 ? low + (high - low) * t : high - (high - low) * (1.0 - t);
 }
 
 std::optional<double> finite_median(Doubles values) {

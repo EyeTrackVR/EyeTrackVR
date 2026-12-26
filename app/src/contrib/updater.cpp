@@ -7,6 +7,9 @@
 #include <regex>
 #include <system_error>
 
+#include <nlohmann/json.hpp>
+
+#include "core/ascii.hpp"
 #include "core/log.hpp"
 #include "core/version.hpp"
 #include "core/version_compare.hpp"
@@ -21,8 +24,6 @@ namespace {
 namespace fs = paths::fs;
 using nlohmann::json;
 const log::Logger logger("updater");
-
-bool starts_with(std::string_view text, std::string_view start) { return text.substr(0, start.size()) == start; }
 
 // The project's repository also has the releases of an earlier app
 bool is_app_release(const std::string& tag) {
@@ -46,12 +47,6 @@ bool flag(const json& object, const char* key) {
     return found != object.end() && found->is_boolean() && found->get<bool>();
 }
 
-std::string stripped(const std::string& value) {
-    constexpr const char* kSpace = " \t\n\r\f\v";
-    const size_t start = value.find_first_not_of(kSpace);
-    return start == std::string::npos ? "" : value.substr(start, value.find_last_not_of(kSpace) - start + 1);
-}
-
 void add_windows_installer(const json& release, Update& update) {
     const auto assets = release.find("assets");
     if (assets == release.end() || !assets->is_array()) return;
@@ -59,7 +54,7 @@ void add_windows_installer(const json& release, Update& update) {
         if (!asset.is_object()) continue;
         const std::string name = text(asset, "name"), url = text(asset, "browser_download_url"), digest = text(asset, "digest");
         constexpr std::string_view kSha256 = "sha256:";
-        if (!is_windows_installer(name) || !starts_with(url, kDownloadPrefix) || !starts_with(digest, kSha256)) continue;
+        if (!is_windows_installer(name) || !url.starts_with(kDownloadPrefix) || !digest.starts_with(kSha256)) continue;
         update.installer_url = url;
         update.installer_name = name;
         const auto size = asset.find("size");
@@ -105,7 +100,7 @@ std::optional<Update> pick_update(const json& releases, std::string_view install
     update.prerelease = flag(*best, "prerelease");
     update.page_url = text(*best, "html_url");
     if (update.page_url.empty()) update.page_url = kReleasesPage;
-    update.notes = stripped(text(*best, "body"));
+    update.notes = ascii::trimmed(text(*best, "body"));
     add_windows_installer(*best, update);
     return update;
 }
@@ -130,7 +125,7 @@ fs::path download_dir() {
 
 fs::path download_installer(const Update& update, const fs::path& target_dir, const std::function<void(int64_t, int64_t)>& progress,
                             const Event* cancel, http::Client& client) {
-    if (!starts_with(update.installer_url, kDownloadPrefix) || update.installer_sha256.empty())
+    if (!update.installer_url.starts_with(kDownloadPrefix) || update.installer_sha256.empty())
         throw UpdateError("this release has no verifiable installer");
     if (!is_windows_installer(update.installer_name) || update.installer_size > kMaxInstallerBytes)
         throw UpdateError("unexpected installer file");
@@ -171,7 +166,7 @@ fs::path download_installer(const Update& update, const fs::path& target_dir, co
         check_file();
         if (done != update.installer_size || digest.hex_digest() != update.installer_sha256)
             throw UpdateError("download does not match the published checksum");
-        fs::rename(partial, target);
+        paths::replace(partial, target, paths::kVirusScanS);
     } catch (const UpdateError&) {
         fs::remove(partial, ignored);
         throw;

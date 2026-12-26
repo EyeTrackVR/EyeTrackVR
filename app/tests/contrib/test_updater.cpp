@@ -1,6 +1,8 @@
 // Which release is offered, and that only an installer matching it is kept
 #include <fstream>
 
+#include <nlohmann/json.hpp>
+
 #include "contrib/updater.hpp"
 #include "doctest.h"
 #include "platform/private_files.hpp"

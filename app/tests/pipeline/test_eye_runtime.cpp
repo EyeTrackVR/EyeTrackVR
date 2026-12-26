@@ -1,13 +1,14 @@
 // One eye's threads: starting, stopping and sharing a camera, and what the UI shows of it
 #include <set>
 
-#include "../trackers/temp_dir.hpp"
 #include "camera/frame_eye.hpp"
 #include "core/calibration_state.hpp"
 #include "doctest.h"
 #include "fake_cameras.hpp"
 #include "pipeline/eye_runtime.hpp"
+#include "platform/private_files.hpp"
 #include "platform/sound.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::pipeline_test;
@@ -15,8 +16,8 @@ using namespace etvr::pipeline_test;
 namespace {
 
 struct Rig {
-    TempDir dir;
-    ConfigStore store{dir.path};
+    private_files::TempDir dir{"etvr-pipeline-"};
+    ConfigStore store{dir.path()};
     OscQueue osc{kOscQueueSize};
     FakeCameras cameras;
     EyeRuntime left{EyeId::Left, store, osc, {cameras.deps(), {}}};

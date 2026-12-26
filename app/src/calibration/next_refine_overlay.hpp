@@ -18,7 +18,7 @@ namespace etvr {
 // with notify, told to the user; nothing is thrown
 void next_expression_refine_overlay(ConfigStore& config, NextRefinement& refinement, bool notify, const RunTools& tools);
 
-// Drops the refinement and saves (throws what ConfigStore::save throws). Whether there is one: Settings::next_refine_expression
+// Drops the refinement and saves. Whether there is one: Settings::next_refine_expression
 void reset_next_expression_refinement(ConfigStore& config);
 
 // ---- The steps, for tests ----

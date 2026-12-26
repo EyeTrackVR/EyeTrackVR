@@ -1,5 +1,7 @@
 #include "osc/vrcft_module_messenger.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 
 namespace etvr {

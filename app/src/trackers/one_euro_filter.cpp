@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <locale>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -76,6 +78,14 @@ void OneEuroFilter::filter(std::span<double> values, double t) {
     } else {
         std::copy(x_prev_.begin(), x_prev_.end(), values.begin());
     }
+}
+
+std::optional<double> filter_setting(const std::string& text) {
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    double value = 0;
+    if (!(in >> value) || !(in >> std::ws).eof()) return std::nullopt;
+    return value;
 }
 
 }  // namespace etvr

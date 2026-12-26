@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
 #include "camera/quest_link.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/calibration_state.hpp"
 #include "core/i18n.hpp"
 #include "core/log.hpp"
@@ -24,14 +27,6 @@ Sources sources_of(const SourceFields& fields, const SourceMap& labels) {
     return {normalize_camera_input(fields.left, labels), normalize_camera_input(fields.right, labels)};
 }
 
-// Saving failed: ConfigStore has logged it, and the setting still holds until the app ends
-void save_quietly(ConfigStore& store) {
-    try {
-        store.save();
-    } catch (const std::exception&) {
-    }
-}
-
 }  // namespace
 
 // ---- Setup modes and source fields
@@ -49,7 +44,7 @@ SourceFields fields_for_mode(std::string_view mode, const SourceFields& fields, 
         // The PSVR2's picture holds both eyes: only Bigscreen mode splits it
         const bool psvr2 = is_psvr2_source(normalize_camera_input(field, labels));
         if (is_frame_capture_source(field) || (psvr2 && mode != "bigscreen")) return std::string();
-        return std::string(source_address::trimmed(field));
+        return std::string(ascii::trimmed(field));
     };
     return {kept(fields.left), kept(fields.right)};
 }
@@ -61,7 +56,7 @@ ReboundEyes rebind_fields(SourceFields& fields, SourceMap& labels, EyeId eye, st
     const auto move = [&](std::string& field, const CaptureSource& source) {
         // The user may have picked another camera since
         if (!is_uvc_named_source(source) || parse_uvc_named_source(source_text(source)).first != name) return false;
-        const std::string label(source_address::trimmed(field));
+        const std::string label(ascii::trimmed(field));
         if (labels.source_of(label)) labels.set(label, new_source);
         else field = new_source;
         return true;
@@ -217,7 +212,7 @@ struct TrackingController::Impl {
         const ConfigPtr config = store.get();
         if (config->settings.gui_setup_mode != mode) {
             store.edit([&](Config& change) { change.settings.gui_setup_mode = mode; });
-            save_quietly(store);
+            store.save();
         }
         if (!config->settings.gui_model_variant_user_set) use_model_variant(mode == "bigscreen" ? "BSB" : "ETVR");
         return changed;
@@ -227,12 +222,12 @@ struct TrackingController::Impl {
     void use_model_variant(std::string_view variant) {
         if (store.get()->settings.gui_model_variant == variant) return;
         store.update({{"gui_model_variant", variant}});
-        save_quietly(store);
+        store.save();
     }
 
     void save_soon() { save_at = deps.clock() + kSaveDelayS; }
     void flush_save() {
-        if (std::exchange(save_at, std::nullopt)) save_quietly(store);
+        if (std::exchange(save_at, std::nullopt)) store.save();
     }
 
     ConfigStore& store;
@@ -334,7 +329,7 @@ void TrackingController::set_setup_mode(std::string_view mode) {
 
 std::string TrackingController::headset() const {
     const std::string& variant = impl_->store.get()->settings.gui_model_variant;
-    const bool psvr = source_address::equals(std::string_view(variant).substr(0, 4), "psvr");
+    const bool psvr = ascii::equals(std::string_view(variant).substr(0, 4), "psvr");
     return impl_->mode == "bigscreen" && psvr ? "psvr" : impl_->mode;
 }
 
@@ -352,7 +347,7 @@ void TrackingController::choose_headset(std::string_view headset) {
         if (!variant.empty()) change.settings.gui_model_variant_user_set = headset == "psvr";
     });
     if (!variant.empty()) impl_->use_model_variant(variant);
-    save_quietly(impl_->store);
+    impl_->store.save();
 }
 
 std::vector<std::string_view> TrackingController::headsets() const {
@@ -363,7 +358,7 @@ std::vector<std::string_view> TrackingController::headsets() const {
 
 void TrackingController::finish_setup() {
     impl_->store.edit([](Config& change) { change.settings.gui_setup_wizard_done = true; });
-    save_quietly(impl_->store);
+    impl_->store.save();
     if (psvr2::wants_autofill(*impl_->store.get(), impl_->deps.psvr2_supported))
         set_sources(std::string(psvr2::kSource), std::string(psvr2::kSource));
 }

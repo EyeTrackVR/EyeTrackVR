@@ -4,6 +4,8 @@
 #include <mutex>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "core/ui_thread.hpp"
 #include "platform/os.hpp"
@@ -434,6 +436,5 @@ void OpenVrService::shutdown() {
 bool OpenVrService::autostart() const { return impl_->autostart; }
 bool OpenVrService::connected() const { return impl_->connected; }
 bool OpenVrService::registered() const { return impl_->registered; }
-fs::path OpenVrService::manifest_path() const { return impl_->manifest; }
 
 }  // namespace etvr

@@ -5,9 +5,11 @@
 #include <mutex>
 #include <thread>
 
+#include "../contrib/fake_service.hpp"
 #include "contrib/client.hpp"
 #include "doctest.h"
 #include "platform/http.hpp"
+#include "platform/private_files.hpp"
 #include "ui/data_collection_page.hpp"
 #include "ui/dialogs.hpp"
 #include "ui/shell.hpp"
@@ -66,25 +68,25 @@ struct Tracking final : Page {
 std::string clipboard;
 
 struct Screen {
-    fs::path folder = fs::temp_directory_path() / "etvr-data-collection-page";
+    private_files::TempDir folder{"etvr-ui-"};
     FakeEngine engine;
     Offline service;
     std::unique_ptr<ConfigStore> config;
     std::unique_ptr<Shell> shell;
     Shot shot{{.width = 900, .height = 760}};
 
-    explicit Screen(const char* storage = "private", const std::function<void(const fs::path&)>& fill = {}) {
+    explicit Screen(const char* storage = "private", const std::function<void(const fs::path&)>& fill = {}, const FakeService* online = nullptr) {
         dialogs::clear();
         clipboard.clear();
-        fs::remove_all(folder);
-        fs::create_directories(folder);
-        if (fill) fill(folder);
-        config = std::make_unique<ConfigStore>(folder);
+        if (fill) fill(folder.path());
+        config = std::make_unique<ConfigStore>(folder.path());
         shell = std::make_unique<Shell>(*config);
         shell->add_page("tracking", std::make_unique<Tracking>());
         ContributionSession::Options options;
-        options.client.directory = folder / storage;
+        options.client.directory = folder.path() / storage;
         options.client.http = &service;
+        if (online) options.client = online->client_options(folder.path() / storage);
+        options.verify = [](const std::string&, const Event&, const auto&) { return std::string("human"); };
         shell->add_page(DataCollectionPage::kId, std::make_unique<DataCollectionPage>(shell->context(), engine, options));
         cui_platform_iface platform{};
         platform.set_clipboard = [](void*, const char* text) { clipboard = text; };
@@ -95,8 +97,6 @@ struct Screen {
     ~Screen() {
         shell.reset();
         dialogs::clear();
-        std::error_code ignored;
-        fs::remove_all(folder, ignored);
     }
 
     void run(int frames) {
@@ -124,6 +124,10 @@ struct Screen {
     }
     void step(const char* id) { click(find({"data", "record"}, id)); }
     void past(const char* id) { click(find({"data", "history"}, id)); }
+    bool was_shown(const char* id) { return find({"data", "record"}, id).w > 0; }
+    void agree() {
+        for (const char* box : {"###agree", "###agree-sensitive"}) click(find({"data", "record"}, box, kCheckbox));
+    }
     void close() { click(find({}, "###close")); }
     void key(cui_key key) {
         cui_input_key(shot.ctx(), key, true, 0);
@@ -207,18 +211,60 @@ TEST_CASE("contribute: a finished recording leads to the agreement, and nothing 
     screen.run(2);
     screen.step("###next");
     screen.step("###start");
-    const fs::path zip = screen.folder / "recording.zip";
+    const fs::path zip = screen.folder.path() / "recording.zip";
     std::ofstream(zip) << "recording";
     screen.engine.finish(zip);
     screen.run(30);
     screen.shot.keep("contribute-agreement");
     screen.step("###upload");
-    for (const char* box : {"###agree", "###agree-sensitive"}) screen.click(screen.find({"data", "record"}, box, kCheckbox));
+    screen.agree();
     screen.step("###upload");
     screen.run(10);
     CHECK(screen.service.writes() == 0);
     CHECK(fs::exists(zip));
-    CHECK(screen.find({"data", "record"}, "###pause").w <= 0);  // the Upload step was never shown
+    CHECK_FALSE(screen.was_shown("###pause"));  // the Upload step was never shown
+}
+
+TEST_CASE("contribute: an upload can be paused and resumed, and ends with a receipt to back up") {
+    FakeService service;
+    Event uploading, paused;
+    service.intercept = [&](const FakeService::Seen& request) -> std::optional<FakeService::Answer> {
+        if (request.method == "PUT") {
+            uploading.set();
+            paused.wait_for(10);
+        }
+        return std::nullopt;
+    };
+    Screen screen("private", {}, &service);
+    REQUIRE(screen.wait([&] { return service.count("GET", "/v1/config") == 1; }));
+    screen.run(60);
+    screen.step("###next");
+    screen.shot.type("My HMD");
+    screen.run(2);
+    screen.step("###next");
+    screen.step("###start");
+    const fs::path zip = screen.folder.path() / "recording.zip";
+    capture_test::write_zip(zip, {{"capture_manifest.json", capture_test::kManifest}, {capture_test::kFrameName, capture_test::frame()}});
+    screen.engine.finish(zip);
+    screen.run(30);
+    screen.agree();
+    screen.step("###upload");
+    REQUIRE(screen.wait([&] { return uploading.is_set(); }));
+    screen.shot.keep("contribute-uploading");
+    screen.step("###pause");
+    paused.set();
+    REQUIRE(screen.wait([&] { return screen.was_shown("###resume"); }));
+    CHECK(service.submissions.begin()->second.status == "uploading");
+    screen.shot.keep("contribute-upload-paused");
+    screen.step("###resume");
+    REQUIRE(screen.wait([&] { return service.count("POST", "/complete") == 1; }));
+    screen.run(30);
+    CHECK(service.submissions.begin()->second.status == "pending");
+    screen.shot.keep("contribute-upload-complete");
+    screen.step("###new");
+    screen.step("###next");  // the headset is still filled in
+    screen.step("###start");
+    CHECK(screen.engine.starts == 2);
 }
 
 TEST_CASE("contribute: a past contribution's ID is copied, and withdrawing asks first") {
@@ -250,9 +296,8 @@ TEST_CASE("contribute: a past contribution's ID is copied, and withdrawing asks 
 
 // Without a window the page asks for the path in a dialog of its own, as on a desktop that has none
 TEST_CASE("contribute: a receipt is saved to a new file and restored on another computer") {
-    const fs::path away = fs::temp_directory_path() / "etvr-data-collection-receipts";
-    fs::remove_all(away);
-    fs::create_directories(away);
+    const private_files::TempDir elsewhere("etvr-ui-");
+    const fs::path& away = elsewhere.path();
     const auto type_path = [](Screen& screen, const fs::path& file) {
         screen.run(20);
         for (const auto& [key, mods] : {std::pair{CUI_KEY_A, int{CUI_MOD_PRIMARY}}, std::pair{CUI_KEY_BACKSPACE, 0}}) {
@@ -298,7 +343,6 @@ TEST_CASE("contribute: a receipt is saved to a new file and restored on another 
         screen.past("###copy");  // the restored one is selected
         CHECK(clipboard == kSid);
     }
-    fs::remove_all(away);
 }
 
 TEST_CASE("contribute: without its private folder the page says so and returns to tracking") {

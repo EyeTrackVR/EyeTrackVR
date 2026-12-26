@@ -14,7 +14,7 @@ using test::widget_rect;
 namespace {
 
 struct Algo {
-    test::TempConfig temp{"algo"};
+    test::TempConfig temp;
     test::FakeNavigator navigator;
     OscQueue queue{kOscQueueSize};
     TrackingController tracking{temp.config, queue};

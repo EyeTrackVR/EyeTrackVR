@@ -6,6 +6,7 @@
 #include "doctest.h"
 #include "fake_openvr.hpp"
 #include "platform/net.hpp"
+#include "support.hpp"
 #include "vr/dfr.hpp"
 #include "vr/dfr_monitor.hpp"
 
@@ -21,14 +22,6 @@ Options options_for(FakeSteamVr& steam) {
     options.read_gaze = [] { return std::nullopt; };
     options.scene_poll_s = options.tick_s = options.marker_tick_s = 0.002;
     return options;
-}
-
-template <class Condition>
-bool until(const Condition& condition) {
-    for (const double end = now_s() + 5; now_s() < end; sleep_s(0.001)) {
-        if (condition()) return true;
-    }
-    return false;
 }
 
 Json state_message(bool dfr_available = true) {
@@ -48,6 +41,25 @@ struct FakeChild final : process::Child {
     std::optional<int> wait(double) override { return poll(); }
     void terminate() override {}
     void kill() override { ++kills; }
+};
+
+// The companion's end, in threads. A slow PC may start it more than once
+struct Runs {
+    std::vector<std::thread> threads;
+    std::atomic<int> code{-1};
+    std::shared_ptr<FakeChild> start(const process::SpawnOptions& start, const Options& options) {
+        const auto child = std::make_shared<FakeChild>();
+        threads.emplace_back([this, child, options, port = std::stoi(start.args.back())] {
+            code = run(port, options);
+            child->ended = true;
+        });
+        return child;
+    }
+    void join() {
+        for (std::thread& thread : threads) thread.join();
+        threads.clear();
+    }
+    ~Runs() { join(); }
 };
 
 // Messages from the companion's reader thread
@@ -104,7 +116,7 @@ TEST_CASE("the panel comes with the first state, and games are reported without 
         const auto [left, top, right, bottom] = button.rect;
         if (button.name == "dfr_enabled") steam.overlays.clicks = {{(left + right) / 2.0f, dashboard::kHeight - (top + bottom) / 2.0f}};
     }
-    inbox.try_push(state_message());
+    inbox.push_latest(state_message());
     const auto emit = [&](const Json& message) {
         sent.push_back(message);
         if (message["type"] == "action" || message["type"] == "error") steam.scene_pid = 4242;
@@ -119,7 +131,7 @@ TEST_CASE("the panel comes with the first state, and games are reported without 
     stop.clear();
     steam.scene_pid = 0;
     steam.overlays.broken = true;
-    inbox.try_push(state_message());
+    inbox.push_latest(state_message());
     CHECK(monitor(emit, stop, inbox, options_for(steam)) == 0);
     REQUIRE(sent.size() == 4);
     CHECK(sent[2] == Json{{"type", "error"}, {"message", "dashboard unavailable (OverlayError_KeyInUse)"}});
@@ -145,28 +157,22 @@ TEST_CASE("app and companion talk over their connection until SteamVR quits") {
         return "C:\\Games\\hlvr.exe";
     };
     Inbox inbox;
-    std::thread child_process;
-    std::atomic<int> code{-1}, spawned{0};
-    const auto child = std::make_shared<FakeChild>();
+    Runs runs;
+    std::atomic<int> spawned{0};
     const auto companion = dfr::make_companion(inbox.sink(), [&](const process::SpawnOptions& start) {
         ++spawned;
-        const auto argument = std::find(start.args.begin(), start.args.end(), kArgument);
-        REQUIRE(argument != start.args.end());
-        child_process = std::thread([&, port = std::stoi(argument[1])] {
-            code = run(port, options);
-            child->ended = true;
-        });
-        return child;
+        CHECK(std::find(start.args.begin(), start.args.end(), kArgument) != start.args.end());
+        return runs.start(start, options);
     });
     CHECK(companion->connection() == 0);
     CHECK_FALSE(companion->send(state_message()));
     companion->ensure(true);
-    CHECK(until([&] { return companion->connection() != 0 || !inbox.all().empty(); }));
+    CHECK(wait_until([&] { return companion->connection() != 0 || !inbox.all().empty(); }));
     companion->send(state_message());
     companion->ensure(true);  // it runs
-    child_process.join();
-    CHECK(code == 0);
-    CHECK(until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 0}}); }));  // the game is gone with it
+    runs.join();
+    CHECK(runs.code == 0);
+    CHECK(wait_until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 0}}); }));  // the game is gone with it
     const auto messages = inbox.all();
     REQUIRE(messages.size() == 4);
     CHECK(messages[0]["type"] == "hmd");
@@ -181,22 +187,15 @@ TEST_CASE("app and companion talk over their connection until SteamVR quits") {
 TEST_CASE("the companion ends when the app closes the connection") {
     FakeSteamVr steam;
     Inbox inbox;
-    std::thread child_process;
-    std::atomic<int> code{-1};
-    const auto child = std::make_shared<FakeChild>();
-    const auto companion = dfr::make_companion(inbox.sink(), [&](const process::SpawnOptions& start) {
-        child_process = std::thread([&, port = std::stoi(start.args.back())] {
-            code = run(port, options_for(steam));
-            child->ended = true;
-        });
-        return child;
-    });
+    Runs runs;
+    const auto companion =
+        dfr::make_companion(inbox.sink(), [&](const process::SpawnOptions& start) { return runs.start(start, options_for(steam)); });
     companion->ensure(true);
-    CHECK(until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 0}}); }));
+    CHECK(wait_until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 0}}); }));
     const size_t count = inbox.all().size();
     companion->stop();
-    child_process.join();
-    CHECK(code == 0);
+    runs.join();
+    CHECK(runs.code == 0);
     CHECK(steam.closed);
     CHECK(inbox.all().size() == count);  // nothing more after the end was asked for
 }
@@ -211,7 +210,7 @@ TEST_CASE("junk on the connection is passed over, and a companion that won't end
     });
     companion->ensure(true);
     socket->send_all("not json\n[1]\n\xff\xfe\n{\"type\":\"scene\",\"pid\":5}\n");
-    CHECK(until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 5}}); }));
+    CHECK(wait_until([&] { return inbox.last_is({{"type", "scene"}, {"pid", 5}}); }));
     CHECK(inbox.all().size() == 1);
     CHECK(companion->send({{"type", "state"}, {"note", "\xff"}}));
     std::string line;

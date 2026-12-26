@@ -62,6 +62,17 @@ TEST_CASE("a finished ellipse run fits and saves each eye that has samples") {
     CHECK(t.headset.launches == std::vector<Strings>{{"ellipse"}});
 }
 
+TEST_CASE("an ellipse fit whose settings can't be written is not announced") {
+    EllipseRun t;
+    t.block_settings_file();
+    t.headset.signals = {0, 9};
+    t.run();
+    CHECK(t.left.ellipse_scale);
+    CHECK(t.right.ellipse_scale);
+    CHECK(t.sounds().empty());
+    CHECK(t.headset.finished == 1);
+}
+
 TEST_CASE("an ellipse run cut short is only fitted after the opening orbit") {
     EllipseRun t;
     t.headset.signals = {0};

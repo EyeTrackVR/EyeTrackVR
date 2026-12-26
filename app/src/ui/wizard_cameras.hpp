@@ -41,6 +41,7 @@ private:
     };
 
     bool one_camera() const { return mode_ == "bigscreen"; }  // for both eyes
+    Fields typed() const;                                     // without the white space around them
     std::pair<CaptureSource, CaptureSource> saved_sources() const;
     std::string value_for(std::string_view text) const;
     void rescan();

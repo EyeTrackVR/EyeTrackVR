@@ -150,7 +150,7 @@ bool is_installed_build() {
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         std::wstring name = entry.path().filename().wstring();
         std::transform(name.begin(), name.end(), name.begin(), ::towlower);
-        if (name.rfind(L"unins", 0) == 0 && entry.path().extension() == L".exe") return true;
+        if (name.starts_with(L"unins") && entry.path().extension() == L".exe") return true;
     }
     for (const char* variable : {"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"}) {
         std::wstring root = from_utf8(env(variable)).wstring();
@@ -173,8 +173,7 @@ fs::path migrate(const fs::path& new_dir, const std::vector<fs::path>& legacy_di
     for (const auto& entry : fs::directory_iterator(*source, ec)) {
         const std::string name = to_utf8(entry.path().filename());
         const auto matches = [&](std::string_view start, std::string_view end) {
-            return name.size() >= start.size() + end.size() && name.rfind(start, 0) == 0 &&
-                   name.compare(name.size() - end.size(), end.size(), end) == 0;
+            return name.size() >= start.size() + end.size() && name.starts_with(start) && name.ends_with(end);
         };
         if (matches("RANSAC_BLINK_", ".cfg") || matches("IBO_", ".png") || matches("EBPD_", ".png")) names.push_back(entry.path().filename());
     }
@@ -203,18 +202,26 @@ const fs::path& user_data_dir() {
 }
 fs::path user_data(std::string_view name) { return user_data_dir() / from_utf8(name); }
 
+void replace(const fs::path& from, const fs::path& to, double timeout_s) {
+#ifdef _WIN32
+    const double deadline = now_s() + timeout_s;
+#else
+    const double deadline = 0;  // nothing that waiting would help
+    (void)timeout_s;
+#endif
+    for (std::error_code ec;; sleep_s(0.02)) {
+        fs::rename(from, to, ec);
+        if (!ec) return;
+        if (now_s() >= deadline) throw fs::filesystem_error("cannot replace", to, ec);
+    }
+}
+
 void atomic_write(const fs::path& path, std::string_view data) {
     const fs::path temporary = temporary_beside(path, ".tmp");
     std::error_code ec;
     try {
         write_synced(temporary, data);
-        // Windows refuses the replace while a reader holds the target open; that clears within milliseconds
-        for (int attempt = 0;; ++attempt) {
-            fs::rename(temporary, path, ec);
-            if (!ec) return;
-            if (attempt == 9) throw fs::filesystem_error("cannot replace", path, ec);
-            sleep_s(0.02);
-        }
+        replace(temporary, path);
     } catch (...) {
         fs::remove(temporary, ec);
         throw;

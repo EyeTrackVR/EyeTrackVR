@@ -14,6 +14,8 @@
 #include "core/config.hpp"
 #include "core/paths.hpp"
 #include "doctest.h"
+#include "free_port.hpp"
+#include "support.hpp"
 
 namespace etvr::test {
 namespace {
@@ -74,13 +76,7 @@ int run_program(const Json& script) {
 
 }  // namespace
 
-FakeOverlay::FakeOverlay() {
-    net::UdpSocket first, second;
-    first.bind(net::kLoopback, 0);
-    second.bind(net::kLoopback, 0);
-    signal_port_ = first.local().port;
-    command_port_ = second.local().port;
-}
+FakeOverlay::FakeOverlay() : signal_port_(free_udp_port()), command_port_(free_udp_port()) {}
 
 OverlaySetup FakeOverlay::setup() const {
     OverlaySetup setup;
@@ -138,13 +134,6 @@ bool FakeOverlay::signal_port_free() const {
             return false;
         }
     });
-}
-
-bool wait_until(const std::function<bool()>& holds) {
-    for (const double deadline = now_s() + 10.0; now_s() < deadline; sleep_s(0.01)) {
-        if (holds()) return true;
-    }
-    return false;
 }
 
 }  // namespace etvr::test

@@ -40,7 +40,8 @@ struct OpenedMjpeg {
     std::unique_ptr<cv::VideoCapture> capture;  // nullptr when it didn't work
     std::string problem;                        // then why, in English for the log
 };
-// Connects without a proxy and waits for the first picture. Blocks up to 3 s to connect, 3 s for the answer and 5 s for the picture
-OpenedMjpeg open_mjpeg(const std::string& url, http::Client& client = http::default_client());
+// Connects without a proxy and waits for the first picture. Blocks up to 3 s to connect, 3 s for the answer and 5 s for the picture.
+// cancelled ends that at once, and later reads too: it must outlive the capture. May be null
+OpenedMjpeg open_mjpeg(const std::string& url, const Event* cancelled = nullptr);
 
 }  // namespace etvr

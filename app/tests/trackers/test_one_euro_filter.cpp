@@ -1,13 +1,11 @@
-#include <nlohmann/json.hpp>
-
-#include "core/paths.hpp"
 #include "doctest.h"
+#include "support.hpp"
 #include "trackers/one_euro_filter.hpp"
 
 using namespace etvr;
 
 TEST_CASE("the filter gives Python's numbers, with steps of any length and with fixed steps") {
-    const auto cases = nlohmann::json::parse(paths::read_file(ETVR_FIXTURES "/trackers/one_euro.json"));
+    const auto cases = golden_json("trackers/one_euro.json");
     REQUIRE(cases.size() == 4);
     for (const auto& c : cases) {
         CAPTURE(c["name"].get<std::string>());

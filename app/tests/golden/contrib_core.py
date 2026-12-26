@@ -163,7 +163,6 @@ def write_archives():
         "eyes": summary["eyes"],
         "members": summary["members"],
         "unpacked": summary["unpacked"],
-        "recipient": str(identity.to_public()),
     }
 
 

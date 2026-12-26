@@ -6,12 +6,12 @@
 #include "doctest.h"
 #include "osc/vrcft_client.hpp"
 #include "osc_test_util.hpp"
+#include "support.hpp"
 #include "vrcft_golden.hpp"
 
 using namespace etvr;
 using namespace std::string_literals;
 using osc_test::parameter;
-using osc_test::wait_for;
 using vrcft::AvatarInfo;
 using vrcft::Shape;
 
@@ -200,7 +200,7 @@ TEST_CASE("what OSC said about the face beats a stale OSCQuery answer") {
     CHECK(looking.wait_for(5));
     client.notify_full_face_tracking(false);
     answer.set();
-    CHECK(wait_for([&] { return worn_id(client) == "avtr_plain"; }));
+    CHECK(wait_until([&] { return worn_id(client) == "avtr_plain"; }));
     client.update_tracking(frame());
     Messages sent;
     add(sent, client.collect_packets());
@@ -229,7 +229,7 @@ TEST_CASE("only the newest of several avatar changes counts") {
     CHECK(now_s() - started < 0.5);
     CHECK_FALSE(client.avatar());
     client.start();
-    CHECK(wait_for([&] { return worn_id(client) == "avtr_second"; }));
+    CHECK(wait_until([&] { return worn_id(client) == "avtr_second"; }));
 
     // A forwarded change ends the lookup of the one before
     Event first_running;
@@ -247,7 +247,7 @@ TEST_CASE("only the newest of several avatar changes counts") {
     CHECK(first_running.wait_for(5));
     forwarded.notify_avatar_change("avtr_a");
     forwarded.notify_avatar_change("avtr_b");
-    CHECK(wait_for([&] { return worn_id(forwarded) == "avtr_b"; }));
+    CHECK(wait_until([&] { return worn_id(forwarded) == "avtr_b"; }));
     forwarded.stop();
     CHECK(first_cancelled);
 }
@@ -260,7 +260,7 @@ TEST_CASE("an avatar listed without parameters is read from disk, or looked up a
         vrchat.disk["avtr_loading"] = avatar("avtr_loading", {parameter("v2/EyeLeftX")});
         VrcftClient client(vrchat.options());
         client.start();
-        CHECK(wait_for([&] { return worn_id(client) == "avtr_loading"; }));
+        CHECK(wait_until([&] { return worn_id(client) == "avtr_loading"; }));
         CHECK(client.avatar()->parameters.size() == 1);
         CHECK(client.avatar()->full_face_tracking == true);  // OSCQuery's
     }
@@ -271,10 +271,10 @@ TEST_CASE("an avatar listed without parameters is read from disk, or looked up a
         VrcftClient client(options);
         client.start();
         CHECK_FALSE(client.polls_avatar());
-        CHECK(wait_for([&] { return vrchat.with([](FakeVrchat& v) { return v.fetches; }) >= 4; }));
+        CHECK(wait_until([&] { return vrchat.with([](FakeVrchat& v) { return v.fetches; }) >= 4; }));
         CHECK(log.text().find("Avatar avtr_loading") == log.text().rfind("Avatar avtr_loading"));  // logged once
         vrchat.with([](FakeVrchat& v) { return v.worn = avatar("avtr_loading", {parameter("v2/JawOpen")}); });
-        CHECK(wait_for([&] { return !client.avatar()->parameters.empty(); }));
+        CHECK(wait_until([&] { return !client.avatar()->parameters.empty(); }));
         const int fetches = vrchat.with([](FakeVrchat& v) { return v.fetches; });
         sleep_s(0.1);
         CHECK(vrchat.with([](FakeVrchat& v) { return v.fetches; }) == fetches);  // complete, and VRChat tells about changes
@@ -295,15 +295,15 @@ TEST_CASE("without a receive port of its own the client asks VRChat for the avat
         VrcftClient client(options);
         client.start();
         CHECK(client.polls_avatar());
-        CHECK(wait_for([&] { return worn_id(client) == "avtr_old"; }));
+        CHECK(wait_until([&] { return worn_id(client) == "avtr_old"; }));
         vrchat.with([](FakeVrchat& v) { return v.worn = avatar("avtr_new", {parameter("v2/JawOpen")}); });
-        CHECK(wait_for([&] { return worn_id(client) == "avtr_new"; }));
+        CHECK(wait_until([&] { return worn_id(client) == "avtr_new"; }));
         // VRChat quits: it is looked for again
         const int discoveries = vrchat.with([](FakeVrchat& v) {
             v.worn.reset();
             return v.discoveries;
         });
-        CHECK(wait_for([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) > discoveries; }));
+        CHECK(wait_until([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) > discoveries; }));
         CHECK(worn_id(client) == "avtr_new");
         client.stop();
         CHECK_FALSE(client.polls_avatar());
@@ -319,7 +319,7 @@ TEST_CASE("VRChat missing is logged once, and only while no avatar is known") {
         VrcftClient client(options);
         before(client);
         client.start();
-        CHECK(wait_for([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) >= 3; }));
+        CHECK(wait_until([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) >= 3; }));
     };
     run([](VrcftClient& client) { client.dispatch(kAvatarChangeAddress, {"avtr_loaded"s}); });
     CHECK_FALSE(log.has("VRChat OSCQuery not found"));
@@ -356,7 +356,7 @@ TEST_CASE("avatar changes arrive on the receive port, garbage does not hurt it")
     sender.send_to(to, osc::encode_message(kAvatarChangeAddress, {"avtr_unknown"s}));
     sender.send_to(to, osc::encode_message(kAvatarChangeAddress, {3}));
     sender.send_to(to, osc::encode_message(kAvatarChangeAddress, {"avtr_rx"s}));
-    CHECK(wait_for([&] { return worn_id(client) == "avtr_rx"; }));
+    CHECK(wait_until([&] { return worn_id(client) == "avtr_rx"; }));
 }
 
 TEST_CASE("a frame is sent at once, but not faster than the rate, and idle ticks send what became known") {
@@ -423,7 +423,7 @@ TEST_CASE("stop does not wait for the pause after a failed lookup") {
     options.deps.discover_retry_s = 30;
     VrcftClient client(options);
     client.start();
-    CHECK(wait_for([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) > 0; }));
+    CHECK(wait_until([&] { return vrchat.with([](FakeVrchat& v) { return v.discoveries; }) > 0; }));
     const double started = now_s();
     client.stop();
     client.stop();

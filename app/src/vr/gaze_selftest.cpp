@@ -1,13 +1,13 @@
 #include "vr/gaze_selftest.hpp"
 
-#include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdio>
-#include <ctime>
 
+#include "core/local_time.hpp"
 #include "core/log.hpp"
 #include "platform/bundle_paths.hpp"
 #include "platform/named_mutex.hpp"
@@ -198,17 +198,6 @@ bool is_true(const Json& data, const char* key) {
 Json part_of(const Json& data, const char* key, Json::value_t type) {
     const auto found = data.find(key);
     return found != data.end() && found->type() == type ? *found : Json(type);
-}
-
-std::string now_text() {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    return fmt::format("{:%Y-%m-%d %H:%M:%S}", local);
 }
 
 }  // namespace
@@ -618,7 +607,7 @@ std::string next_steps(const std::vector<Check>& checks) {
         const Check* check = by_id(checks, id);
         return check && check->status == status;
     };
-    if (has("steamvr", Result::Skip) && by_id(checks, "steamvr")->message.rfind("SteamVR is not", 0) == 0) {
+    if (has("steamvr", Result::Skip) && by_id(checks, "steamvr")->message.starts_with("SteamVR is not")) {
         if (has("openxr_apps", Result::Pass)) {
             return "Nothing failed: EyeTrackVR publishes fresh gaze and the OpenXR layer serves it to your game.";
         }
@@ -635,7 +624,7 @@ std::string next_steps(const std::vector<Check>& checks) {
 std::string format_report(const std::vector<Check>& checks, const std::string& when) {
     size_t width = 0;
     for (const Check& check : checks) width = std::max(width, check.title.size());
-    std::string out = fmt::format("EyeTrackVR VR eye gaze self-test, {}\n\n", when.empty() ? now_text() : when);
+    std::string out = fmt::format("EyeTrackVR VR eye gaze self-test, {}\n\n", when.empty() ? local_time_text("%Y-%m-%d %H:%M:%S") : when);
     for (const Check& check : checks) out += fmt::format("{}  {:<{}}  {}\n", label(check.status), check.title, width, check.message);
     bool first = true;
     for (const Check& check : checks) {

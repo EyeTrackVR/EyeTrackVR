@@ -26,7 +26,8 @@ int find_output(const std::vector<TensorInfo>& outputs, std::string_view name) {
 cv::Mat without_batch(const Tensor& tensor, int dims) {
     cv::Mat result;
     if (static_cast<int>(tensor.shape.size()) != dims + 1 || tensor.shape[0] != 1 || tensor.data.empty()) return result;
-    std::vector<int> shape(tensor.shape.begin() + 1, tensor.shape.end());
+    std::vector<int> shape;
+    for (int i = 1; i <= dims; i++) shape.push_back(static_cast<int>(tensor.shape[i]));
     result.create(dims, shape.data(), CV_32F);
     std::copy(tensor.data.begin(), tensor.data.end(), result.ptr<float>());
     return result;

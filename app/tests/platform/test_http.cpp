@@ -6,6 +6,8 @@
 #include <mutex>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "core/clock.hpp"
 #include "doctest.h"
 #include "platform/http.hpp"
@@ -56,7 +58,7 @@ private:
         try {
             Seen request;
             std::string line;
-            if (!socket.read_line(line, 5)) return;
+            if (!socket.read_line(line, 5) || line.empty() || line.back() != '\r') return;  // the TLS test
             request.method = line.substr(0, line.find(' '));
             request.target = line.substr(request.method.size() + 1, line.rfind(' ') - request.method.size() - 1);
             while (socket.read_line(line, 5) && line != "\r") {

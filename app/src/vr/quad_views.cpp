@@ -2,8 +2,6 @@
 
 #include <fmt/format.h>
 
-#include <algorithm>
-
 #include "core/log.hpp"
 #include "platform/sha256.hpp"
 #include "vr/path_text.hpp"
@@ -88,7 +86,7 @@ SettingsOwner settings_owner(const fs::path& path) {
     std::error_code ec;
     if (fs::status(path, ec).type() == fs::file_type::not_found) return SettingsOwner::None;
     try {
-        return paths::read_file(path).rfind(kSettingsMarker, 0) == 0 ? SettingsOwner::Ours : SettingsOwner::User;
+        return paths::read_file(path).starts_with(kSettingsMarker) ? SettingsOwner::Ours : SettingsOwner::User;
     } catch (const fs::filesystem_error&) {
         return SettingsOwner::User;  // can't read it: treat it as theirs
     }

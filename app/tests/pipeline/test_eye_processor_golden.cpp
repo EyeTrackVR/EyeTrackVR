@@ -8,11 +8,13 @@
 #include <opencv2/imgproc.hpp>
 
 #include "../next/next_helpers.hpp"
-#include "../trackers/temp_dir.hpp"
 #include "core/calibration_state.hpp"
 #include "next/next_stereo_model.hpp"
 #include "pipeline/eye_processor.hpp"
+#include "platform/private_files.hpp"
 #include "platform/sound.hpp"
+#include "set_camera.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 
@@ -63,14 +65,11 @@ void check(const char* what, std::optional<double> got, const Json& want, double
 }
 
 void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
-    static const Json golden = [] {
-        std::ifstream file(ETVR_FIXTURES "/pipeline/eye_processor.json");
-        return Json::parse(file);
-    }();
+    static const Json golden = golden_json("pipeline/eye_processor.json");
     const Json& data = golden.at(name);
     set_sound_hook([](const auto&) {});
-    TempDir dir;
-    ConfigStore store(dir.path);
+    private_files::TempDir dir{"etvr-pipeline-"};
+    ConfigStore store(dir.path());
     store.update({{"gui_use_gpu", false}, {"gui_max_tracking_speed", 0}, {"gui_use_overlay_cal", false}});
     store.update(data["settings"]);
     store.edit([&](Config& config) {
@@ -89,8 +88,8 @@ void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
         return coordinator;
     };
     deps.next.generation = [] { return std::int64_t{0}; };
-    deps.next.runner = [&](const std::string& variant, bool use_gpu, EyeId eye) {
-        return std::make_unique<NextRunner>(variant, use_gpu, eye, load_next_session(kModel, use_gpu, "NEXT"), clock);
+    deps.next.runner = [&](const std::string&, bool use_gpu, EyeId eye) {
+        return std::make_unique<NextRunner>(eye, load_next_session(kModel, use_gpu, "NEXT"), clock);
     };
     const auto runs = std::make_shared<std::atomic<int>>(0);
     deps.onnx = [&](const auto& model, const OnnxOptions& options, bool use_gpu, std::string_view component, const log::Logger& logger) {
@@ -101,7 +100,7 @@ void replay(const char* name, bool shared_model, const Tolerance& tolerance) {
     std::map<EyeId, std::unique_ptr<EyeProcessor>> eyes;
     for (const auto& [side, fields] : data["cameras"].items()) {
         const EyeId eye = side == "left" ? EyeId::Left : EyeId::Right;
-        store.update_eye(eye, fields, false, false);
+        pipeline_test::set_camera(store, eye, fields);
         eyes[eye] = std::make_unique<EyeProcessor>(eye, store, std::make_shared<FrameQueue>(2), osc, deps);
     }
 

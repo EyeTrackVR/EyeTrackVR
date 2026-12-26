@@ -4,6 +4,8 @@
 #include <chrono>
 #include <limits>
 
+#include <nlohmann/json.hpp>
+
 #include "platform/os.hpp"
 #include "platform/process.hpp"
 #include "vr/json_text.hpp"
@@ -14,17 +16,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-
-// Values of another type leave the field alone
-void read(const json& data, const char* name, std::string& field) {
-    if (const auto found = data.find(name); found != data.end() && found->is_string()) field = found->get<std::string>();
-}
-void read(const json& data, const char* name, bool& field) {
-    if (const auto found = data.find(name); found != data.end() && found->is_boolean()) field = found->get<bool>();
-}
-void read(const json& data, const char* name, int64_t& field) {
-    if (const auto found = data.find(name); found != data.end() && found->is_number_integer()) field = found->get<int64_t>();
-}
 
 bool same_exe(std::string_view a, std::string_view b) {
     if (a.empty() || b.empty()) return true;  // can't tell: trust the live pid
@@ -78,22 +69,22 @@ std::optional<XrApp> parse(std::string_view text, const std::string& key) {
     XrApp app;
     app.pid = static_cast<int>(id);
     app.key = key;
-    read(data, "exe", app.exe);
-    read(data, "app", app.app);
-    read(data, "engine", app.engine);
-    read(data, "runtime", app.runtime);
-    read(data, "system", app.system);
-    read(data, "graphics", app.graphics);
-    read(data, "eye_gaze_enabled", app.eye_gaze_enabled);
-    read(data, "quad_views_requested", app.quad_views_requested);
-    read(data, "gaze_source", app.gaze_source);
-    read(data, "gaze_published", app.gaze_published);
+    read_field(data, "exe", app.exe);
+    read_field(data, "app", app.app);
+    read_field(data, "engine", app.engine);
+    read_field(data, "runtime", app.runtime);
+    read_field(data, "system", app.system);
+    read_field(data, "graphics", app.graphics);
+    read_field(data, "eye_gaze_enabled", app.eye_gaze_enabled);
+    read_field(data, "quad_views_requested", app.quad_views_requested);
+    read_field(data, "gaze_source", app.gaze_source);
+    read_field(data, "gaze_published", app.gaze_published);
     if (const auto found = data.find("supports_reported"); found != data.end() && found->is_boolean()) app.supports_reported = found->get<bool>();
-    read(data, "qvf", app.qvf);
-    read(data, "qvf_gaze_reads", app.qvf_gaze_reads);
-    read(data, "app_gaze_reads", app.app_gaze_reads);
-    read(data, "last_gaze_unix_ms", app.last_gaze_unix_ms);
-    read(data, "updated_unix_ms", app.updated_unix_ms);
+    read_field(data, "qvf", app.qvf);
+    read_field(data, "qvf_gaze_reads", app.qvf_gaze_reads);
+    read_field(data, "app_gaze_reads", app.app_gaze_reads);
+    read_field(data, "last_gaze_unix_ms", app.last_gaze_unix_ms);
+    read_field(data, "updated_unix_ms", app.updated_unix_ms);
     return app;
 }
 

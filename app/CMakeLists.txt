@@ -51,8 +51,16 @@ endif()
 
 if(ETVR_BUILD_TESTS)
     enable_testing()
+    # doctest's main() and what every test program shares
+    add_library(etvr_test_support OBJECT tests/main.cpp tests/support.cpp)
+    target_include_directories(etvr_test_support PUBLIC tests)
+    target_link_libraries(etvr_test_support PUBLIC etvr_core etvr_doctest)
+    target_compile_definitions(etvr_test_support PUBLIC
+        ETVR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" ETVR_REPO="${CMAKE_CURRENT_SOURCE_DIR}/..")
     foreach(module core platform camera trackers next osc pipeline calibration vr contrib ui)
         etvr_module_tests(${module})
     endforeach()
+    # Except on macOS their logs go to one folder beside the programs
+    set_tests_properties(platform.log contrib.sessions PROPERTIES RESOURCE_LOCK log)
 endif()
 include(cmake/Install.cmake)

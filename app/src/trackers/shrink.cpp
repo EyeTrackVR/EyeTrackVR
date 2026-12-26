@@ -135,8 +135,9 @@ void put_grays(const float* sum, const Taps& taps, uchar* out) {
             mixed = cv::v_muladd(cv::v_float32x4(from[0][i], from[1][i], from[2][i], from[3][i]), cv::v_load(weights + i * width), mixed);
         }
         const cv::v_int16x8 halves = cv::v_pack(cv::v_round(mixed), cv::v_setzero_s32());
-        const int four = cv::v_get0(cv::v_reinterpret_as_s32(cv::v_pack_u(halves, halves)));
-        std::memcpy(out + at, &four, sizeof(four));
+        uchar bytes[2 * 8];
+        cv::v_store(bytes, cv::v_pack_u(halves, halves));
+        std::memcpy(out + at, bytes, kLanes);
     }
 }
 
@@ -155,7 +156,7 @@ void resize_area(const cv::Mat& from, cv::Mat& to, cv::Size size) {
         cv::resize(from, to, size, 0, 0, cv::INTER_AREA);
         return;
     }
-    const cv::Mat source = from;  // to may be the same picture
+    const cv::Mat source = from;  // keeps its pixels: to may be the same picture
     to = cv::Mat(size, source.type());
     const Shares rows = area_shares(source.rows, size.height);
     const Taps columns = area_taps(source.cols, size.width);

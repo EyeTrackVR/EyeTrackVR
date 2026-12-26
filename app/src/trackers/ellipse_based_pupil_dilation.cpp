@@ -30,13 +30,6 @@ constexpr double kSaveIntervalS = 15;
 // A size as stored in the map: cut to a whole number. A tiny pupil can bring maxval_ below 0, which counts as not seen
 uint32_t to_count(double value) { return static_cast<uint32_t>(std::clamp(value, 0.0, 4294967295.0)); }
 
-OneEuroFilter output_filter(double t) {
-    OneEuroOptions options;
-    options.min_cutoff = 0.00001;
-    options.beta = 0.05;
-    return OneEuroFilter({1.0}, options, t);
-}
-
 // Without cv::imwrite, which can't open a path with special characters on Windows
 void write_image(const std::filesystem::path& file, const DilationMap& map) {
     try {
@@ -74,7 +67,10 @@ DilationMap decode_dilation_map(const cv::Mat& image) {
 
 EllipseBasedPupilDilation::EllipseBasedPupilDilation(EyeId eye, std::filesystem::path directory, std::filesystem::path legacy_directory,
                                                      std::function<double()> clock)
-    : file_(std::move(directory)), legacy_file_(std::move(legacy_directory)), clock_(std::move(clock)), filter_(output_filter(clock_())) {
+    : file_(std::move(directory)),
+      legacy_file_(std::move(legacy_directory)),
+      clock_(std::move(clock)),
+      filter_({1.0}, {.min_cutoff = 0.00001, .beta = 0.05}, clock_()) {
     const char* name = eye == EyeId::Left ? "EBPD_LEFT.png" : "EBPD_RIGHT.png";
     file_ /= name;
     legacy_file_ /= name;

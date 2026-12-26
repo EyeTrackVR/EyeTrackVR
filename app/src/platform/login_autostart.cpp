@@ -1,6 +1,5 @@
 #include "platform/login_autostart.hpp"
 
-#include <algorithm>
 #include <cerrno>
 #include <fstream>
 

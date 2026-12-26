@@ -1,13 +1,13 @@
 // fixtures/calibration/overlay.json, made by golden/calibration_overlay.py
 #pragma once
-#include <fstream>
 
 #include "core/config.hpp"
+#include "support.hpp"
 
 namespace etvr::test {
 
 inline const Json& overlay_golden() {
-    static const Json golden = Json::parse(std::ifstream(ETVR_FIXTURES "/calibration/overlay.json"));
+    static const Json golden = golden_json("calibration/overlay.json");
     return golden;
 }
 

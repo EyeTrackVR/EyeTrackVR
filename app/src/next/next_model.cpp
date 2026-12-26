@@ -8,7 +8,7 @@
 
 #include <fmt/format.h>
 
-#include "core/clock.hpp"
+#include "core/ascii.hpp"
 #include "core/paths.hpp"
 #include "next/next_input.hpp"
 #include "trackers/one_euro_filter.hpp"
@@ -39,14 +39,6 @@ const HmdModels& models_for(std::string_view hmd) {
     return *std::find_if(kModels.begin(), kModels.end() - 1, [&](const HmdModels& models) { return models.hmd == hmd; });
 }
 
-std::string upper(std::string_view text) {
-    std::string result(text);
-    for (char& c : result) {
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    }
-    return result;
-}
-
 template <size_t N>
 bool contains(const std::array<std::string_view, N>& names, std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
@@ -58,7 +50,7 @@ bool contains(const std::array<std::string_view, N>& names, std::string_view nam
 
 ModelVariant split_variant(std::string_view variant) {
     constexpr const char* kSpace = " \t\n\v\f\r";
-    const std::string text = upper(variant);
+    const std::string text = ascii::upper(variant);
     std::array<std::string, 2> parts;
     size_t at = 0;
     for (std::string& part : parts) {
@@ -136,8 +128,6 @@ double TimedMedian::operator()(double value, double now) {
 
 PupilFilter::PupilFilter() : median_(kPupilMedianWindow) {}
 PupilFilter::~PupilFilter() = default;
-PupilFilter::PupilFilter(PupilFilter&&) noexcept = default;
-PupilFilter& PupilFilter::operator=(PupilFilter&&) noexcept = default;
 
 std::optional<double> PupilFilter::operator()(std::optional<double> raw, bool usable, double now) {
     if (!raw || !usable || !std::isfinite(*raw)) return value_;
@@ -157,10 +147,8 @@ std::optional<double> PupilFilter::operator()(std::optional<double> raw, bool us
 // ---- Running it for one eye ----
 
 struct NextRunner::Impl {
-    Impl(std::string variant_name, bool gpu, EyeId eye_id, NextSession next_session, std::function<double()> now)
-        : variant(std::move(variant_name)),
-          use_gpu(gpu),
-          left(eye_id == EyeId::Left),
+    Impl(EyeId eye_id, NextSession next_session, std::function<double()> now)
+        : left(eye_id == EyeId::Left),
           session(std::move(next_session)),
           clock(std::move(now)),
           input(session.info()),
@@ -171,8 +159,6 @@ struct NextRunner::Impl {
         }
     }
 
-    const std::string variant;
-    const bool use_gpu;
     const bool left;
     NextSession session;
     const std::function<double()> clock;
@@ -185,11 +171,8 @@ struct NextRunner::Impl {
     std::optional<double> pupil;
 };
 
-NextRunner::NextRunner(std::string variant, bool use_gpu, EyeId eye)
-    : NextRunner(variant, use_gpu, eye, load_next_session(model_file_for_variant(variant), use_gpu, "NEXT " + variant), now_s) {}
-
-NextRunner::NextRunner(std::string variant, bool use_gpu, EyeId eye, NextSession session, std::function<double()> clock)
-    : impl_(std::make_unique<Impl>(std::move(variant), use_gpu, eye, std::move(session), std::move(clock))) {}
+NextRunner::NextRunner(EyeId eye, NextSession session, std::function<double()> clock)
+    : impl_(std::make_unique<Impl>(eye, std::move(session), std::move(clock))) {}
 
 NextRunner::~NextRunner() = default;
 
@@ -237,8 +220,6 @@ NextEyeOutput NextRunner::run(const cv::Mat& bgr, double base_cutoff, double bas
 
 void NextRunner::reset_history() { impl_->history.clear(); }
 
-const std::string& NextRunner::variant() const { return impl_->variant; }
-bool NextRunner::use_gpu() const { return impl_->use_gpu; }
 const std::string& NextRunner::model_path() const { return impl_->session.info().path; }
 const std::string& NextRunner::gaze_space() const { return impl_->session.info().gaze_space; }
 std::optional<cv::Point2d> NextRunner::raw_gaze() const { return impl_->raw_gaze; }

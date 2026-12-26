@@ -2,38 +2,25 @@
 #pragma once
 #include <cui/cui.h>
 
-#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 #include <variant>
 
+#include "platform/private_files.hpp"
 #include "ui/page.hpp"
 
 namespace etvr::test {
 
 // A configuration in a folder of its own, gone at the end
 class TempConfig {
-public:
-    explicit TempConfig(const std::string& name) : path_(std::filesystem::temp_directory_path() / ("etvr-ui-" + name)), config(emptied(path_)) {}
-    ~TempConfig() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-
-private:
-    static const std::filesystem::path& emptied(const std::filesystem::path& path) {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-        return path;
-    }
-    std::filesystem::path path_;
+    private_files::TempDir folder_{"etvr-ui-"};
 
 public:
-    ConfigStore config;
+    ConfigStore config{folder_.path()};
     // What a new start of the app would read
     Settings saved() const {
-        ConfigStore again(path_);
+        ConfigStore again(folder_.path());
         again.load();
         return again.get()->settings;
     }

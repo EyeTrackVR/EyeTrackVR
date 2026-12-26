@@ -80,22 +80,10 @@ public:
             if (!use_filter(node) && !keep_picture(node)) nodes_.push_back(std::move(node));
         }
         model_.nodes = std::move(nodes_);
-        std::vector<std::string> outputs;
-        for (const onnx::Value& output : model_.outputs) outputs.push_back(output.name);
-        std::vector<onnx::Node> used;
-        for (const size_t i : model_.needed(outputs)) used.push_back(std::move(model_.nodes[i]));
-        model_.nodes = std::move(used);
+        model_ = model_.cut(model_.inputs, model_.outputs);
     }
 
 private:
-    std::vector<int64_t> integers(const std::string& tensor) const {
-        if (!model_.is_constant(tensor)) return {};
-        const onnx::Constant value = model_.constant(tensor);
-        std::vector<int64_t> numbers(value.type == onnx::kInt64 ? value.data.size() / sizeof(int64_t) : 0);
-        std::memcpy(numbers.data(), value.data.data(), numbers.size() * sizeof(int64_t));
-        return numbers;
-    }
-
     // Of a tensor of pictures; 0 when that is not clear
     int64_t channels(const std::string& tensor) const {
         static const std::set<std::string_view> kSame = {"GlobalAveragePool", "AveragePool", "MaxPool", "Relu", "HardSwish", "HardSigmoid",
@@ -123,7 +111,7 @@ private:
         return flat ? node->inputs[0] : std::string();
     }
     bool is_row(const std::string& shape) const {
-        const std::vector<int64_t> sizes = integers(shape);
+        const std::vector<int64_t> sizes = model_.integers(shape);
         return sizes.size() == 2 && sizes[0] == 1;
     }
 
@@ -201,7 +189,7 @@ private:
         if (found == pixels_.end()) return false;
         const Pixels from = found->second;
         if (node.op == "Reshape") {
-            if (integers(node.inputs[1]) == std::vector<int64_t>{1, from.count, 1, 1}) renamed_[node.outputs[0]] = from.name;
+            if (model_.integers(node.inputs[1]) == std::vector<int64_t>{1, from.count, 1, 1}) renamed_[node.outputs[0]] = from.name;
             return false;
         }
         static const std::set<std::string_view> kByValue = {"Relu", "HardSwish", "HardSigmoid", "Sigmoid", "Tanh",

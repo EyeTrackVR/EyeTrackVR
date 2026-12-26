@@ -7,6 +7,8 @@
 
 namespace etvr {
 
+constexpr std::string_view kJpegStart = "\xff\xd8\xff", kJpegEnd = "\xff\xd9";
+
 // Empty when it is no whole picture. The memory of reuse is used when it fits; nobody else may hold it
 inline cv::Mat decode_jpeg(std::string_view jpeg, int flags, [[maybe_unused]] cv::Mat& reuse) {
     if (jpeg.empty()) return {};

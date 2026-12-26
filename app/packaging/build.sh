@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # For developers on macOS and Linux: builds the app from this checkout and starts it
 #   build.sh [--debug] [--no-run] [app arguments...]
-# macOS: brew install cmake ninja opencv libsodium pkgconf. Linux: CMake 3.24, linux/apt-packages.txt, libopencv-dev and
+# macOS: brew install cmake ninja opencv@4 libsodium pkgconf. Linux: CMake 3.24, linux/apt-packages.txt, libopencv-dev and
 # libcurl4-openssl-dev
 set -euo pipefail
 

@@ -7,6 +7,8 @@
 #include <thread>
 #include <utility>
 
+#include <nlohmann/json.hpp>
+
 #include "core/i18n.hpp"
 #include "core/log.hpp"
 #include "core/ui_thread.hpp"
@@ -174,9 +176,9 @@ void UpdateDialog::check(bool manual) {
                 logger.info("Update available: {} (installed: {})", update->version, installed_);
                 show_update(*update);
             } else if (manual && offline) {
-                dialogs::show_warning(tr("update.title"), tr("update.check_failed"));
+                dialogs::show_message(tr("update.title"), tr("update.check_failed"));
             } else if (manual) {
-                dialogs::show_info(tr("update.title"), tr("update.up_to_date", {{"version", installed_}}));
+                dialogs::show_message(tr("update.title"), tr("update.up_to_date", {{"version", installed_}}));
             } else {
                 logger.info("No newer release than {}.", installed_);
             }
@@ -282,7 +284,7 @@ void UpdateDialog::run_installer(paths::fs::path installer, bool steamvr) {
         failed("update.close_steamvr");
         // A popup too: the line in the window is easy to miss
         if (actions_.to_front) actions_.to_front();
-        dialogs::show_warning(tr("update.title"), tr("update.close_steamvr"));
+        dialogs::show_message(tr("update.title"), tr("update.close_steamvr"));
         return;
     }
     window_->launching = true;

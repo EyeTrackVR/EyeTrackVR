@@ -1,6 +1,5 @@
 #include "platform/webview_engine.hpp"
 
-#include <algorithm>
 #include <fstream>
 #include <system_error>
 #include <utility>
@@ -65,7 +64,7 @@ void unpack(const fs::path& archive, const fs::path& folder, const Event& cancel
         bool program = false;
         reader.read(entry, [&, first = true](std::string_view block) mutable {
             if (cancel.is_set()) cancelled();
-            if (std::exchange(first, false)) program = block.substr(0, 4) == "\x7f" "ELF";
+            if (std::exchange(first, false)) program = block.starts_with("\x7f" "ELF");
             file.write(block.data(), static_cast<std::streamsize>(block.size()));
         });
         file.close();

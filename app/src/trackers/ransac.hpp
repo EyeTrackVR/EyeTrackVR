@@ -1,6 +1,7 @@
 // RANSAC ellipse fit of the pupil (ransac.py), without pye3d's eyeball outline on the preview
 #pragma once
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <random>
 #include <span>
@@ -30,6 +31,18 @@ std::optional<RotatedEllipse> fit_rotated_ellipse_samples(std::span<const cv::Po
 // kRansacIterations random draws of distinct points. Empty with fewer than kRansacSamples points
 std::optional<RotatedEllipse> fit_rotated_ellipse_ransac(std::span<const cv::Point> points, std::mt19937& rng);
 
+// cv::GaussianBlur with 9 x 9 pixels and sigma 10 for CV_8UC1, to the bit, in a quarter of the time. A cut-out is blurred as a
+// picture of its own (cv::BORDER_ISOLATED)
+class PupilBlur {
+public:
+    void run(const cv::Mat& image, cv::Mat& to);
+
+private:
+    // Reused between frames
+    cv::Mat padded_;
+    std::vector<uint16_t> rows_;
+};
+
 struct RansacResult {
     bool ok = false;    // false: no pupil, x and y are the previous ones and the next enabled tracker should have a go
     double x = 0;       // pupil centre in pixels
@@ -57,6 +70,7 @@ private:
     std::mt19937 rng_;
     const cv::Mat kernel_;
     // Reused between frames
+    PupilBlur blur_;
     cv::Mat blurred_;
     cv::Mat pupil_mask_;
     std::vector<std::vector<cv::Point>> contours_;

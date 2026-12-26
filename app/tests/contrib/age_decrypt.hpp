@@ -20,7 +20,7 @@ inline void require(bool ok, const char* what) {
 // The key in "AGE-SECRET-KEY-1...", without a look at its checksum
 inline Bytes parse_identity(std::string_view text) {
     constexpr std::string_view kLetters = "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", kPrefix = "AGE-SECRET-KEY-1";
-    require(text.substr(0, kPrefix.size()) == kPrefix && text.size() == kPrefix.size() + 58, "identity");
+    require(text.starts_with(kPrefix) && text.size() == kPrefix.size() + 58, "identity");
     Bytes key;
     uint32_t bits = 0;
     int held = 0;
@@ -78,11 +78,11 @@ inline std::string decrypt(const std::string& file, std::string_view identity) {
     require(line() == "age-encryption.org/v1", "version");
     Bytes file_key;
     std::string head = line();
-    for (; head.rfind("-> ", 0) == 0; head = line()) {
+    for (; head.starts_with("-> "); head = line()) {
         std::string body, part;
         do body += part = line();
         while (part.size() == 64);
-        if (head.rfind("-> X25519 ", 0) != 0) continue;
+        if (!head.starts_with("-> X25519 ")) continue;
         const Bytes share = unbase64(std::string_view(head).substr(10)), wrapped = unbase64(body);
         Bytes shared(32), salt = share;
         salt.insert(salt.end(), own.begin(), own.end());
@@ -93,7 +93,7 @@ inline std::string decrypt(const std::string& file, std::string_view identity) {
         }
     }
     require(!file_key.empty(), "not a recipient");
-    require(head.rfind("--- ", 0) == 0, "header end");
+    require(head.starts_with("--- "), "header end");
     const std::string covered = file.substr(0, at - head.size() - 1 + 3);
     require(unbase64(std::string_view(head).substr(4)) == hmac(hkdf(file_key, {}, "header"), covered), "header tag");
 

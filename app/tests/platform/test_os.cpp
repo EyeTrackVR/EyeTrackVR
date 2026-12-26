@@ -18,8 +18,8 @@ TEST_CASE("a Steam Frame is known by its eye-camera socket") {
 TEST_CASE("the OS is described as in Python's bug reports") {
     const std::string text = os::description();
     CAPTURE(text);
-    if (os::kIsWindows) CHECK(text.rfind("Windows-1", 0) == 0);
-    if (os::kIsMac) CHECK(text.rfind("macOS-", 0) == 0);
+    if (os::kIsWindows) CHECK(text.starts_with("Windows-1"));
+    if (os::kIsMac) CHECK(text.starts_with("macOS-"));
     if (os::kIsMac) CHECK(text.find("-64bit-Mach-O") != std::string::npos);
     if (os::kIsLinux) CHECK(text.find("-" + os::machine() + "-with-glibc2.") != std::string::npos);
     CHECK(os::is_arm64() == (os::machine() == "arm64" || os::machine() == "aarch64" || os::machine() == "ARM64"));

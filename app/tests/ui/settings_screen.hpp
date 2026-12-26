@@ -8,37 +8,16 @@
 #include "core/config.hpp"
 #include "core/ui_thread.hpp"
 #include "ui/dialogs.hpp"
-#include "ui/page.hpp"
+#include "platform/private_files.hpp"
+#include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 
 namespace etvr::test {
 
-struct SettingsFolder {
-    paths::fs::path path;
-    SettingsFolder() {
-        static int count = 0;
-        path = paths::fs::temp_directory_path() / ("etvr-settings-" + std::to_string(now_s()) + "-" + std::to_string(count++));
-        paths::fs::create_directories(path);
-    }
-    ~SettingsFolder() {
-        std::error_code ignored;
-        paths::fs::remove_all(path, ignored);
-    }
-};
-
-struct Pages final : Navigator {
-    std::string page;
-    bool closed = false;
-    void show(std::string_view id) override { page = id; }
-    void back() override {}
-    const std::string& current() const override { return page; }
-    void quit() override { closed = true; }
-};
-
 struct SettingsScreen {
-    SettingsFolder folder;
-    ConfigStore config{folder.path};
-    Pages pages;
+    private_files::TempDir folder{"etvr-settings-"};
+    ConfigStore config{folder.path()};
+    FakeNavigator pages;
     std::vector<std::vector<std::string>> restarts;
     std::function<void(const std::vector<std::string>&)> restart = [this](const std::vector<std::string>& args) { restarts.push_back(args); };
     AppContext app{config, pages};
@@ -87,7 +66,7 @@ struct SettingsScreen {
     // Buttons, entries and selects, by id. Nothing is there when it has no size
     cui_id control(const std::string& id) { return cui_make_id(shot.ctx(), id.c_str()); }
     cui_id button(const std::string& id) { return control("###" + id); }
-    cui_id checkbox(const std::string& id) { return button(id) ^ 0xC0EC0001u; }  // as cui_checkbox_ex makes it
+    cui_id checkbox(const std::string& id) { return button(id) ^ kCheckboxId; }
     // "yes" or "no" of the dialog that is up, 0 without one. Its ids are as dialogs::frame and cui_dialog_begin make them
     cui_id dialog_button(const std::string& id) {
         cui_ctx* ctx = shot.ctx();

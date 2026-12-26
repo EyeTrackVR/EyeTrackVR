@@ -6,6 +6,7 @@
 #include "contrib/age.hpp"
 #include "doctest.h"
 #include "platform/private_files.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::contrib;
@@ -18,7 +19,7 @@ const fs::path kFixtures = fs::path(ETVR_FIXTURES) / "contrib";
 const std::string kId(32, 'a'), kSha(64, 'b');
 
 const Json& golden() {
-    static const Json data = Json::parse(paths::read_file(kFixtures / "archives.json"));
+    static const Json data = golden_json("contrib/archives.json");
     return data;
 }
 std::string dataset_submission() { return submission_record(kId, Kind::Dataset, "terms", kSha, "Valve Index"); }

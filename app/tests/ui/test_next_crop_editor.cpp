@@ -18,7 +18,7 @@ void check_box(const CropBox& box, const CropBox& expected) {
 
 // The editor in a window, with a 4:3 picture from both cameras
 struct Editor {
-    test::TempConfig temp{"crop"};
+    test::TempConfig temp;
     cv::Mat raw{40, 60, CV_8UC3, cv::Scalar(120, 120, 120)};
     NextCropEditor editor{temp.config, [this](EyeId) { return raw; }};
     Shot shot{{.width = 700, .height = 400}};

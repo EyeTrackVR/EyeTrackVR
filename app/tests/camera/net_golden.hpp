@@ -3,9 +3,10 @@
 #include <string>
 
 #include "core/config.hpp"
+#include "support.hpp"
 
 inline const etvr::Json& golden() {
-    static const auto data = etvr::Json::parse(etvr::paths::read_file(ETVR_FIXTURES "/camera/net.json"));
+    static const auto data = etvr::golden_json("camera/net.json");
     return data;
 }
 

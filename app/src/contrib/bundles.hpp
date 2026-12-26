@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "contrib/errors.hpp"
 #include "core/config.hpp"
 #include "core/paths.hpp"

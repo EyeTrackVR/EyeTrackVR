@@ -44,8 +44,8 @@ TEST_CASE("datagrams arrive whole, with their sender") {
     REQUIRE(first);
     CHECK(first->data == "hello");
     CHECK(first->from == a.local());
-    CHECK(b.receive(5)->data.empty());
-    CHECK(b.receive(5)->data == large);
+    CHECK(b.receive(5).value().data.empty());
+    CHECK(b.receive(5).value().data == large);
     const double start = now_s();
     CHECK_FALSE(b.receive(0.05));
     CHECK(now_s() - start >= 0.049);
@@ -57,7 +57,7 @@ TEST_CASE("IPv6 datagrams, where the system has it") {
     if (error_of([&] { b.bind("::1", 0); })) return;
     CHECK(b.local().address == "::1");
     a.send_to(b.local(), "six");
-    CHECK(b.receive(5)->data == "six");
+    CHECK(b.receive(5).value().data == "six");
 }
 
 TEST_CASE("a port that is taken, and an address that is none, are told apart") {
@@ -78,7 +78,7 @@ TEST_CASE("sending where nobody listens doesn't break the next receive") {
     a.send_to(nobody, "x");
     CHECK_FALSE(a.receive(0.05));
     b.send_to(a.local(), "still here");
-    CHECK(a.receive(5)->data == "still here");
+    CHECK(a.receive(5).value().data == "still here");
 }
 
 TEST_CASE("a connected socket loses nothing when the listener comes back") {
@@ -87,7 +87,7 @@ TEST_CASE("a connected socket loses nothing when the listener comes back") {
     const net::Endpoint to = listener.local();
     a.connect(to);
     a.send_to(to, "one");
-    CHECK(listener.receive(5)->data == "one");
+    CHECK(listener.receive(5).value().data == "one");
     listener.close();
     for (int i = 0; i < 2; ++i) {
         a.send_to(to, "nobody");
@@ -97,8 +97,8 @@ TEST_CASE("a connected socket loses nothing when the listener comes back") {
     next.bind(net::kLoopback, to.port);
     a.send_to(to, "two");
     a.send_to(to, "three");
-    CHECK(next.receive(5)->data == "two");
-    CHECK(next.receive(5)->data == "three");
+    CHECK(next.receive(5).value().data == "two");
+    CHECK(next.receive(5).value().data == "three");
 }
 
 TEST_CASE("close wakes a receive on another thread and frees the port") {
@@ -263,6 +263,6 @@ TEST_CASE("addresses and names") {
     CHECK_FALSE(net::host_name().empty());
     for (const std::string& address : net::local_addresses()) {
         CHECK(net::is_ipv4(address));
-        CHECK(address.rfind("127.", 0) != 0);
+        CHECK(!address.starts_with("127."));
     }
 }

@@ -1,10 +1,10 @@
 #include "contrib/collection_run.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 #include <exception>
 #include <fstream>
 #include <random>
@@ -16,6 +16,7 @@
 
 #include "contrib/capture_files.hpp"
 #include "core/i18n.hpp"
+#include "core/local_time.hpp"
 #include "core/log.hpp"
 
 namespace etvr::contrib {
@@ -28,18 +29,6 @@ constexpr double kStepS = 0.01;     // how often a wait looks at the cancel even
 constexpr double kReceiveS = 0.1;  // the same while waiting for the overlay
 
 const char* eye_name(EyeId eye) { return eye == EyeId::Left ? "Left" : "Right"; }
-
-std::string local_time() {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    return fmt::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour,
-                       local.tm_min, local.tm_sec);
-}
 
 // A session without its labels is worth nothing, so a failure ends it or the pass
 void append_text(const fs::path& path, const std::string& text) {
@@ -126,7 +115,7 @@ void CollectionRun::record() {
         timestamp_files_.push_back(output_dir_ / fmt::format("{}_{}_{}_timestamps.txt", kDataCollectionVersion, seed_, eye_name(eye.id)));
         append_text(timestamp_files_.back(),
                     fmt::format("# Format: <frame_number> <prompt_text>\n# Version: {}\n# Recorded on: {}\n# Seed: {}\n\n",
-                                kDataCollectionVersion, local_time(), seed_));
+                                kDataCollectionVersion, local_time_text("%Y-%m-%d %H:%M:%S"), seed_));
     }
 
     const std::vector<CameraFrame> first = first_frames();

@@ -32,12 +32,8 @@ namespace osc {
 inline constexpr size_t kMaxBundleSize = 4096;
 
 // Packets are byte strings, as net::UdpSocket takes them
-// UTF-8, zero-terminated and padded to 4 bytes
-std::string encode_string(std::string_view text);
 // Throws std::out_of_range for a finite double beyond float32
 std::string encode_message(std::string_view address, const OscArgs& args);
-// The same with the address already encoded by encode_string()
-std::string encode_message_to(std::string_view encoded_address, const OscArgs& args);
 // encode_message() at the end of packet, for a buffer used again. After an exception packet holds part of a message
 void append_message(std::string& packet, std::string_view address, const OscArgs& args);
 // Encoded messages in as few "immediately" bundles as possible, each at most max_size bytes unless one message is larger

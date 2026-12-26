@@ -32,23 +32,10 @@ void next_smartcal_overlay(std::span<CalibrationEye* const> eyes, ConfigStore& c
                            bool notify, const RunTools& tools, smartcal::Layout layout = smartcal::default_dots());
 
 // Fits each eye, or in the per-eye gaze modes the dominant one for both, and the relaxed lids and brows when they are
-// wanted. Puts what was fitted to use and saves the configuration if there was any (throws what ConfigStore::save throws).
+// wanted. Puts what was fitted to use and saves the configuration if there was any. False when it can't be saved.
 // captures: one per eye, in the order of eyes. results gets one per gaze fit tried, also when saving fails
-void fit_next_smartcal(std::span<CalibrationEye* const> eyes, std::span<const smartcal::EyeCapture> captures, ConfigStore& config,
+bool fit_next_smartcal(std::span<CalibrationEye* const> eyes, std::span<const smartcal::EyeCapture> captures, ConfigStore& config,
                        const smartcal::OverlayGazeRange& range, smartcal::Layout layout, std::vector<smartcal::EyeResult>& results);
-
-// ---- Showing dots, shared with the gaze range check. All throw what Overlay throws ----
-
-inline constexpr double kCalibrationCoverage = 0.9;  // the share of the headset's view the dots may reach
-// The overlay flags that keep Smart Calib's dots in the range the eyes work in
-std::vector<std::string> calibration_range_args();
-
-// Starts the pass on the centre dot, waits until the gaze rests on it (15 s at most), and hides the text
-void start_when_ready(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, const RunTools& tools);
-// Moves to a dot (position nullopt: it is there already) and returns each eye's frames of it at rest, or of its steadiest
-// moment. Every dot stays up for 0.8 s from its arrival
-std::vector<GazeTrace::EyeFrames> show_dot_and_capture(Overlay& overlay, GazeTrace& trace, CaptureEvents& events, int dot,
-                                                       std::optional<cv::Point2d> position, const RunTools& tools);
 
 // ---- The recording ----
 

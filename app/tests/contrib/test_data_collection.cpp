@@ -8,7 +8,6 @@
 #include <sstream>
 #include <thread>
 
-#include <nlohmann/json.hpp>
 #include <opencv2/videoio.hpp>
 
 #include "contrib/capture_files.hpp"
@@ -21,6 +20,7 @@
 #include "doctest.h"
 #include "platform/tts.hpp"
 #include "platform/zip.hpp"
+#include "support.hpp"
 #include "temp_home.hpp"
 
 using namespace etvr;
@@ -30,10 +30,23 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr double kSpeed = 40.0;  // as in the golden script
+// Time that only waiting moves on
+struct Clock {
+    CollectionTools tools() {
+        CollectionTools made;
+        made.now = [this] { return now.load(); };
+        made.sleep = [this](double seconds) { pass(seconds); };
+        return made;
+    }
+    void pass(double seconds) {
+        now = now + seconds;
+        std::this_thread::yield();
+    }
+    std::atomic<double> now{0.0};
+};
 
 const json& golden() {
-    static const json data = json::parse(std::ifstream(ETVR_FIXTURES "/contrib/data_collection.json"));
+    static const json data = golden_json("contrib/data_collection.json");
     return data;
 }
 
@@ -53,21 +66,25 @@ double round_to_3(double value) { return std::round(value * 1000.0) / 1000.0; }
 // Answers the app's commands at once. An old one knows neither the pinned dot nor the lights, and loses its fifth dot
 class ScriptedOverlay final : public Overlay {
 public:
-    ScriptedOverlay(Events& events, bool old) : events_(events), old_(old) { signals_.try_push(kSigReady); }
+    ScriptedOverlay(Events& events, Clock& clock, bool old) : events_(events), clock_(clock), old_(old) { signals_.push_latest(kSigReady); }
 
     int32_t recv(const KeepGoing&) override { throw OverlayTimeout("not used"); }
-    std::optional<int32_t> try_recv(double timeout_s) override { return signals_.pop_for(timeout_s / kSpeed); }
+    std::optional<int32_t> try_recv(double timeout_s) override {
+        auto signal = signals_.try_pop();
+        if (!signal) clock_.pass(timeout_s);
+        return signal;
+    }
     void pause(double, const KeepGoing&) override {}
     void send(int32_t code, std::initializer_list<float> values) override {
         json event = {"send", code};
         for (const float value : values) event.push_back(round_to_3(value));
         events_.add(std::move(event));
         if (code >= 100 && code <= 106)
-            for (const int answer : {0, 1, 2, 3, 4, 5, 6, 7, 8, 10}) signals_.try_push(answer);
-        else if (code == 111 && !(++dots_ == 5 && old_)) signals_.try_push(20);
-        else if (code == 113 && !old_) signals_.try_push(21);
-        else if ((code == 130 || code == 131) && !old_) signals_.try_push(22);
-        else if (code == 119 || code == 121) signals_.try_push(19);
+            for (const int answer : {0, 1, 2, 3, 4, 5, 6, 7, 8, 10}) signals_.push_latest(answer);
+        else if (code == 111 && !(++dots_ == 5 && old_)) signals_.push_latest(20);
+        else if (code == 113 && !old_) signals_.push_latest(21);
+        else if ((code == 130 || code == 131) && !old_) signals_.push_latest(22);
+        else if (code == 119 || code == 121) signals_.push_latest(19);
     }
     void send_text(int32_t, const std::string& text) override { events_.add({"text", text}); }
     std::optional<int> exit_code() override { return std::nullopt; }
@@ -81,6 +98,7 @@ public:
 
 private:
     Events& events_;
+    Clock& clock_;
     const bool old_;
     int dots_ = 0;
     BoundedQueue<int32_t> signals_{100};
@@ -90,9 +108,12 @@ private:
 class Feed {
 public:
     explicit Feed(std::vector<std::shared_ptr<FrameQueue>> queues) {
-        thread_ = std::thread([this, queues = std::move(queues)] {
-            for (int64_t number = 1; !stop_.wait_for(0.002); ++number)
-                for (const auto& queue : queues) queue->push_latest({flat(64, number), number, 90.0, now_s()});
+        const auto push = [queues = std::move(queues)](int64_t number) {
+            for (const auto& queue : queues) queue->push_latest({flat(64, number), number, 90.0, now_s()});
+        };
+        push(1);
+        thread_ = std::thread([this, push] {
+            for (int64_t number = 2; !stop_.wait_for(0.002); ++number) push(number);
         });
     }
     ~Feed() {
@@ -184,15 +205,14 @@ TEST_CASE("a whole recording says, sends and writes what the Python app's does")
         };
         listener.progress = [&](int current, int total) { events.add({"progress", current, total}); };
         listener.ready = [&](const fs::path& zip) { zip_file = zip; };
-        CollectionTools tools;
-        tools.now = [] { return now_s() * kSpeed; };
-        tools.sleep = [](double seconds) { sleep_s(seconds / kSpeed); };
+        Clock clock;
+        CollectionTools tools = clock.tools();
         tools.seed = [] { return "aB3dE5gH1"; };
         tools.launch = [&](const std::vector<std::string>& args, double) {
             json event = {"launch"};
             for (const std::string& arg : args) event.push_back(arg);
             events.add(std::move(event));
-            return std::make_unique<ScriptedOverlay>(events, std::string_view(kind) == "old");
+            return std::make_unique<ScriptedOverlay>(events, clock, std::string_view(kind) == "old");
         };
         Event cancel;
         CollectionRun(store, eyes, std::string_view(kind) != "none", cancel, listener, tools).run();
@@ -255,13 +275,13 @@ TEST_CASE("a recording that fails or gets no frames leaves nothing behind") {
     ConfigStore store(temp_user_data());
     Event cancel;
     std::vector<std::string> said;
+    const SpeechHook silent([](const std::string&) {});
     CollectionRun::Events listener;
     listener.status = [&](const std::string& text) { said.push_back(text); };
     listener.progress = [](int, int) {};
     listener.ready = [](const fs::path&) { FAIL_CHECK("no ZIP expected"); };
-    CollectionTools tools;
-    tools.now = [] { return now_s() * kSpeed; };
-    tools.sleep = [](double seconds) { sleep_s(seconds / kSpeed); };
+    Clock clock;
+    CollectionTools tools = clock.tools();
     const std::vector<CollectionRun::Eye> eyes = {{EyeId::Left, std::make_shared<FrameQueue>(10)}};
     SUBCASE("a camera without frames") {
         CollectionRun(store, eyes, false, cancel, listener, tools).run();
@@ -379,8 +399,10 @@ TEST_CASE("the recorder writes every frame, and a snapshot is newer than its req
                                  ++count;
                              });
     recorder.start();
-    for (int64_t i = 0; i < 45; ++i)
-        while (!queue->try_push(frame(i))) sleep_s(0.001);
+    for (int64_t i = 0; i < 45; ++i) {
+        while (queue->size() == 10) sleep_s(0.001);
+        queue->push_latest(frame(i));
+    }
     while (count < 45) sleep_s(0.001);
     CHECK_FALSE(recorder.next_frame(0, 0.02));
 

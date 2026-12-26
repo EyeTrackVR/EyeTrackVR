@@ -7,7 +7,6 @@
 
 #include "core/i18n.hpp"
 #include "pipeline/next_processing.hpp"
-#include "ui/output_visualizer.hpp"
 #include "ui/widgets.hpp"
 
 namespace etvr {

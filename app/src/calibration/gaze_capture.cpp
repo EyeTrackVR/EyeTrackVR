@@ -45,7 +45,7 @@ double scatter_of(const std::vector<TraceFrame>& frames, double min_lid) {
 }  // namespace
 
 double open_lid(std::vector<double> lids) {
-    lids.erase(std::remove_if(lids.begin(), lids.end(), [](double lid) { return std::isnan(lid); }), lids.end());
+    std::erase_if(lids, [](double lid) { return std::isnan(lid); });
     if (lids.empty()) return kOpenLid;
     return std::max(kMinOpenLid, std::min(kOpenLid, kOpenFraction * refinement::median(std::move(lids))));
 }

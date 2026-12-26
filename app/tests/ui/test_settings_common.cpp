@@ -40,7 +40,7 @@ TEST_CASE("edits are saved together, once, when nothing changed for a moment") {
     const std::vector<Json> once{{{"gui_babble", true}, {"gui_babble_port", 1235}}};
     CHECK(heard == once);
     CHECK(reported == once);
-    ConfigStore other(screen.folder.path);
+    ConfigStore other(screen.folder.path());
     other.load();
     CHECK(other.get()->settings.gui_babble_port == 1235);
 }
@@ -123,6 +123,7 @@ TEST_CASE("what fields accept") {
     CHECK(settings::parse_float("5.") == 5.0);
     for (const char* typed : {"nan", "inf", "-Infinity", "", " ", "abc", "1,5", "0x10", "1e999"})
         CHECK_MESSAGE(bad(settings::parse_float, typed), typed);
+    CHECK(bad(settings::parse_float, (std::string(1023, '1') + "x").c_str()));
     CHECK(settings::parse_ipv4("192.168.0.255") == "192.168.0.255");
     for (const char* typed : {"", "1.2.3", "1.2.3.4.5", "1.2.3.256", "1.2.3.04", "1.2.3.4 ", "1.2.3.", "localhost"})
         CHECK_MESSAGE(bad(settings::parse_ipv4, typed), typed);

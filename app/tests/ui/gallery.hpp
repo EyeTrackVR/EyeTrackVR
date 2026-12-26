@@ -49,7 +49,7 @@ public:
             const auto row = ui::row(ctx, {.gap = 8, .wrap = true});
             if (ui::button(ctx, tr("dialog.ok"), {.look = ui::Look::Accent, .id = "accent"})) clicks++;
             ui::button(ctx, tr("dialog.cancel"));
-            ui::button(ctx, tr("tracking.delete_config_btn"), {.look = ui::Look::Danger, .icon = icons::kWarning});
+            ui::button(ctx, tr("tracking.delete_config_btn"), {.look = ui::Look::Danger, .icon = CUI_ICON_TRIANGLE_ALERT});
             ui::button(ctx, tr("nav.settings"), {.look = ui::Look::Quiet, .icon = icons::kSettings});
         }
         {

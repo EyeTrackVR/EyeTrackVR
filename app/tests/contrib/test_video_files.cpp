@@ -17,7 +17,7 @@ namespace {
 bool has_ffmpeg_library() {
     std::error_code ec;
     for (const auto& entry : paths::fs::directory_iterator(paths::exe_dir(), ec)) {
-        if (paths::to_utf8(entry.path().filename()).rfind("opencv_videoio_ffmpeg", 0) == 0) return true;
+        if (paths::to_utf8(entry.path().filename()).starts_with("opencv_videoio_ffmpeg")) return true;
     }
     return false;
 }

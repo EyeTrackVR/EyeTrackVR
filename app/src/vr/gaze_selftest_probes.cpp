@@ -1,14 +1,14 @@
 // What the self-test finds on this PC; the checks are in gaze_selftest.cpp
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <regex>
 
-#include "platform/bundle_paths.hpp"
+#include "core/ascii.hpp"
 #include "platform/named_mutex.hpp"
 #include "platform/os.hpp"
 #include "platform/private_files.hpp"
@@ -119,11 +119,6 @@ std::string_view strip_end(std::string_view text) {
     const size_t end = text.find_last_not_of(" \t\r\n\v\f");
     return end == std::string_view::npos ? std::string_view() : text.substr(0, end + 1);
 }
-std::string_view strip(std::string_view text) {
-    text = strip_end(text);
-    const size_t start = text.find_first_not_of(" \t\r\n\v\f");
-    return start == std::string_view::npos ? std::string_view() : text.substr(start);
-}
 
 std::vector<std::string_view> lines_of(std::string_view text) {
     std::vector<std::string_view> lines;
@@ -169,7 +164,6 @@ bool names_driver(std::string_view line) {
     return false;
 }
 
-bool begins(std::string_view text, std::string_view with) { return text.substr(0, with.size()) == with; }
 bool contains(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
 int number(const std::string& digits) { return static_cast<int>(std::strtol(digits.c_str(), nullptr, 10)); }
 
@@ -275,7 +269,7 @@ LogFindings parse_vrserver_log(std::string_view text) {
         const auto driver = driver_message(*line);
         if (!driver) {
             if (!names_driver(*line)) continue;
-            found.steamvr_lines.emplace_back(strip(*line));
+            found.steamvr_lines.emplace_back(ascii::trimmed(*line));
             if (contains(*line, "Loaded server driver")) {
                 found.loaded = true;
             } else if (contains(*line, "disabled in settings")) {
@@ -286,13 +280,13 @@ LogFindings parse_vrserver_log(std::string_view text) {
         const std::string& message = found.driver_lines.emplace_back(*driver);
         std::smatch match;
         const size_t wrap = message.find(kWrap), wrap_end = message.rfind(kWrapEnd);
-        if (begins(message, "EyeTrackVR gaze driver starting")) {
+        if (message.starts_with("EyeTrackVR gaze driver starting")) {
             found.driver_started = found.loaded = true;
-        } else if (begins(message, "Watching for the HMD")) {
+        } else if (message.starts_with("Watching for the HMD")) {
             found.shim = true;
-        } else if (begins(message, "HMD shim unavailable")) {
+        } else if (message.starts_with("HMD shim unavailable")) {
             found.shim = false;
-        } else if (begins(message, "Could not patch IVRServerDriverHost::TrackedDeviceAdded")) {
+        } else if (message.starts_with("Could not patch IVRServerDriverHost::TrackedDeviceAdded")) {
             found.shim_patch_failed = true;
         } else if (wrap != std::string::npos && wrap_end != std::string::npos && wrap_end >= wrap + kWrap.size()) {
             found.wrapped_serial = message.substr(wrap + kWrap.size(), wrap_end - wrap - kWrap.size());
@@ -330,13 +324,13 @@ Json run_openvr_probe(double timeout_s, const process::Runner& run) {
         return failed(fmt::format("could not start the OpenVR probe ({})", e.what()));
     }
     if (result.timed_out) return failed(fmt::format("the OpenVR probe did not finish within {:.0f} s", timeout_s));
-    const auto lines = lines_of(strip(text));
+    const auto lines = lines_of(ascii::trimmed(text));
     if (!lines.empty()) {
         Json payload = parse_json_lenient(lines.back());
         if (payload.is_object()) return payload;
     }
     std::string tail;
-    const std::vector<std::string_view> errors = lines_of(strip(result.err));
+    const std::vector<std::string_view> errors = lines_of(ascii::trimmed(result.err));
     for (size_t i = errors.size() > 3 ? errors.size() - 3 : 0; i < errors.size(); ++i) tail += (tail.empty() ? "" : " ") + std::string(errors[i]);
     return failed(fmt::format("the OpenVR probe exited with code {} and no result. {}", result.code, tail));
 }

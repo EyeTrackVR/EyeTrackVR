@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the app folder of the Linux and Steam Frame packages: bundle.sh VERSION REPO_DIR BUILD_ROOT MAX_GLIBC
-# The folder is BUILD_ROOT/bundle. ETVR_JOBS limits the build jobs. ETVR_OPENCV_DIR=/usr takes an installed OpenCV instead
-# of building one, for a quick test of the rest: its many libraries go into the bundle
+# The folder is BUILD_ROOT/bundle. ETVR_JOBS limits the build jobs. With ETVR_BUILD_TESTS=ON, cmake --build BUILD_ROOT/app
+# builds the tests too, for the libraries and flags of the release. ETVR_OPENCV_DIR=/usr takes an installed OpenCV instead of
+# building one, for a quick test of the rest: its many libraries go into the bundle
 set -euo pipefail
 
 VERSION="${1:?version required}"
@@ -63,11 +64,11 @@ else
 fi
 
 echo "[bundle] building the app..."
-MAP="-ffile-prefix-map=$REPO=. -ffile-prefix-map=$BUILD_ROOT=."
+FLAGS="-ffile-prefix-map=$REPO=. -ffile-prefix-map=$BUILD_ROOT=. -ffunction-sections -fdata-sections"
 PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" cmake -S "$REPO/app" -B "$APP_BUILD" -G Ninja -Wno-dev -DCMAKE_BUILD_TYPE=Release \
-    -DETVR_BUILD_TESTS=OFF -DETVR_RELEASE_BUILD=ON -DETVR_FETCH_ONNXRUNTIME=ON \
+    -DETVR_BUILD_TESTS="${ETVR_BUILD_TESTS:-OFF}" -DETVR_RELEASE_BUILD=ON -DETVR_FETCH_ONNXRUNTIME=ON \
     -DCMAKE_PREFIX_PATH="$DEPS;${ETVR_OPENCV_DIR:-}" -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON \
-    -DCMAKE_C_FLAGS="$MAP" -DCMAKE_CXX_FLAGS="$MAP" -DCMAKE_INSTALL_RPATH='$ORIGIN/lib' \
+    -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" -DCMAKE_INSTALL_RPATH='$ORIGIN/lib' \
     -DCMAKE_EXE_LINKER_FLAGS="-L$DEPS/lib -Wl,-rpath-link,$DEPS/lib -Wl,--exclude-libs,ALL -Wl,--gc-sections" \
     > "$BUILD_ROOT/configure.log" 2>&1 || { tail -30 "$BUILD_ROOT/configure.log"; exit 1; }
 cmake --build "$APP_BUILD" --target EyeTrackVR -j "$ETVR_JOBS"

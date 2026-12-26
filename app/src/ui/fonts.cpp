@@ -48,7 +48,8 @@ const Candidates& candidates(Script script) {
 #else
     // Noto Sans CJK holds one face per country: JP, KR, SC, TC, HK
     static const Candidates table[kScripts] = {
-        {{{"NotoSans-Regular.ttf"}, {"DejaVuSans.ttf"}, {"LiberationSans-Regular.ttf"}, {"Ubuntu-R.ttf"}, {"FreeSans.ttf"}},
+        {{{"NotoSans-Regular.ttf"}, {"DejaVuSans.ttf"}, {"LiberationSans-Regular.ttf"}, {"Ubuntu-R.ttf"}, {"FreeSans.ttf"},
+          {"NotoSans[wght].ttf"}},
          {{"NotoSans-Medium.ttf"}, {"Ubuntu-M.ttf"}}},
         {{{"NotoSansCJK-Regular.ttc", 0},
           {"NotoSansCJKjp-Regular.otf"},

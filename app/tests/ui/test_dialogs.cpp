@@ -74,7 +74,7 @@ TEST_CASE("closing a question for later is no answer") {
 TEST_CASE("dialogs wait for each other") {
     Screen screen;
     std::string order;
-    dialogs::show_info("One", "First", [&] { order += "1"; });
+    dialogs::show_message("One", "First", [&] { order += "1"; });
     dialogs::ask_yes_no("Two", "Second", [&](bool) { order += "2"; });
     screen.frames(30);
     CHECK(order.empty());
@@ -96,7 +96,7 @@ TEST_CASE("dialog pictures") {
         dialogs::ask_yes_no(tr("camera.quest_switch_title"), tr("camera.quest_switch_track", {{"name", "Quest Pro"}}), {});
         std::string many;
         for (int i = 0; i < 400; i++) many += "word ";
-        dialogs::show_warning("EyeTrackVR", many);
+        dialogs::show_message("EyeTrackVR", many);
         screen.frames(40);
         const std::string suffix = light ? "-light" : "-dark";
         screen.shot.keep("dialog-confirm" + suffix);

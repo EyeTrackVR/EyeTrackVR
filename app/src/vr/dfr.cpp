@@ -11,6 +11,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "core/ascii.hpp"
 #include "core/i18n.hpp"
 #include "osc/foveation_gaze_sender.hpp"
 #include "platform/bundle_paths.hpp"
@@ -42,12 +43,6 @@ constexpr std::string_view kIgnoredKeyPrefixes[] = {"system.", "openvr.tool.", "
 template <class List>
 bool contains(const List& list, std::string_view text) {
     return std::find(std::begin(list), std::end(list), text) != std::end(list);
-}
-bool starts_with(std::string_view text, std::string_view with) { return text.substr(0, with.size()) == with; }
-
-std::string_view strip(std::string_view text) {
-    const size_t start = text.find_first_not_of(" \t\r\n\v\f");
-    return start == std::string_view::npos ? std::string_view() : text.substr(start, text.find_last_not_of(" \t\r\n\v\f") - start + 1);
 }
 
 // ntpath: a Windows path on any OS
@@ -168,11 +163,11 @@ std::string status_text(const Status& status) {
 bool is_game_key(std::string_view key) {
     if (key.empty() || key == kOpenVrAppKey) return false;
     return std::none_of(std::begin(kIgnoredKeyPrefixes), std::end(kIgnoredKeyPrefixes),
-                        [&](std::string_view prefix) { return starts_with(key, prefix); });
+                        [&](std::string_view prefix) { return key.starts_with(prefix); });
 }
 
 bool is_quad_views_game(std::string_view key, std::string_view exe, std::string_view app_name) {
-    return contains(kQuadViewsKeys, key) || is_quad_views_exe(exe) || contains(kQuadViewsAppNames, lower(strip(app_name)));
+    return contains(kQuadViewsKeys, key) || is_quad_views_exe(exe) || contains(kQuadViewsAppNames, lower(ascii::trimmed(app_name)));
 }
 
 std::pair<Method, std::string> detect_method(std::string_view key, std::string_view exe, const ModuleLoaded& loaded) {
@@ -214,7 +209,7 @@ std::string anti_cheat_reason(const std::string& key, const std::string& exe) {
         const auto names = names_in(folder);
         if (!names) continue;
         for (const char* marker : kAntiCheatMarkers) {
-            const auto hit = std::find_if(names->begin(), names->end(), [&](const std::string& name) { return starts_with(name, marker); });
+            const auto hit = std::find_if(names->begin(), names->end(), [&](const std::string& name) { return name.starts_with(marker); });
             if (hit == names->end()) continue;
             const bool battleye = hit->find("battleye") != std::string::npos || hit->find("beservice") != std::string::npos;
             return battleye ? "BattlEye" : "Easy Anti-Cheat";
@@ -308,7 +303,7 @@ std::string tracking_from_log(const std::string& exe, const fs::path& log) {
     if (none != std::string_view::npos && (used == std::string_view::npos || none > used)) return kTrackingNone;
     if (used == std::string_view::npos) return "";
     const std::string_view tracker = rest.substr(used + kUsing.size());
-    return std::string(strip(tracker.substr(0, tracker.find('\n'))));
+    return std::string(ascii::trimmed(tracker.substr(0, tracker.find('\n'))));
 }
 
 }  // namespace etvr::dfr

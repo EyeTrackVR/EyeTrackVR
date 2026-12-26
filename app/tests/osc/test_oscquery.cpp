@@ -8,6 +8,7 @@
 #include "osc/oscquery.hpp"
 #include "osc_test_util.hpp"
 #include "platform/http.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace std::string_literals;
@@ -44,13 +45,13 @@ struct Network {
         explicit Socket(Network& network) : n(network) { ++n.open; }
         ~Socket() override { --n.open; }
         bool join(const std::string& address) override {
-            if (n.refuse_join.count(address)) return false;
+            if (n.refuse_join.contains(address)) return false;
             n.joined.push_back(address);
             return true;
         }
         bool send_multicast(std::string_view packet, const std::string& address) override {
             std::lock_guard lock(n.mutex);
-            if (n.refuse_send.count(address)) return false;
+            if (n.refuse_send.contains(address)) return false;
             n.sent.emplace_back(address, packet);
             return true;
         }
@@ -184,7 +185,7 @@ TEST_CASE("the responder announces, answers each asker its way and says goodbye"
     network.refuse_join = {"10.8.0.2"};
     auto ours = responder(network, {"127.0.0.1", "10.8.0.2", "192.168.1.5"});
     ours.start();
-    const auto sent = [&network](size_t count) { return osc_test::wait_for([&] { return network.all_sent().size() >= count; }); };
+    const auto sent = [&network](size_t count) { return wait_until([&] { return network.all_sent().size() >= count; }); };
     const std::string announcement = mdns::build_response(ours.all_records(), {});
     CHECK(sent(2));
     CHECK(network.all_sent() == std::vector{std::pair("127.0.0.1"s, announcement), std::pair("192.168.1.5"s, announcement)});
@@ -227,7 +228,7 @@ TEST_CASE("VRChat is looked for on every adapter that lets us") {
     SUBCASE("all of them") {
         CHECK(discover(network) == kFound);
         CHECK(network.joined == kInterfaces);
-        CHECK(network.sent.size() == kInterfaces.size());
+        REQUIRE(network.sent.size() == kInterfaces.size());
         CHECK(network.sent[0].second == mdns::build_query(kOscJson));
     }
     SUBCASE("some refuse") {

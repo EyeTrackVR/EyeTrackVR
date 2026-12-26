@@ -15,18 +15,26 @@
 #endif
 #include <onnxruntime_cxx_api.h>
 
+#include "trackers/winograd.hpp"
+
 namespace etvr {
 namespace {
 
 using cv::v_float32x4;
 constexpr int kLanes = 4;
 
-// ONNX Runtime has a quick way for these filters on x86 only. Elsewhere it copies every filter window out of the picture, which
-// is more than half of a NEXT model's time
+// ONNX Runtime has a quick way for filters of one channel on x86 only. Elsewhere it copies every filter window out of the picture,
+// which is more than half of a NEXT model's time
 #if defined(__aarch64__) || defined(_M_ARM64)
-constexpr bool kSlowDepthwise = true;
+constexpr bool kArm64 = true;
 #else
-constexpr bool kSlowDepthwise = false;
+constexpr bool kArm64 = false;
+#endif
+// Macs have matrix instructions that ONNX Runtime does the plain way with, only faster
+#if defined(__APPLE__)
+constexpr bool kFewerProducts = false;
+#else
+constexpr bool kFewerProducts = kArm64;
 #endif
 
 // The first count (1..4) numbers
@@ -126,6 +134,23 @@ struct DepthwiseKernel {
     int stride, pad;
 };
 
+struct WinogradKernel {
+    WinogradKernel(const OrtApi&, const OrtKernelInfo*) {}
+    void Compute(OrtKernelContext* context) {
+        const Ort::KernelContext kernel(context);
+        const Ort::ConstValue input = kernel.GetInput(0), filters = kernel.GetInput(1), bias = kernel.GetInput(2);
+        std::vector<int64_t> size = input.GetTensorTypeAndShapeInfo().GetShape();
+        const int64_t input_step = size[1] * size[2] * size[3], inputs = size[1];
+        size[1] = bias.GetTensorTypeAndShapeInfo().GetShape()[0];
+        const WinogradShape shape{static_cast<int>(inputs), static_cast<int>(size[1]), static_cast<int>(size[2]), static_cast<int>(size[3])};
+        Ort::UnownedValue output = kernel.GetOutput(0, size);
+        for (int64_t i = 0; i < size[0]; ++i) {
+            winograd_conv(shape, input.GetTensorData<float>() + i * input_step, filters.GetTensorData<float>(), bias.GetTensorData<float>(),
+                          output.GetTensorMutableData<float>() + i * size[1] * size[2] * size[3]);
+        }
+    }
+};
+
 struct HardSwishKernel {
     HardSwishKernel(const OrtApi&, const OrtKernelInfo*) {}
     void Compute(OrtKernelContext* context) {
@@ -187,6 +212,11 @@ struct DepthwiseOperator : FloatOperator<DepthwiseOperator, DepthwiseKernel> {
     }
 };
 
+struct WinogradOperator : FloatOperator<WinogradOperator, WinogradKernel> {
+    const char* GetName() const { return "WinogradConv"; }
+    size_t GetInputTypeCount() const { return 3; }
+};
+
 struct HardSwishOperator : FloatOperator<HardSwishOperator, HardSwishKernel> {
     const char* GetName() const { return "HardSwish"; }
     size_t GetInputTypeCount() const { return 1; }
@@ -234,6 +264,30 @@ bool use_depthwise(onnx::Model& model, onnx::Node& node) {
     node.attributes.clear();
     model.set_integer(node, "stride", strides[0]);
     model.set_integer(node, "pad", pads[0]);
+    return true;
+}
+
+// Our own operator for a 3 x 3 convolution of many channels; false for all others
+bool use_winograd(onnx::Model& model, onnx::Node& node) {
+    if (node.op != "Conv" || node.inputs.size() != 3 || !model.is_constant(node.inputs[1]) || !model.is_constant(node.inputs[2])) return false;
+    const onnx::Constant filters = model.constant(node.inputs[1]);
+    const std::vector<int64_t> strides = node.integers("strides"), dilations = node.integers("dilations");
+    const auto ones = [](const std::vector<int64_t>& values) { return values.empty() || (all_equal(values, 2) && values[0] == 1); };
+    if (filters.type != onnx::kFloat || filters.shape.size() != 4 || filters.shape[2] != 3 || filters.shape[3] != 3 ||
+        filters.shape[1] < 16 || filters.shape[1] % 4 || filters.shape[0] % 8 || node.integer("group").value_or(1) != 1 || !ones(strides) ||
+        !ones(dilations) || node.integers("pads") != std::vector<int64_t>(4, 1)) {
+        return false;
+    }
+    std::vector<float> numbers(filters.data.size() / sizeof(float));
+    std::memcpy(numbers.data(), filters.data.data(), filters.data.size());
+    numbers = winograd_filters(static_cast<int>(filters.shape[1]), static_cast<int>(filters.shape[0]), numbers.data());
+    const std::string name = node.outputs[0] + "_winograd";
+    model.set_constant(name, {onnx::kFloat, {static_cast<int64_t>(numbers.size())},
+                              std::string(reinterpret_cast<const char*>(numbers.data()), numbers.size() * sizeof(float))});
+    node.op = "WinogradConv";
+    node.domain = kFastOperators;
+    node.inputs[1] = name;
+    node.attributes.clear();
     return true;
 }
 
@@ -303,11 +357,11 @@ public:
             const onnx::Node* size = own(node.inputs[3], "Concat");
             const onnx::Node* batch = size && size->inputs.size() == 2 ? own(size->inputs[0], "Slice") : nullptr;
             const onnx::Node* shape = batch && batch->inputs.size() == 4 ? own(batch->inputs[0], "Shape") : nullptr;
-            if (!shape || shape->inputs[0] != node.inputs[0] || integers(batch->inputs[1]) != std::vector<int64_t>{0} ||
-                integers(batch->inputs[2]) != std::vector<int64_t>{2} || integers(batch->inputs[3]) != std::vector<int64_t>{0}) {
+            if (!shape || shape->inputs[0] != node.inputs[0] || model_.integers(batch->inputs[1]) != std::vector<int64_t>{0} ||
+                model_.integers(batch->inputs[2]) != std::vector<int64_t>{2} || model_.integers(batch->inputs[3]) != std::vector<int64_t>{0}) {
                 continue;
             }
-            const std::vector<int64_t> target = integers(size->inputs[1]);
+            const std::vector<int64_t> target = model_.integers(size->inputs[1]);
             if (target.size() != 2) continue;
             node.op = "ResizeLinear";
             node.domain = kFastOperators;
@@ -323,12 +377,12 @@ public:
         for (onnx::Node& node : model_.nodes) {
             if (node.op != "ReduceSum" || node.inputs.size() != 2 || node.integer("keepdims") != 0) continue;
             const onnx::Node* stack = own(node.inputs[0], "Concat");
-            const std::vector<int64_t> axis = integers(node.inputs[1]);
+            const std::vector<int64_t> axis = model_.integers(node.inputs[1]);
             if (!stack || axis.size() != 1 || stack->integer("axis") != axis[0]) continue;
             std::vector<std::string> parts;
             for (const std::string& input : stack->inputs) {
                 const onnx::Node* part = own(input, "Unsqueeze");
-                if (part && part->inputs.size() == 2 && integers(part->inputs[1]) == axis) parts.push_back(part->inputs[0]);
+                if (part && part->inputs.size() == 2 && model_.integers(part->inputs[1]) == axis) parts.push_back(part->inputs[0]);
             }
             if (parts.size() != stack->inputs.size()) continue;
             node.op = "Sum";
@@ -337,13 +391,7 @@ public:
         }
     }
 
-    void finish() {
-        std::vector<std::string> outputs;
-        for (const onnx::Value& output : model_.outputs) outputs.push_back(output.name);
-        std::vector<onnx::Node> used;
-        for (const size_t i : model_.needed(outputs)) used.push_back(std::move(model_.nodes[i]));
-        model_.nodes = std::move(used);
-    }
+    void finish() { model_ = model_.cut(model_.inputs, model_.outputs); }
 
 private:
     // The node that makes a tensor, when it is of this kind and nobody else needs the tensor
@@ -369,14 +417,6 @@ private:
         }
         return std::any_of(model_.inputs.begin(), model_.inputs.end(),
                            [&](const onnx::Value& input) { return input.name == tensor && input.shape.size() == 4; });
-    }
-    // The values of a constant; empty for anything else
-    std::vector<int64_t> integers(const std::string& tensor) const {
-        if (!model_.is_constant(tensor)) return {};
-        const onnx::Constant value = model_.constant(tensor);
-        std::vector<int64_t> numbers(value.type == onnx::kInt64 ? value.data.size() / sizeof(int64_t) : 0);
-        std::memcpy(numbers.data(), value.data.data(), numbers.size() * sizeof(int64_t));
-        return numbers;
     }
 
     onnx::Model& model_;
@@ -497,12 +537,14 @@ void resize_linear(const float* input, int height, int width, float* output, int
 void add_fast_operators(Ort::SessionOptions& options) {
     // Never destroyed: sessions keep using them
     static const DepthwiseOperator* depthwise = new DepthwiseOperator;
+    static const WinogradOperator* winograd = new WinogradOperator;
     static const HardSwishOperator* hard_swishes = new HardSwishOperator;
     static const ChannelMeanOperator* means = new ChannelMeanOperator;
     static const ResizeOperator* resizes = new ResizeOperator;
     static const OrtCustomOpDomain* domain = [] {
         Ort::CustomOpDomain made(kFastOperators);
         made.Add(depthwise);
+        made.Add(winograd);
         made.Add(hard_swishes);
         made.Add(means);
         made.Add(resizes);
@@ -522,7 +564,8 @@ void join_operators(onnx::Model& model) {
 void prepare_for_cpu(onnx::Model& model) {
     if (model.has_halves()) return;  // the operators are for float32
     for (onnx::Node& node : model.nodes) {
-        if (kSlowDepthwise) use_depthwise(model, node);
+        if (kArm64 && use_depthwise(model, node)) continue;
+        if (kFewerProducts) use_winograd(model, node);
     }
     join_operators(model);
     Rewriter rewriter(model);

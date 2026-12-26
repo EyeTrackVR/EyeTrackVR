@@ -46,7 +46,7 @@ void log_warnings(const std::filesystem::path& output) {
     constexpr std::string_view kStart = "[WARNING] ";
     std::ifstream file(output);
     for (std::string line; std::getline(file, line);) {
-        if (line.compare(0, kStart.size(), kStart) == 0) logger.warning("Verification window: {}", line.substr(kStart.size()));
+        if (line.starts_with(kStart)) logger.warning("Verification window: {}", line.substr(kStart.size()));
     }
 }
 

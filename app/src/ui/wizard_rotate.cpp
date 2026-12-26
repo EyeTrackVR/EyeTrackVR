@@ -141,15 +141,11 @@ void WizardRotate::eye_column(cui_ctx* ctx, Eye& eye, const Config& config) {
     // One row as wide as the picture: a quarter turn each way, and the mirror
     const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 6});
     const bool mirrored = config.eye(eye.id).next_flip_h;
-    try {
-        if (ui::icon_button(ctx, "ccw", icons::Drawn::TurnLeft, {.width = CUI_FILL})) turn(eye.id, false);
-        if (ui::icon_button(ctx, "cw", icons::Drawn::TurnRight, {.width = CUI_FILL})) turn(eye.id, true);
-        if (ui::icon_button(ctx, "mirror", icons::Drawn::FlipHorizontal,
-                            {.look = mirrored ? ui::Look::Accent : ui::Look::Normal, .width = CUI_FILL, .tooltip = tr("wizard.rotate_mirror")}))
-            mirror(eye.id, !mirrored);
-    } catch (const std::exception& e) {
-        logger.warning("Could not save the camera's rotation: {}", e.what());
-    }
+    if (ui::icon_button(ctx, "ccw", icons::Drawn::TurnLeft, {.width = CUI_FILL})) turn(eye.id, false);
+    if (ui::icon_button(ctx, "cw", icons::Drawn::TurnRight, {.width = CUI_FILL})) turn(eye.id, true);
+    if (ui::icon_button(ctx, "mirror", icons::Drawn::FlipHorizontal,
+                        {.look = mirrored ? ui::Look::Accent : ui::Look::Normal, .width = CUI_FILL, .tooltip = tr("wizard.rotate_mirror")}))
+        mirror(eye.id, !mirrored);
 }
 
 void WizardRotate::frame(cui_ctx* ctx, std::string_view mode, float room) {

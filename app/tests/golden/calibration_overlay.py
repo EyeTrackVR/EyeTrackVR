@@ -1,4 +1,4 @@
-"""Golden data for tests/calibration/test_gaze_capture.cpp, test_gaze_range_check.cpp and test_overlay_*.cpp.
+"""Golden data for tests/calibration/test_gaze_capture.cpp and test_overlay_*.cpp.
 
 Run from the repository: PYTHONPATH=eyetrackapp python app/tests/golden/calibration_overlay.py
 """
@@ -12,11 +12,8 @@ from types import SimpleNamespace
 import numpy as np
 
 import gaze_capture
-import gaze_range_check as check
-import localization
 import overlay_calibration
 from eye import EyeId
-from gaze_range_report import headset_report, log_report
 from utils import gaze_preview
 from utils.overlay_launch import headset_text
 
@@ -91,62 +88,6 @@ def gaze_waits():
     return cases
 
 
-def range_checks():
-    rng = np.random.default_rng(11)
-    settings = SimpleNamespace(gui_model_variant="ETVR LARGE", **SETTINGS)
-    points = check.check_points()
-    cases = []
-    for noise, off, lost in ((0.004, 0.01, 0.0), (0.02, 0.05, 0.1), (0.05, 0.1, 0.3), (0.004, 0.0, 1.0)):
-        gaze_range = (41.5, 27.0, -33.0, -1.5)
-        fit = {
-            "w": [1.1, 0.03, -0.02, 0.9, 0.05, 1.3, 1.2, 0.0],
-            "b": [0.01, -0.02],
-            "warp": "angle",
-        }
-        fitted = SimpleNamespace(_next_smartcal_w=fit["w"], _next_smartcal_b=fit["b"], _next_smartcal_warp="angle")
-        plain = SimpleNamespace(_next_smartcal_w=None, _next_smartcal_b=None)
-        frames, samples = {}, {}
-        for i, (tan_x, tan_y) in enumerate(check.next_smartcal_dot_tangents(gaze_range, [p[2:] for p in points])):
-            if rng.random() < lost / 2:
-                continue
-            dot = []
-            for _ in range(2):
-                bias = rng.normal(size=2) * off * (1.0 + math.hypot(tan_x, tan_y))
-                dot.append(
-                    [
-                        [
-                            0.0,
-                            round(float(tan_x + bias[0] + noise * rng.normal()), 6),
-                            round(float(tan_y + bias[1] + noise * rng.normal()), 6),
-                            0.05 if rng.random() < lost else 0.8,
-                            0.5,
-                        ]
-                        for _ in range(9)
-                    ]
-                )
-            frames[i] = [[f[1:4] for f in eye] for eye in dot]
-            samples[i] = check.gaze_samples(
-                [(fitted, dot[0]), (plain, dot[1])], settings, None, {id(fitted): 0.3, id(plain): 0.3}
-            )
-        result = check.score(points, samples, gaze_range, settings)
-        reports = {}
-        for language in ("en", "de", "ja"):
-            localization.init_localization(language)
-            reports[language] = [headset_report(result), log_report(result)]
-        cases.append(
-            {
-                "range": gaze_range,
-                "fit": fit,
-                "frames": frames,
-                "rays": [[r.name, r.verified_deg, r.shown_deg, r.points] for r in result.rays],
-                "max": [result.max_error_deg, result.max_jitter_deg],
-                "tracked": result.tracked,
-                "reports": reports,
-            }
-        )
-    return {"points": points, "args": check.overlay_range_args(), "cases": cases}
-
-
 def preview_packets():
     now = [50.0]
     gaze_preview.time = SimpleNamespace(monotonic=lambda: now[0])
@@ -180,7 +121,6 @@ def main():
         "settings": {**SETTINGS, "gui_model_variant": "ETVR LARGE"},
         "open_lid": [[values, gaze_capture.open_lid(values)] for values in lids],
         "gaze_waits": gaze_waits(),
-        "range_check": range_checks(),
         "preview": preview_packets(),
         "ellipse_scale": [[r, overlay_calibration.ellipse_range_scale(r)] for r in ranges],
         "headset_text": [[lines, headset_text(lines)] for lines in texts],

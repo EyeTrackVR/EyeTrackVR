@@ -56,7 +56,8 @@ public:
     const Node* maker(std::string_view tensor) const;
     bool is_constant(std::string_view tensor) const { return constants_.contains(tensor); }
     Constant constant(std::string_view tensor) const;
-    std::vector<std::string> constants() const;  // names
+    std::vector<int64_t> integers(std::string_view tensor) const;  // of a constant; empty for anything else
+    std::vector<std::string> constants() const;                    // names
     void set_constant(const std::string& tensor, const Constant& value);
     void set_integer(Node& node, const std::string& attribute, int64_t value);
     void set_integers(Node& node, const std::string& attribute, const std::vector<int64_t>& values);

@@ -184,8 +184,7 @@ struct VrcftClient::Impl {
         if (!avatar) return;
         held.slots = vrcft::resolve_slots(held.name, avatar->parameters, options.bool_threshold);
         if (vrcft::legacy_without_bits(held.name)) {
-            held.slots.erase(std::remove_if(held.slots.begin(), held.slots.end(), [](const OutputSlot& s) { return s.binary(); }),
-                             held.slots.end());
+            std::erase_if(held.slots, [](const OutputSlot& s) { return s.binary(); });
         }
     }
     void resolve(HeldFlag& held) const {

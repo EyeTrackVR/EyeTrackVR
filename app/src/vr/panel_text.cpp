@@ -228,7 +228,7 @@ std::vector<fs::path> font_files(const std::string& text) {
     std::vector<fs::path>& second = &first == &wide ? latin : wide;
     first.insert(first.end(), second.begin(), second.end());
     std::error_code ec;
-    first.erase(std::remove_if(first.begin(), first.end(), [&](const fs::path& file) { return !fs::is_regular_file(file, ec); }), first.end());
+    std::erase_if(first, [&](const fs::path& file) { return !fs::is_regular_file(file, ec); });
     return first;
 }
 

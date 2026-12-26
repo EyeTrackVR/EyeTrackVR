@@ -1,23 +1,14 @@
 #include <algorithm>
 
+#include "core/ascii.hpp"
 #include "platform/http.hpp"
 
 namespace etvr::http {
 
 namespace {
 
-bool is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-    return out;
-}
-
 int hex_value(char c) {
-    if (is_digit(c)) return c - '0';
+    if (ascii::is_digit(c)) return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
@@ -36,19 +27,18 @@ std::string_view take_until(std::string_view& text, char separator) {
 std::optional<Url> split_url(std::string_view address) {
     while (!address.empty() && static_cast<unsigned char>(address.front()) <= ' ') address.remove_prefix(1);
     std::string cleaned(address);
-    cleaned.erase(std::remove_if(cleaned.begin(), cleaned.end(), [](char c) { return c == '\t' || c == '\r' || c == '\n'; }),
-                  cleaned.end());
+    std::erase_if(cleaned, [](char c) { return c == '\t' || c == '\r' || c == '\n'; });
     std::string_view rest = cleaned;
 
     Url url;
     const size_t colon = rest.find(':');
-    if (colon != std::string_view::npos && colon > 0 && is_alpha(rest[0]) &&
+    if (colon != std::string_view::npos && colon > 0 && ascii::is_alpha(rest[0]) &&
         std::all_of(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(colon),
-                    [](char c) { return is_alpha(c) || is_digit(c) || c == '+' || c == '-' || c == '.'; })) {
-        url.scheme = lower(rest.substr(0, colon));
+                    [](char c) { return ascii::is_alnum(c) || c == '+' || c == '-' || c == '.'; })) {
+        url.scheme = ascii::lower(rest.substr(0, colon));
         rest.remove_prefix(colon + 1);
     }
-    if (rest.substr(0, 2) != "//") return std::nullopt;
+    if (!rest.starts_with("//")) return std::nullopt;
     rest.remove_prefix(2);
     std::string_view authority = rest.substr(0, rest.find_first_of("/?#"));
     rest.remove_prefix(authority.size());
@@ -74,20 +64,20 @@ std::optional<Url> split_url(std::string_view address) {
             !std::all_of(number.begin(), number.end(), [](char c) { return hex_value(c) >= 0 || c == ':' || c == '.'; }))
             return std::nullopt;
         // The zone of a link-local address is an adapter's name: its case counts
-        url.host = lower(number) + std::string(host.substr(number.size()));
+        url.host = ascii::lower(number) + std::string(host.substr(number.size()));
         port = authority.substr(end + 1);
         if (!port.empty() && port.front() != ':') return std::nullopt;
         if (!port.empty()) port.remove_prefix(1);
     } else {
         if (authority.find_first_of("[]") != std::string_view::npos) return std::nullopt;
         port = authority;
-        url.host = lower(take_until(port, ':'));
+        url.host = ascii::lower(take_until(port, ':'));
     }
     if (url.host.empty()) return std::nullopt;
     if (!port.empty()) {
         int number = 0;
         for (const char c : port) {
-            if (!is_digit(c)) return std::nullopt;
+            if (!ascii::is_digit(c)) return std::nullopt;
             number = number * 10 + (c - '0');
             if (number > 65535) return std::nullopt;
         }

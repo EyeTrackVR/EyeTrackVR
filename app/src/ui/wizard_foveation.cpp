@@ -1,8 +1,9 @@
 #include "ui/wizard_foveation.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
+
+#include <nlohmann/json.hpp>
 
 #include "core/i18n.hpp"
 #include "core/log.hpp"
@@ -111,40 +112,23 @@ void WizardFoveation::install() {
     if (install_ != Install::Idle) return;
     install_ = Install::Starting;
     failure_.reset();
-    // Takes minutes at worst and can't be stopped, so nobody waits for this thread: the app's exit must go on to turn foveated
-    // rendering off in a running game. It touches nothing of this object, only posts to it while it is there
-    std::thread([this, alive = std::weak_ptr(alive_), install = deps_.install, tool_dir = dfr_.tool_dir()] {
-        log::set_thread_name("WizardDfrSetup");
-        const auto tell = [this, alive](std::function<void(WizardFoveation&)> what) {
-            ui_thread::post([this, alive, what = std::move(what)] {
-                if (!alive.expired()) what(*this);
-            });
-        };
-        dfr_setup::Failure failure = dfr_setup::Failure::DownloadFailed;
-        try {
-            const paths::fs::path done = install(tool_dir, [&](dfr_setup::Step step) {
-                tell([step](WizardFoveation& w) {
-                    w.install_ = step == dfr_setup::Step::Download            ? Install::Download
-                                 : step == dfr_setup::Step::DownloadQuadViews ? Install::DownloadQuadViews
-                                                                              : Install::SystemFiles;
-                    w.look();
-                });
-            });
-            return tell([done](WizardFoveation& w) {
-                w.installed_ = done;
-                w.look();
-            });
-        } catch (const dfr_setup::SetupError& e) {
-            failure = e.reason;
-        } catch (const std::exception& e) {
-            logger.error("Foveated rendering setup failed: {}", e.what());
-        }
-        tell([failure](WizardFoveation& w) {
-            w.install_ = Install::Idle;
-            w.failure_ = failure;
-            w.look();
+    dfr_setup::run_detached(
+        "WizardDfrSetup", "Foveated rendering setup", deps_.install, dfr_.tool_dir(), alive_,
+        [this](dfr_setup::Step step) {
+            install_ = step == dfr_setup::Step::Download            ? Install::Download
+                       : step == dfr_setup::Step::DownloadQuadViews ? Install::DownloadQuadViews
+                                                                    : Install::SystemFiles;
+            look();
+        },
+        [this](const paths::fs::path& tool_dir) {
+            installed_ = tool_dir;
+            look();
+        },
+        [this](dfr_setup::Failure failure) {
+            install_ = Install::Idle;
+            failure_ = failure;
+            look();
         });
-    }).detach();
 }
 
 // ---- The step ----
@@ -220,11 +204,7 @@ void WizardFoveation::frame(cui_ctx* ctx) {
     ui::text(ctx, tr("wizard.foveation_intro"), {.width = CUI_FILL});
     bool on = config_.get()->settings.gui_foveation_gaze;
     if (ui::checkbox(ctx, tr("dfr.support"), on, {.id = "support"})) {
-        try {
-            config_.update({{"gui_foveation_gaze", on}}, true);
-        } catch (const std::exception& e) {
-            logger.warning("Could not save the foveated rendering setting: {}", e.what());
-        }
+        config_.update({{"gui_foveation_gaze", on}}, true);
         look();
     }
     if (!on || !facts_) return;

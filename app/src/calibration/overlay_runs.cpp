@@ -3,7 +3,6 @@
 #include <exception>
 #include <utility>
 
-#include "calibration/gaze_range_check.hpp"
 #include "calibration/next_refine_overlay.hpp"
 #include "calibration/next_smartcal.hpp"
 #include "calibration/overlay_calibration.hpp"
@@ -62,12 +61,6 @@ bool OverlayRuns::start(std::optional<OverlayRun> run, const char* thread_name, 
 bool OverlayRuns::start_smartcal(Eyes eyes, bool notify) {
     return start(OverlayRun::Smartcal, "next_smartcal_overlay",
                  [this, eyes = std::move(eyes), notify] { next_smartcal_overlay(eyes, config_, refinement_(), notify, tools_); });
-}
-
-bool OverlayRuns::start_range_check(Eyes eyes, bool notify) {
-    return start(OverlayRun::RangeCheck, "gaze_range_check_overlay", [this, eyes = std::move(eyes), notify] {
-        gaze_range_check_overlay(eyes, config_.get()->settings, notify, tools_);
-    });
 }
 
 bool OverlayRuns::start_expression_refinement(bool notify) {

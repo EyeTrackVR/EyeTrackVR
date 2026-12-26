@@ -4,6 +4,8 @@
 #include <system_error>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "platform/net.hpp"
 #include "vr/dfr.hpp"

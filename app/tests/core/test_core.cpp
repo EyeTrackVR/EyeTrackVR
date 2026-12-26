@@ -68,7 +68,7 @@ TEST_CASE("setting an event ends waits for other things") {
     CHECK(runs == 1);
     // A wake does not cost an item, and only ends one wait
     queue.wake();
-    queue.try_push(7);
+    queue.push_latest(7);
     CHECK(queue.pop_for(0) == 7);
     CHECK_FALSE(queue.pop_for(0.01));
 }

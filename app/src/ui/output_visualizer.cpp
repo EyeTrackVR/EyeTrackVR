@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "core/i18n.hpp"
-#include "ui/widgets.hpp"
+#include "ui/theme.hpp"
 
 namespace etvr::ui {
 

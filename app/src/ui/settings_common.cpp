@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/i18n.hpp"
 #include "core/log.hpp"
@@ -20,12 +21,6 @@ namespace etvr::settings {
 namespace {
 
 const log::Logger logger("settings");
-
-std::string trimmed(const std::string& text) {
-    constexpr const char* kSpace = " \t\r\n\f\v";
-    const size_t first = text.find_first_not_of(kSpace);
-    return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(kSpace) - first + 1);
-}
 
 std::string shown_text(const Json& value, const char* format) {
     if (value.is_string()) return value.get<std::string>();
@@ -41,7 +36,7 @@ std::string shown_text(const Json& value, const char* format) {
 
 Json parse_int(const std::string& typed) {
     static const std::regex whole(R"([+-]?\d{1,9}(\.0*)?)");
-    const std::string text = trimmed(typed);
+    const std::string text(ascii::trimmed(typed));
     if (!std::regex_match(text, whole)) throw std::invalid_argument("Please provide a whole number");
     return std::stoi(text);
 }
@@ -54,9 +49,10 @@ Json parse_port(const std::string& typed) {
 
 Json parse_float(const std::string& typed) {
     static const std::regex number(R"([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)");
-    const std::string text = trimmed(typed);
+    const std::string text(ascii::trimmed(typed));
     double value = 0;
-    if (std::regex_match(text, number)) {
+    // On macOS the regex gives up with an error of its own on hundreds of digits
+    if (text.size() <= 64 && std::regex_match(text, number)) {
         std::istringstream in(text);
         in.imbue(std::locale::classic());
         if (in >> value && std::isfinite(value)) return value;
@@ -146,11 +142,7 @@ void SettingsForm::flush() {
         f.value.reset();
     }
     if (changes.empty()) return;
-    try {
-        config_.update(changes, true);
-    } catch (const std::exception& e) {
-        logger.error("Could not save the settings: {}", e.what());
-    }
+    config_.update(changes, true);
     sync();
     std::erase_if(fields_, [](const auto& entry) { return !entry.second.text; });
     if (on_saved_) on_saved_(changes);
@@ -273,7 +265,7 @@ Restart restart_with(Navigator& navigator) {
 
 void change_and_restart(AppContext app, const char* key, const Json& value, const char* title, const char* note, Restart restart) {
     app.config.update({{key, value}}, true);
-    dialogs::show_info(tr(title), tr(note), [restart = std::move(restart)] { restart({}); });
+    dialogs::show_message(tr(title), tr(note), [restart = std::move(restart)] { restart({}); });
 }
 
 void clear_settings(AppContext app, Restart restart) {

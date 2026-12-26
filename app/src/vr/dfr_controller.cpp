@@ -8,6 +8,8 @@
 #include <system_error>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "core/i18n.hpp"
 #include "core/log.hpp"
 #include "osc/foveation_gaze_sender.hpp"
@@ -171,7 +173,7 @@ struct DfrController::Impl : std::enable_shared_from_this<DfrController::Impl> {
 
     GameSettings game_settings(const std::string& key) const {
         const ConfigPtr now = config.get();
-        const Json& games = now->settings.gui_dfr_games;
+        const Json& games = *now->settings.gui_dfr_games;
         const Json entry = games.is_object() && games.contains(key) && games[key].is_object() ? games[key] : Json::object();
         const auto flag = [&](const char* name, bool missing) {
             const auto found = entry.find(name);
@@ -191,7 +193,7 @@ struct DfrController::Impl : std::enable_shared_from_this<DfrController::Impl> {
 
     void set_game(const std::string& key, const GameChange& change) {
         if (!is_game_key(key)) return;
-        Json games = config.get()->settings.gui_dfr_games;
+        Json games = *config.get()->settings.gui_dfr_games;
         if (!games.is_object()) games = Json::object();
         Json& entry = games[key];
         if (!entry.is_object()) entry = Json::object();
@@ -472,7 +474,7 @@ struct DfrController::Impl : std::enable_shared_from_this<DfrController::Impl> {
     }
     std::optional<bool> loaded(std::string_view dll) {
         const std::optional<Modules>& all = modules();
-        return all ? std::optional(all->count(std::string(dll)) > 0) : std::nullopt;
+        return all ? std::optional(all->contains(std::string(dll))) : std::nullopt;
     }
     std::optional<bool> has_module() {
         if (!modules()) return std::nullopt;
@@ -677,7 +679,7 @@ struct DfrController::Impl : std::enable_shared_from_this<DfrController::Impl> {
             return now - *game.injected_at < deps.attach_confirm_s ? State::Attaching : State::Idle;
         }
         if (game.launch_failed) return State::AttachFailed;
-        if (!game.launched_at && !launched.count(game.pid)) {
+        if (!game.launched_at && !launched.contains(game.pid)) {
             if (!deps.gaze_ready()) return State::GazeOff;
             apply_settings(choice);  // first: the injected code reads them as it loads
             if (!deps.attach(tool, game.pid)) {
@@ -773,7 +775,6 @@ std::string DfrController::running_game() const {
 }
 
 fs::path DfrController::tool_dir() const { return impl_->tool_dir(); }
-bool DfrController::auto_enable() const { return impl_->config.get()->settings.gui_dfr_auto_enable; }
 DfrController::GameSettings DfrController::game_settings(const std::string& key) const { return impl_->game_settings(key); }
 void DfrController::set_game(const std::string& key, const GameChange& change) { impl_->set_game(key, change); }
 

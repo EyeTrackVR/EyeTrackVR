@@ -365,9 +365,7 @@ std::vector<std::string> local_addresses() {
     }
     std::sort(addresses.begin(), addresses.end());
     addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
-    addresses.erase(std::remove_if(addresses.begin(), addresses.end(),
-                                   [](const std::string& a) { return a.rfind("127.", 0) == 0 || a == "0.0.0.0"; }),
-                    addresses.end());
+    std::erase_if(addresses, [](const std::string& a) { return a.starts_with("127.") || a == "0.0.0.0"; });
     return addresses;
 }
 
@@ -376,7 +374,7 @@ bool is_ipv4(std::string_view text) {
     return text.find('\0') == std::string_view::npos && inet_pton(AF_INET, std::string(text).c_str(), &address) == 1;
 }
 
-bool is_loopback(std::string_view address) { return address == "::1" || (address.substr(0, 4) == "127." && is_ipv4(address)); }
+bool is_loopback(std::string_view address) { return address == "::1" || (address.starts_with("127.") && is_ipv4(address)); }
 
 // ---- UDP
 

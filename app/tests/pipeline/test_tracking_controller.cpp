@@ -1,5 +1,5 @@
 // Both eyes together: sources, modes, saving, and running in the background
-#include "../trackers/temp_dir.hpp"
+
 #include "camera/frame_eye.hpp"
 #include "camera/psvr2_toolkit.hpp"
 #include "core/calibration_state.hpp"
@@ -8,6 +8,8 @@
 #include "doctest.h"
 #include "fake_cameras.hpp"
 #include "pipeline/tracking_controller.hpp"
+#include "platform/private_files.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::pipeline_test;
@@ -17,8 +19,8 @@ namespace {
 CaptureSource text(const char* source) { return std::string(source); }
 
 struct Rig {
-    TempDir dir;
-    ConfigStore store{dir.path};
+    private_files::TempDir dir{"etvr-pipeline-"};
+    ConfigStore store{dir.path()};
     OscQueue osc{kOscQueueSize};
     FakeCameras cameras;
     double now = 100.0;
@@ -67,7 +69,7 @@ struct Rig {
         });
     }
     ConfigPtr saved() const {
-        ConfigStore file(dir.path);
+        ConfigStore file(dir.path());
         file.load();
         return file.get();
     }
@@ -172,6 +174,33 @@ TEST_CASE("connecting starts the cameras of the fields and stores them") {
     CHECK(rig.timer.back() == false);
     rig.connect("d.mp4", "");
     CHECK_FALSE(tracking.any_started());  // the app is ending
+}
+
+TEST_CASE("swapping the eyes' cameras opens none before the other eye has closed it") {
+    Rig rig;
+    rig.cameras.slow_to_close = "a.mp4";
+    rig.start();
+    rig.connect("a.mp4", "b.mp4");
+    REQUIRE(wait_until([&] { return rig.cameras.open_now == 2; }));
+    rig.connect("b.mp4", "a.mp4");
+    CHECK(rig.opens({"a.mp4", "a.mp4", "b.mp4", "b.mp4"}));
+    CHECK(rig.cameras.clashes == 0);
+}
+
+TEST_CASE("a network camera that does not answer never holds up the window") {
+    Rig rig;
+    TrackingController& tracking = rig.start();
+    rig.cameras.open_hangs = true;
+    rig.connect("http://127.0.0.1/", "");
+    REQUIRE(wait_until([&] { return rig.cameras.opened().size() == 1; }));
+    double started = now_s();
+    rig.connect("http://127.0.0.2/", "");
+    CHECK(now_s() - started < 0.5);
+    started = now_s();
+    tracking.stop(5.0);
+    CHECK(now_s() - started < 0.5);
+    rig.cameras.released.set();
+    CHECK(wait_until([&] { return rig.cameras.open_now == 0; }));  // what opened after all is closed
 }
 
 TEST_CASE("in Bigscreen mode the right eye uses the left one's source") {

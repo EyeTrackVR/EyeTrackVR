@@ -1,10 +1,10 @@
 #include "next/smartcal_fit.hpp"
 
 #include <cmath>
-#include <fstream>
 #include <random>
 
 #include "doctest.h"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::smartcal;
@@ -67,11 +67,7 @@ EyeCapture capture_of(Raw raw) {
     return capture;
 }
 
-Json golden() {
-    std::ifstream file(ETVR_FIXTURES "/next/smartcal_fit.json");
-    REQUIRE(file);
-    return Json::parse(file);
-}
+Json golden() { return golden_json("next/smartcal_fit.json"); }
 
 }  // namespace
 

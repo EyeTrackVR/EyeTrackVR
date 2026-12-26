@@ -53,7 +53,7 @@ TEST_CASE("the layer's report is read as it writes it") {
     CHECK(app->exe_name() == "dcs.exe");
     CHECK(app->runtime == "VirtualDesktopXR");
     CHECK(app->graphics == "d3d11");
-    CHECK(app->gaze_source == xr_apps::kGazeEtvr);
+    CHECK(app->gaze_source == "etvr");
     CHECK(app->eye_gaze_enabled);
     CHECK_FALSE(app->supports_reported);
     CHECK(app->qvf);
@@ -84,7 +84,7 @@ TEST_CASE("only live processes count, and stale reports are removed") {
     paths::atomic_write(tmp.path() / "50-1.json", std::string(xr_apps::kMaxFileBytes + 1, ' '));
     const std::map<int, std::string> exes = {{10, "c:/games\\A.EXE"}, {11, "/games/x (deleted)"}, {30, "C:\\Windows\\notepad.exe"}};
     xr_apps::ReadOptions options;
-    options.alive = [&](int pid) { return exes.count(pid) > 0; };
+    options.alive = [&](int pid) { return exes.contains(pid); };
     options.exe_of = [&](int pid) { return exes.at(pid); };
     options.keep_unseen_a_day = false;
     const auto apps = xr_apps::read_apps(tmp.path(), options);
@@ -112,7 +112,7 @@ TEST_CASE("the app in the headset is the one reading gaze") {
     xr_apps::XrApp idle, served, reading;
     idle.pid = 1;
     served.pid = 2;
-    served.gaze_source = xr_apps::kGazeEtvr;
+    served.gaze_source = "etvr";
     reading = served;
     reading.pid = 3;
     reading.last_gaze_unix_ms = 9000;
@@ -130,7 +130,7 @@ TEST_CASE("the app in the headset is the one reading gaze") {
 
 TEST_CASE("the Linux runtime search follows the loader's order") {
     const auto env_of = [](std::map<std::string, std::string> env) {
-        return [env](const char* name) { return env.count(name) ? env.at(name) : std::string(); };
+        return [env](const char* name) { return env.contains(name) ? env.at(name) : std::string(); };
     };
     CHECK(xr_runtime::linux_candidates(env_of({{"HOME", "/home/u"}, {"XDG_CONFIG_DIRS", "/opt/xdg::/etc/xdg"}}), "x86_64") ==
           std::vector<std::string>{

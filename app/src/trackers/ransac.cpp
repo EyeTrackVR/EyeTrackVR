@@ -78,6 +78,35 @@ int count_inliers(std::span<const cv::Point> points, const std::array<double, kT
 
 }  // namespace
 
+void PupilBlur::run(const cv::Mat& image, cv::Mat& to) {
+    constexpr int kReach = 4;
+    constexpr uint32_t kWeights[] = {30, 29, 29, 28, 27};  // from the middle outwards, of 256
+    const int width = image.cols;
+    cv::copyMakeBorder(image, padded_, kReach, kReach, kReach, kReach, cv::BORDER_REFLECT_101 | cv::BORDER_ISOLATED);
+    rows_.resize(static_cast<size_t>(width) * padded_.rows);
+    for (int y = 0; y < padded_.rows; ++y) {
+        const uint8_t* from = padded_.ptr(y);
+        uint16_t* sum = rows_.data() + static_cast<size_t>(width) * y;
+        for (int x = 0; x < width; ++x) {
+            sum[x] = static_cast<uint16_t>(kWeights[4] * (from[x] + from[x + 8]) + kWeights[3] * (from[x + 1] + from[x + 7]) +
+                                           kWeights[2] * (from[x + 2] + from[x + 6]) + kWeights[1] * (from[x + 3] + from[x + 5]) +
+                                           kWeights[0] * from[x + 4]);
+        }
+    }
+    to.create(image.size(), CV_8U);
+    for (int y = 0; y < image.rows; ++y) {
+        std::array<const uint16_t*, 2 * kReach + 1> r;
+        for (int i = 0; i < 2 * kReach + 1; ++i) r[i] = rows_.data() + static_cast<size_t>(width) * (y + i);
+        uint8_t* out = to.ptr(y);
+        for (int x = 0; x < width; ++x) {
+            const uint32_t sum = kWeights[4] * (uint32_t{r[0][x]} + r[8][x]) + kWeights[3] * (uint32_t{r[1][x]} + r[7][x]) +
+                                 kWeights[2] * (uint32_t{r[2][x]} + r[6][x]) + kWeights[1] * (uint32_t{r[3][x]} + r[5][x]) +
+                                 kWeights[0] * r[4][x];
+            out[x] = static_cast<uint8_t>((sum + 32768) >> 16);
+        }
+    }
+}
+
 std::optional<RotatedEllipse> fit_rotated_ellipse(const std::array<double, 5>& p) {
     const auto [b, c, d, e, f] = p;  // a is 1
     const double cxy = b * b - 4 * c;
@@ -138,7 +167,7 @@ std::optional<RotatedEllipse> fit_rotated_ellipse_ransac(std::span<const cv::Poi
 RansacTracker::RansacTracker(unsigned seed) : rng_(seed), kernel_(cv::getStructuringElement(cv::MORPH_ELLIPSE, {3, 3})) {}
 
 std::optional<RotatedEllipse> RansacTracker::fit(const cv::Mat& image, int thresh_add, cv::Mat& threshold) {
-    cv::GaussianBlur(image, blurred_, {9, 9}, 10, 0, cv::BORDER_DEFAULT | cv::BORDER_ISOLATED);
+    blur_.run(image, blurred_);
     // The right offset depends on the hardware, IR brightness, camera position and lens
     double darkest = 0;
     cv::minMaxLoc(blurred_, &darkest);

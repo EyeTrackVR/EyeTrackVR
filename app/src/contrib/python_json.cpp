@@ -1,6 +1,7 @@
 #include "contrib/python_json.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 

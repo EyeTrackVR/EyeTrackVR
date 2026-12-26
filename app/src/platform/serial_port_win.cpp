@@ -36,7 +36,7 @@ std::string port_name(HDEVINFO devices, SP_DEVINFO_DATA& device) {
 class WindowsPort final : public Port {
 public:
     WindowsPort(const std::string& device, const PortOptions& options) : device_(device) {
-        const std::string path = device.rfind("\\\\", 0) == 0 ? device : "\\\\.\\" + device;  // COM10 and up need the prefix
+        const std::string path = device.starts_with("\\\\") ? device : "\\\\.\\" + device;  // COM10 and up need the prefix
         handle_ = win::own(CreateFileW(win::wide(path).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr));
         if (!handle_) fail("could not open " + device);
         if (options.buffer_bytes > 0) {
@@ -108,7 +108,7 @@ std::vector<PortInfo> list_ports() {
             for (DWORD i = 0; SetupDiEnumDeviceInfo(devices, i, &device); i++) {
                 PortInfo info;
                 info.device = port_name(devices, device);
-                if (info.device.empty() || info.device.rfind("LPT", 0) == 0) continue;  // printer ports share the class
+                if (info.device.empty() || info.device.starts_with("LPT")) continue;  // printer ports share the class
                 wchar_t id[256] = {};
                 if (SetupDiGetDeviceInstanceIdW(devices, &device, id, static_cast<DWORD>(std::size(id)), nullptr))
                     parse_hardware_id(win::utf8(id), info);

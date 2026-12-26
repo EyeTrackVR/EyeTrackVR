@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <mutex>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "platform/bundle_paths.hpp"
 #include "platform/os.hpp"
@@ -107,7 +109,7 @@ std::optional<std::vector<std::string>> registered_entries(const std::optional<f
     const auto data = paths_file ? read_openvrpaths(*paths_file) : std::nullopt;
     if (!data) return std::nullopt;
     std::vector<std::string> entries = driver_list(*data);
-    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const std::string& entry) { return !is_ours(entry); }), entries.end());
+    std::erase_if(entries, [](const std::string& entry) { return !is_ours(entry); });
     return entries;
 }
 

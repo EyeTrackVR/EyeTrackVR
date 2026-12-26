@@ -5,11 +5,11 @@
 #include "osc/osc.hpp"
 #include "osc/vrcft_app.hpp"
 #include "osc_test_util.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace std::string_literals;
 using osc_test::Sent;
-using osc_test::wait_for;
 
 namespace {
 
@@ -58,7 +58,7 @@ struct ManagerTest {
         manager->update(settings);
     }
     bool sent(int port, const std::string& address, double value) {
-        return wait_for([&] {
+        return wait_until([&] {
             const auto all = network.sent(port);
             return std::find(all.begin(), all.end(), Sent{address, {value}}) != all.end();
         });
@@ -73,7 +73,7 @@ TEST_CASE("eye samples go to VRChat, or to the module in its mode, and commands 
     t.queue.push_latest(eye(0.4));
     t.queue.push_latest(VrcftModuleMessage{"set", "threshold", OscArg(int32_t{0})});
     CHECK(t.sent(kVrchatPort, kEyeX, 0.4));
-    CHECK(wait_for([&] { return t.network.count(kModulePort, "/command/set/threshold/") == 1; }));
+    CHECK(wait_until([&] { return t.network.count(kModulePort, "/command/set/threshold/") == 1; }));
     CHECK(t.network.count(kModulePort, kEyeX) == 0);
 
     t.change({{"gui_use_module", true}});
@@ -99,7 +99,7 @@ TEST_CASE("an endpoint that cannot be used leaves the others working") {
     CHECK(t.sent(kModulePort, "/command/set/x/", 1.0));
     CHECK(log.has("VRChat OSC output disabled: cannot send to no-such-host.invalid:9100 (unknown host)"));
     t.change({{"gui_osc_port", 70000}});
-    CHECK(wait_for([&] { return log.has("not in the range 1-65535"); }));
+    CHECK(wait_until([&] { return log.has("not in the range 1-65535"); }));
 }
 
 TEST_CASE("one failing message does not stop the output") {
@@ -142,7 +142,7 @@ TEST_CASE("the sender restarts when a setting it was built from changes, and onl
     for (const auto& [change, client] : changes) {
         CAPTURE(client);
         t.change(change);
-        CHECK(wait_for([&, expected = client] {
+        CHECK(wait_until([&, expected = client] {
             const auto opened = t.network.opened();
             return std::find(opened.begin(), opened.end(), expected) != opened.end();
         }));
@@ -150,13 +150,13 @@ TEST_CASE("the sender restarts when a setting it was built from changes, and onl
     size_t before = t.network.opened().size();
     for (const Json& change : {Json{{"gui_pyvrcft_native_face", false}}, Json{{"gui_babble_port", 9202}}}) {
         t.change(change);
-        CHECK(wait_for([&] { return t.network.opened().size() >= before + 3; }));
+        CHECK(wait_until([&] { return t.network.opened().size() >= before + 3; }));
         before = t.network.opened().size();
     }
     // Live settings need no restart
     t.change({{"gui_osc_vrcft_v2", false}, {"gui_vrc_native", true}});
     t.queue.push_latest(eye(0.2));
-    CHECK(wait_for([&] { return t.network.count(9200, "/tracking/eye/LeftRightVec") == 1; }));
+    CHECK(wait_until([&] { return t.network.count(9200, "/tracking/eye/LeftRightVec") == 1; }));
     CHECK(t.network.opened().size() == before);
 }
 
@@ -166,7 +166,7 @@ TEST_CASE("foveation gaze goes out next to any mode, and only where it can work"
     t.hooks.foveation_supported = [&] { return supported.load(); };
     t.start();
     t.queue.push_latest(eye(0.5));
-    CHECK(wait_for([&] { return t.network.count(kFoveationTestPort, kFoveationAddress) == 1; }));
+    CHECK(wait_until([&] { return t.network.count(kFoveationTestPort, kFoveationAddress) == 1; }));
     CHECK(t.sent(kVrchatPort, kEyeX, 0.5));
     supported = false;
     t.change({{"gui_use_module", true}});  // any restart
@@ -206,12 +206,12 @@ TEST_CASE("the receiver follows its settings and an edited address") {
     CHECK(manager.receiver_port() == fixed);
     auto vrchat = open_osc_client(net::kLoopback, fixed);
     vrchat->send_message("/before/start", {true});
-    CHECK(wait_for([&] { return pressed == 1; }));
+    CHECK(wait_until([&] { return pressed == 1; }));
 
     t.change({{"gui_osc_recenter_address", "/avatar/parameters/mine"}});
     vrchat->send_message("/before/start", {true});
     vrchat->send_message("/avatar/parameters/mine", {true});
-    CHECK(wait_for([&] { return pressed == 2; }));
+    CHECK(wait_until([&] { return pressed == 2; }));
 
     // Any free port instead: the old one is released, and VRChat is told of a new address through a restart
     t.change({{"gui_osc_oscquery", true}});
@@ -221,7 +221,7 @@ TEST_CASE("the receiver follows its settings and an edited address") {
     t.change({{"gui_osc_recenter_address", "/avatar/parameters/other"}});
     REQUIRE(manager.receiver_port());
     open_osc_client(net::kLoopback, *manager.receiver_port())->send_message("/avatar/parameters/other", {true});
-    CHECK(wait_for([&] { return pressed == 3; }));
+    CHECK(wait_until([&] { return pressed == 3; }));
 
     t.change({{"gui_ROSC", false}});
     CHECK_FALSE(manager.receiver_port());
@@ -256,7 +256,7 @@ TEST_CASE("the auto address starts from the Steam logs and follows the PC") {
     CHECK(manager.target_address() == "192.0.2.1");
     CHECK(lookup.used_mdns == std::vector<bool>{false});
     manager.start();
-    CHECK(wait_for([&] { return rounds() > 5 && t.network.opened().size() == 2; }));
+    CHECK(wait_until([&] { return rounds() > 5 && t.network.opened().size() == 2; }));
     CHECK(t.network.opened()[0] == "192.0.2.1:9100");
     {
         std::lock_guard lock(lookup.mutex);
@@ -264,14 +264,14 @@ TEST_CASE("the auto address starts from the Steam logs and follows the PC") {
         lookup.fail = true;
     }
     const size_t failing_from = rounds();
-    CHECK(wait_for([&] { return rounds() > failing_from + 2; }));
+    CHECK(wait_until([&] { return rounds() > failing_from + 2; }));
     CHECK(t.network.opened().size() == 2);  // the same PC, or a failed lookup: no restart
     {
         std::lock_guard lock(lookup.mutex);
         lookup.fail = false;
         lookup.address = "192.0.2.2";
     }
-    CHECK(wait_for([&] { return t.network.opened().size() == 4; }));
+    CHECK(wait_until([&] { return t.network.opened().size() == 4; }));
     CHECK(t.network.opened()[2] == "192.0.2.2:9100");
     t.change({{"gui_osc_address", " 192.0.2.3 "}});
     CHECK(manager.target_address() == "192.0.2.3");
@@ -330,7 +330,7 @@ TEST_CASE("the built-in VRCFT output sends to VRChat and hears about avatar chan
     // Until the first sample nothing is sent for the eyes: keep looking down and right
     std::map<std::string, OscArgs> received;
     const std::string gaze = "/tracking/eye/LeftRightPitchYaw", lids = "/tracking/eye/EyesClosedAmount";
-    CHECK(wait_for([&] {
+    CHECK(wait_until([&] {
         EyeInfo info;
         info.x = 0.25;
         info.y = -0.5;
@@ -347,13 +347,13 @@ TEST_CASE("the built-in VRCFT output sends to VRChat and hears about avatar chan
     CHECK(t.network.sent(port).empty());  // no classic parameters next to it
 
     open_osc_client(net::kLoopback, *manager.receiver_port())->send_message("/avatar/change", {"avtr_test"s});
-    CHECK(wait_for([&] {
+    CHECK(wait_until([&] {
         std::lock_guard lock(mutex);
         return std::find(avatars.begin(), avatars.end(), "avtr_test") != avatars.end();
     }));
     const int babble_port = osc_test::free_udp_port();
     t.change({{"gui_babble", true}, {"gui_babble_port", babble_port}});
-    CHECK(wait_for([&] { return manager.babble_state() == BabbleState::Waiting; }));
+    CHECK(wait_until([&] { return manager.babble_state() == BabbleState::Waiting; }));
 
     // VRCFaceTracking's output instead: everything goes to the module
     t.change(vrcft_app::output_settings());
@@ -372,7 +372,7 @@ TEST_CASE("the built-in VRCFT output is not started without a usable address") {
         s.gui_osc_port = 99999;
     });
     t.start();
-    CHECK(wait_for([&] { return log.has("pyVRCFT sender not started: VRChat OSC endpoint is invalid"); }));
+    CHECK(wait_until([&] { return log.has("pyVRCFT sender not started: VRChat OSC endpoint is invalid"); }));
     t.queue.push_latest(eye(0.4));
     t.queue.push_latest(VrcftModuleMessage{"set", "x", OscArg(1.0)});
     CHECK(t.sent(kModulePort, "/command/set/x/", 1.0));

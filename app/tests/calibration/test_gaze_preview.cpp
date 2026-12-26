@@ -7,6 +7,7 @@
 #include "overlay_golden.hpp"
 #include "run_env.hpp"
 #include "scripted_overlay.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::test;

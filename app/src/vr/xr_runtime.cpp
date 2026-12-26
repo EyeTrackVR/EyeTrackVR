@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <nlohmann/json.hpp>
+
 #include "platform/os.hpp"
 #include "platform/registry.hpp"
 #include "vr/json_text.hpp"

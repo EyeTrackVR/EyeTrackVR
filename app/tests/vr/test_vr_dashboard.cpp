@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
 #include "doctest.h"
@@ -73,7 +74,7 @@ TEST_CASE("the panel's buttons follow the foveated rendering state") {
     CHECK(std::count_if(on.begin(), on.end(), [](const Button& b) { return b.name == "dfr_mode"; }) == 3);
 
     state.dfr_available = false;
-    for (const Button& button : layout(state)) CHECK(button.enabled == (button.name.rfind("dfr_", 0) != 0));
+    for (const Button& button : layout(state)) CHECK(button.enabled == !button.name.starts_with("dfr_"));
     state.dfr_supported = false;
     CHECK(names(layout(state)) == std::vector<std::string>{"recalibrate", "recenter", "gaze_marker"});
 }
@@ -219,7 +220,7 @@ TEST_CASE("the panel redraws only on a change and reports clicks") {
         CHECK(overlays.mouse_scale == std::pair(float(kWidth), float(kHeight)));
         CHECK(overlays.images_of(FakeOverlays::kThumbnail) == 1);
         dashboard.set_state(state);
-        overlays.clicks = {click(state, "recalibrate"), {5, kHeight - 5}, click(state, "dfr_mode", "maximum"), click(state, "dfr_enabled")};
+        overlays.clicks = {click(state, "recalibrate"), {5.0f, kHeight - 5.0f}, click(state, "dfr_mode", "maximum"), click(state, "dfr_enabled")};
         dashboard.poll();
         const std::vector<Json> expected = {{{"type", "action"}, {"name", "recalibrate"}},
                                             {{"type", "action"}, {"name", "dfr_mode"}, {"key", kGame}, {"value", "maximum"}},

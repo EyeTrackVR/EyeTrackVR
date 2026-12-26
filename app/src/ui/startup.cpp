@@ -98,31 +98,27 @@ void show_already_running() {
 }
 
 void load_settings(ConfigStore& config, bool cleared) {
-    try {
-        if (cleared) {
-            // Blank settings, even if the old copy could not delete a file
-            logger.info("Settings were cleared: starting on defaults with the setup wizard");
-            config.save(false);
-            return;
-        }
-        config.load();
-        // A request of the last session, saved while it was under way
-        config.edit([](Config& c) { c.settings.gui_recenter_eyes = false; }, true);
-        psvr2::fix_saved_source(config);
-    } catch (const std::exception& e) {
-        logger.error("Could not save the settings: {}", e.what());
+    if (cleared) {
+        // Blank settings, even if the old copy could not delete a file
+        logger.info("Settings were cleared: starting on defaults with the setup wizard");
+        config.save(false);
+        return;
     }
+    config.load();
+    // A request of the last session, saved while it was under way
+    config.edit([](Config& c) { c.settings.gui_recenter_eyes = false; }, true);
+    psvr2::fix_saved_source(config);
 }
 
-[[noreturn]] void end_process(App& app) {
-    std::thread([] {
+[[noreturn]] void end_process(App& app, int code) {
+    std::thread([code] {
         sleep_s(kShutdownLimitS);
-        std::_Exit(0);
+        std::_Exit(code);
     }).detach();
     app.shutdown();
     ui_thread::close();
     log::shutdown();
-    std::_Exit(0);
+    std::_Exit(code);
 }
 
 }  // namespace
@@ -163,8 +159,9 @@ int run_app(const std::vector<std::string>& args) {
     options.window.placement_file = paths::user_data("window.json");
     options.window.hidden = start_hidden(background, settings);
     App& app = *new App(config, std::move(options));
-    if (!app.run()) logger.error("Could not open a window");
-    end_process(app);
+    const bool opened = app.run();
+    if (!opened) logger.error("Could not open a window");
+    end_process(app, opened ? 0 : 1);
 }
 
 }  // namespace etvr

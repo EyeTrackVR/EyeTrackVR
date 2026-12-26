@@ -2,8 +2,11 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace etvr::shell {
+
+bool is_web_address(std::string_view url);  // http or https
 
 // Opens an http or https address in the default browser. False when refused or when no browser starts. Doesn't wait
 bool open_url(const std::string& url);

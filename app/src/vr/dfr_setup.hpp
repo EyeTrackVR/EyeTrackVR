@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,13 @@ struct Deps {
 // at worst. tool_dir: DfrController::tool_dir(). progress runs on this thread when a step starts. Returns the folder set up,
 // "" when SteamVR isn't installed and PimaxMagic4All was left out. Throws SetupError
 paths::fs::path run(const paths::fs::path& tool_dir, const std::function<void(Step)>& progress = {}, const Deps& deps = {});
+
+using Run = std::function<paths::fs::path(const paths::fs::path& tool_dir, const std::function<void(Step)>& progress)>;
+// Runs it on a thread nobody waits for: it takes minutes at worst and can't be stopped, and the app's exit must go on to turn
+// foveated rendering off in a running game. The answers come on the UI thread, while owner lives. thread and task: for the log
+void run_detached(const char* thread, const char* task, const Run& run, const paths::fs::path& tool_dir, const std::weak_ptr<int>& owner,
+                  const std::function<void(Step)>& progress, const std::function<void(const paths::fs::path& tool_dir)>& done,
+                  const std::function<void(Failure)>& failed);
 
 // After run(), on the UI thread: makes the controller use that folder. The UI then offers quad_views::apply_settings() when
 // quad_views::installed()

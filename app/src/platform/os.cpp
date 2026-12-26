@@ -34,7 +34,7 @@ bool lists_dsp_service(std::string_view proc_net_unix) {
         const size_t end = std::min(proc_net_unix.find('\n', start), proc_net_unix.size());
         std::string_view line = proc_net_unix.substr(start, end - start);
         line = line.substr(0, line.find_last_not_of(" \t\r\v\f") + 1);
-        if (line.size() >= kName.size() && line.substr(line.size() - kName.size()) == kName) return true;
+        if (line.ends_with(kName)) return true;
         start = end + 1;
     }
     return false;

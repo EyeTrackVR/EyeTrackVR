@@ -1,3 +1,5 @@
+#include <nlohmann/json.hpp>
+
 #include "calibration/next_refine_overlay.hpp"
 
 #include "core/calibration_state.hpp"
@@ -24,7 +26,7 @@ struct Bench : RunEnv {
     ~Bench() { tts::set_speech_hook({}); }
     size_t count(const std::string& start) const {
         size_t found = 0;
-        for (const std::string& line : headset.commands) found += line.rfind(start, 0) == 0;
+        for (const std::string& line : headset.commands) found += line.starts_with(start);
         return found;
     }
 };
@@ -99,6 +101,12 @@ TEST_CASE("the lines of a prompt are spoken as sentences") {
 
 TEST_CASE("a run stores what it learned about the relaxed and the closed face") {
     Bench bench;
+    bool writable = true;
+    SUBCASE("saved, and announced") {}
+    SUBCASE("in use but not announced when the settings can't be written") {
+        writable = false;
+        bench.block_settings_file();
+    }
     NextRefinement refinement("m.onnx", 8);
     bool closed = false;
     // The model runs while the user follows: a pass whenever the overlay is heard or told something
@@ -112,7 +120,7 @@ TEST_CASE("a run stores what it learned about the relaxed and the closed face") 
     const auto launch = tools.launch;
     int runs = 0;
     bench.headset.on_command = [&](const std::string& line) {
-        if (line.rfind("50 Close", 0) == 0) closed = true;
+        if (line.starts_with("50 Close")) closed = true;
     };
     tools.keep_going = [&] {
         for (int i = 0; i < 5; ++i) pass(bench.headset.now);
@@ -124,12 +132,12 @@ TEST_CASE("a run stores what it learned about the relaxed and the closed face") 
     };
     next_expression_refine_overlay(bench.config, refinement, true, tools);
 
-    CHECK(runs == 2);
+    CHECK(runs == (writable ? 2 : 1));
     CHECK(bench.headset.launches[0] == std::vector<std::string>{"interactive"});
-    CHECK(bench.headset.commands.back() == "50 " + tr("refine.applied"));
+    CHECK(bench.headset.commands.back() == (writable ? "50 " + tr("refine.applied") : "200"));
     CHECK(bench.notices().empty());
     REQUIRE(bench.config.get()->settings.next_refine_expression);
-    const auto stored = refinement::ExpressionRefinement::from_json(*bench.config.get()->settings.next_refine_expression);
+    const auto stored = refinement::ExpressionRefinement::from_json(**bench.config.get()->settings.next_refine_expression);
     REQUIRE(stored.left);
     REQUIRE(stored.left->surface);
     CHECK(stored.left->surface->open_at({0.0, 0.0}) == doctest::Approx(0.62).epsilon(0.02));
@@ -144,7 +152,7 @@ TEST_CASE("a run stores what it learned about the relaxed and the closed face") 
 
 TEST_CASE("without usable frames the previous refinement stays and the user is told") {
     Bench bench;
-    const Json before{{"kept", true}};
+    const JsonObject before(Json{{"kept", true}});
     bench.config.edit([&](Config& c) { c.settings.next_refine_expression = before; });
     NextRefinement refinement("m.onnx", 8);
 
@@ -155,7 +163,7 @@ TEST_CASE("without usable frames the previous refinement stays and the user is t
     }
     SUBCASE("stopped") {
         bench.headset.on_command = [&](const std::string& line) {
-            if (line.rfind("111 ", 0) == 0) calibration_state::request_overlay_stop();
+            if (line.starts_with("111 ")) calibration_state::request_overlay_stop();
         };
         next_expression_refine_overlay(bench.config, refinement, true, bench.headset.tools());
         CHECK(bench.headset.commands.back() == "200");
@@ -165,7 +173,7 @@ TEST_CASE("without usable frames the previous refinement stays and the user is t
     SUBCASE("the overlay is not installed") {
         bench.headset.missing = true;
         next_expression_refine_overlay(bench.config, refinement, true, bench.headset.tools());
-        CHECK(bench.notices() == std::vector<std::string>{"status.overlay_missing"});
+        CHECK(bench.notices() == std::vector<std::string>{kOverlayMissing});
     }
     CHECK(bench.config.get()->settings.next_refine_expression == before);
     CHECK_FALSE(std::filesystem::exists(bench.config.file()));

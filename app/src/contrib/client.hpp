@@ -23,6 +23,7 @@ namespace etvr::contrib {
 
 inline constexpr const char* kService = "https://etvr-dataset-sync-staging.beauldb.workers.dev";
 inline constexpr int kProtocol = 3;
+inline constexpr const char* kLogsFolder = "logs-";  // how names of folders for a report's logs begin, in directory()
 inline constexpr int64_t kMaxPayload = 256ll * 1024 * 1024;  // bytes, before and after encryption
 // The age recipients this release vouches for; empty for a service it doesn't know. The service never chooses the key
 std::vector<std::string> pinned_recipients(std::string_view service);
@@ -122,7 +123,8 @@ public:
     const std::string& service() const { return service_; }
     const paths::fs::path& directory() const { return directory_; }
 
-    // Keeps other operations, of other app instances too, out until it is destroyed. Never waits: throws Error when one runs
+    // Keeps other operations, of other app instances too, out until it is destroyed. Never waits: throws Error when one runs.
+    // Also deletes what an operation that a crash ended has left unencrypted
     [[nodiscard]] std::unique_ptr<FileLock> exclusive();
 
     ServiceConfig config(const Event* cancel = nullptr);

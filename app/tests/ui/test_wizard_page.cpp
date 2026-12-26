@@ -1,13 +1,13 @@
 #include <atomic>
 #include <chrono>
-#include <filesystem>
 #include <opencv2/core.hpp>
-#include <random>
 #include <thread>
 
 #include "core/ui_thread.hpp"
 #include "doctest.h"
+#include "platform/private_files.hpp"
 #include "ui/dialogs.hpp"
+#include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 #include "ui/wizard_page.hpp"
 #include "vr/dfr.hpp"
@@ -17,17 +17,8 @@ using test::Shot;
 
 namespace {
 
-constexpr cui_id kCheckbox = 0xC0EC0001u;  // CUI mixes it into a checkbox's id
 constexpr const char* kLeft = "http://ETVR-Left.local/";
 constexpr const char* kRight = "http://ETVR-Right.local/";
-
-struct FakeNavigator final : Navigator {
-    std::string page = "wizard";
-    void show(std::string_view id) override { page = id; }
-    void back() override {}
-    const std::string& current() const override { return page; }
-    void quit() override {}
-};
 
 struct NoCapture final : cv::VideoCapture {
     bool open(const cv::String&, int) override { return false; }
@@ -39,10 +30,10 @@ struct NoCapture final : cv::VideoCapture {
 
 // The page over the real engine, with searches that find what the test says and cameras that never open
 struct Wizard {
-    std::filesystem::path folder = std::filesystem::temp_directory_path() / ("etvr-wizard-" + std::to_string(std::random_device{}()));
-    ConfigStore config{folder};
+    private_files::TempDir folder{"etvr-wizard-"};
+    ConfigStore config{folder.path()};
     OscQueue queue{16};
-    FakeNavigator navigator;
+    test::FakeNavigator navigator;
     std::vector<std::string> network;
     std::vector<std::pair<std::string, std::string>> serial;
     std::vector<UvcCamera> webcams;
@@ -62,7 +53,6 @@ struct Wizard {
     };
 
     explicit Wizard(const test::ShotOptions& look = {}) : shot(look) {
-        std::filesystem::create_directories(folder);
         go_on.set();
     }
     ~Wizard() {
@@ -73,8 +63,6 @@ struct Wizard {
         tracking.reset();
         ui_thread::drain();
         dialogs::clear();
-        std::error_code ec;
-        std::filesystem::remove_all(folder, ec);
         i18n::init("en");
     }
 
@@ -92,7 +80,8 @@ struct Wizard {
         deps.steam_frame = false;
         deps.psvr2_supported = psvr2;
         deps.eye.camera.new_capture = [] { return std::make_unique<NoCapture>(); };
-        deps.eye.camera.open_mjpeg = [](const std::string&) { return OpenedMjpeg{}; };
+        deps.eye.camera.http_answers = [](const std::string&, const Event&) { return false; };
+        deps.eye.camera.open_mjpeg = [](const std::string&, const Event&) { return OpenedMjpeg{}; };
         deps.eye.camera.open_port = [](const std::string&, const serial::PortOptions&) { return std::unique_ptr<serial::Port>{}; };
         tracking = std::make_unique<TrackingController>(config, queue, std::move(deps));
         dfr = std::make_unique<DfrController>(config);
@@ -147,7 +136,7 @@ struct Wizard {
         shot.move(1, 1);
         shot.frames(draw, 4);
     }
-    void tick(const char* id) { click(at(id, {4}, nullptr, kCheckbox)); }
+    void tick(const char* id) { click(at(id, {4}, nullptr, test::kCheckboxId)); }
     void next() { click(at("###next")); }
     void back() { click(at("###back")); }
     void pick_headset(int index) { click(at("card", {1, index})); }
@@ -433,7 +422,7 @@ TEST_CASE("wizard: foveated rendering tools and the automatic switch") {
     SUBCASE("a failed install can be tried again") {
         w.failure = dfr_setup::Failure::SystemFilesFailed;
         w.click(install());
-        REQUIRE(w.wait([&] { return w.installs == 1; }));
+        REQUIRE(w.wait([&] { return w.installs == 1 && !w.installing; }));
         w.failure.reset();
         CHECK(w.wait([&] {
             if (w.installs == 1) w.click(install());
@@ -493,7 +482,7 @@ TEST_CASE("wizard: without SteamVR only Quad-Views-Foveated is offered") {
     }));
     w.shot.frames(w.draw, 20);
     CHECK(w.at("###install", {4}).w == 0);
-    CHECK(w.at("###auto", {4}, nullptr, kCheckbox).w == 0);
+    CHECK(w.at("###auto", {4}, nullptr, test::kCheckboxId).w == 0);
     w.next();
     CHECK(!w.settings().gui_dfr_auto_enable);
 }

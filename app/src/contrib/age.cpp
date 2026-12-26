@@ -42,7 +42,7 @@ constexpr std::string_view kBech32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 std::optional<Key> parse_recipient(std::string_view text) {
     constexpr std::string_view kPrefix = "age1";
     constexpr size_t kDataGroups = 52, kChecksumGroups = 6;  // 256 bits in groups of 5
-    if (text.size() != kPrefix.size() + kDataGroups + kChecksumGroups || text.substr(0, kPrefix.size()) != kPrefix) return std::nullopt;
+    if (text.size() != kPrefix.size() + kDataGroups + kChecksumGroups || !text.starts_with(kPrefix)) return std::nullopt;
     uint32_t checksum = 1;
     const auto add = [&checksum](uint32_t value) {
         constexpr uint32_t kGenerator[] = {0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3};

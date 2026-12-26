@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <locale>
-#include <sstream>
 #include <utility>
 
 #include "core/calibration_state.hpp"
@@ -19,28 +17,8 @@ namespace {
 const log::Logger logger("osc_calibrate_filter");
 
 constexpr double kRecenterDelayS = 0.2;  // the eyes settle
-constexpr double kDefaultMinCutoff = 0.0004;
-constexpr double kDefaultBeta = 0.9;
 
 void play_completed() { play_sound(paths::resource("assets/audio/completed.wav")); }
-
-// Whatever locale the process runs in
-std::optional<double> parse_number(const std::string& text) {
-    std::istringstream in(text);
-    in.imbue(std::locale::classic());
-    double value = 0;
-    if (!(in >> value)) return std::nullopt;
-    in >> std::ws;
-    if (!in.eof()) return std::nullopt;
-    return value;
-}
-
-OneEuroFilter output_filter(double t) {
-    OneEuroOptions options;
-    options.min_cutoff = kDefaultMinCutoff;
-    options.beta = kDefaultBeta;
-    return OneEuroFilter({1.0, 1.0}, options, t);
-}
 
 }  // namespace
 
@@ -51,7 +29,7 @@ ClassicCalibration::ClassicCalibration(EyeId eye, ConfigStore& store, std::funct
       center_overlay_(std::move(center_overlay)),
       pair_(pair),
       clock_(std::move(clock)),
-      filter_(output_filter(clock_())) {}
+      filter_({1.0, 1.0}, {.min_cutoff = 0.0004, .beta = 0.9}, clock_()) {}
 
 void ClassicCalibration::warn_once(const char* problem) {
     if (std::exchange(warn_uncalibrated_, false)) logger.error("Eye {}: {}", static_cast<int>(eye_), problem);
@@ -108,8 +86,7 @@ cv::Point2d ClassicCalibration::finish_run(cv::Point2d pupil) {
         logger.warning("Eye {}: calibration stopped without collecting samples. Ellipse calibration preserved, offset updated.",
                        static_cast<int>(eye_));
     }
-    store_.save();
-    if (axes) play_completed();
+    if (store_.save() && axes) play_completed();
     return center;
 }
 
@@ -140,8 +117,7 @@ std::optional<cv::Point2d> ClassicCalibration::recenter(const Config& config, cv
     }
     if (state::recenter_try_finish(store_, eye_, config.eye_display_id == EyeId::Both, waited)) {
         recenter_armed_at_.reset();
-        store_.save();
-        play_completed();
+        if (store_.save()) play_completed();
     }
     return center;
 }
@@ -150,8 +126,8 @@ void ClassicCalibration::apply_filter_settings(const Settings& settings) {
     if (settings.gui_min_cutoff == filter_cutoff_text_ && settings.gui_speed_coefficient == filter_beta_text_) return;
     filter_cutoff_text_ = settings.gui_min_cutoff;
     filter_beta_text_ = settings.gui_speed_coefficient;
-    const auto cutoff = parse_number(filter_cutoff_text_);
-    const auto beta = parse_number(filter_beta_text_);
+    const auto cutoff = filter_setting(filter_cutoff_text_);
+    const auto beta = filter_setting(filter_beta_text_);
     // While a number is being typed the last ones stay
     if (cutoff && beta) filter_.set_params(*cutoff, *beta);
 }

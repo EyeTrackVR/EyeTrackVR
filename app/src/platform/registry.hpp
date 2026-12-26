@@ -63,7 +63,7 @@ public:
     void set_string(const std::string& key, const std::string& name, const std::string& value) override { set(key, name, value); }
     void remove(const std::string& key, const std::string& name) override {
         auto& all = keys[{Root::CurrentUser, key}];
-        all.erase(std::remove_if(all.begin(), all.end(), [&](const auto& v) { return v.first == name; }), all.end());
+        std::erase_if(all, [&](const auto& v) { return v.first == name; });
     }
 
 private:

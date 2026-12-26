@@ -1,6 +1,8 @@
 // The OpenXR layer and the SteamVR driver: what is written where, and what is left alone
 #include <chrono>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "doctest.h"
 #include "platform/bundle_paths.hpp"

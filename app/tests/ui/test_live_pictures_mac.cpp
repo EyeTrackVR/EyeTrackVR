@@ -1,6 +1,5 @@
 // macOS: the window shows live pictures from behind the frame (ui/cui_sw_window.h). Frame and pictures together must look like
 // the same frame drawn as a whole
-#ifdef __APPLE__
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
@@ -161,4 +160,3 @@ TEST_CASE("live pictures behind the frame look as if they were drawn in it") {
     CHECK(window.pictures() == 0);
     CHECK(window.error() == 0);
 }
-#endif

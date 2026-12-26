@@ -36,8 +36,7 @@ struct WizardFoveationDeps {
     std::function<bool()> supported = foveation_support::supported;
     bool installable = os::kIsWindows;
     std::function<FoveationFacts(const paths::fs::path& tool_dir)> look = FoveationFacts::look;
-    std::function<paths::fs::path(const paths::fs::path& tool_dir, const std::function<void(dfr_setup::Step)>& progress)> install =
-        [](const paths::fs::path& tool_dir, const std::function<void(dfr_setup::Step)>& progress) { return dfr_setup::run(tool_dir, progress); };
+    dfr_setup::Run install = [](const auto& tool_dir, const auto& progress) { return dfr_setup::run(tool_dir, progress); };
 };
 
 class WizardFoveation {

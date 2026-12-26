@@ -87,7 +87,8 @@ for file in "$CONTENTS/MacOS/EyeTrackVR" "$CONTENTS"/Frameworks/*.dylib; do
     [ "$(printf '%s\n%s\n' "$MIN" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -1)" = "$MACOSX_DEPLOYMENT_TARGET" ] ||
         fail "$file needs macOS $MIN"
 done
-! grep -rlF --binary-files=text -e "$REPO" -e "$HOME/" "$APP" || fail "paths of this machine in the app"
+# The models are the repository's own files, and most of the app
+! LC_ALL=C grep -rlF --binary-files=text --exclude='*.onnx' -e "$REPO" -e "$HOME/" "$APP" || fail "paths of this machine in the app"
 # A helper call without its arguments: loads everything, does nothing and ends with 1. dyld's errors end with a signal
 RC=0
 (cd / && env -i HOME="$STAGE" "$CONTENTS/MacOS/EyeTrackVR" --contribution-verification) || RC=$?

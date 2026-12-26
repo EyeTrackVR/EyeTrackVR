@@ -2,10 +2,7 @@
 
 #include <fmt/format.h>
 
-#include <algorithm>
-#include <iterator>
 #include <system_error>
-#include <tuple>
 #include <utility>
 
 #include "contrib/operation.hpp"
@@ -143,7 +140,7 @@ struct ReportSession::Impl {
     // Worker thread
     std::string prepare(const Contents& report, const ProgressCallback& progress) {
         discard_unsent();
-        const private_files::TempDir folder("logs-", client->directory());
+        const private_files::TempDir folder(kLogsFolder, client->directory());
         std::vector<fs::path> tails;
         for (const fs::path& log : report.logs) {
             tails.push_back(folder.path() / fmt::format("log-{}.txt", tails.size() + 1));
@@ -226,7 +223,7 @@ void ReportSession::show() {
 bool ReportSession::can_send() const {
     const auto& config = impl_->config;
     const std::string text = impl_->description();
-    return !impl_->state.busy && !impl_->state.sent && config && config->enabled && config->terms.count(Kind::Issue) && impl_->consented() &&
+    return !impl_->state.busy && !impl_->state.sent && config && config->enabled && config->terms.contains(Kind::Issue) && impl_->consented() &&
            !text.empty() && unicode::length(text) <= static_cast<size_t>(kMaxDescription);
 }
 

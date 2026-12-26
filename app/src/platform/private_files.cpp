@@ -3,7 +3,6 @@
 #include <random>
 #include <system_error>
 
-#include "core/clock.hpp"
 #include "core/paths.hpp"
 #include "platform/private_files_detail.hpp"
 
@@ -31,16 +30,13 @@ void write_private_file(const fs::path& path, std::string_view data) {
     fs::path temporary = path;
     temporary += paths::from_utf8("." + random_name() + ".tmp");
     detail::create_private_file(temporary, data);
-    std::error_code ec;
-    // Windows refuses the replace while a reader holds the target open; that clears within milliseconds
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        if (attempt) sleep_s(0.02);
-        fs::rename(temporary, path, ec);
-        if (!ec) return;
+    try {
+        paths::replace(temporary, path);
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove(temporary, ignored);
+        throw;
     }
-    std::error_code ignored;
-    fs::remove(temporary, ignored);
-    throw fs::filesystem_error("cannot replace", path, ec);
 }
 
 TempDir::TempDir(std::string_view prefix, const fs::path& parent) {

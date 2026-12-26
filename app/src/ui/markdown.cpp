@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <optional>
 #include <regex>
-#include <vector>
+
+#include "core/ascii.hpp"
+#include "platform/shell.hpp"
 
 namespace etvr::markdown {
 
@@ -13,20 +15,10 @@ namespace {
 
 constexpr auto npos = std::string_view::npos;
 
-bool is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
 // Bytes over 127 belong to letters of other scripts
-bool is_word(char c) { return is_alpha(c) || is_digit(c) || c == '_' || static_cast<unsigned char>(c) > 127; }
+bool is_word(char c) { return ascii::is_alnum(c) || c == '_' || static_cast<unsigned char>(c) > 127; }
 bool is_space(char c) { return c == ' ' || c == '\t'; }
-bool is_punctuation(char c) { return c > ' ' && c < 127 && !is_alpha(c) && !is_digit(c); }
-
-bool is_web(std::string_view url) {
-    const auto starts = [&](std::string_view scheme) {
-        return url.size() > scheme.size() && std::equal(scheme.begin(), scheme.end(), url.begin(),
-                                                        [](char a, char b) { return a == (b >= 'A' && b <= 'Z' ? b + 32 : b); });
-    };
-    return starts("http://") || starts("https://");
-}
+bool is_punctuation(char c) { return c > ' ' && c < 127 && !ascii::is_alnum(c); }
 
 std::string_view trim(std::string_view s) {
     while (!s.empty() && is_space(s.front())) s.remove_prefix(1);
@@ -122,11 +114,11 @@ std::string inline_text(std::string_view text, bool in_link = false) {
             i += length;
             continue;
         }
-        const bool image = rest.substr(0, 2) == "![";
+        const bool image = rest.starts_with("![");
         if (c == '[' || image) {
             if (const auto target = read_link(text, i + image)) {
                 const std::string label = image ? std::string(target->label) : inline_text(target->label, true);
-                if (!target->label.empty()) out += is_web(target->url) && !in_link ? "[" + label + "](" + std::string(target->url) + ")" : label;
+                if (!target->label.empty()) out += shell::is_web_address(target->url) && !in_link ? "[" + label + "](" + std::string(target->url) + ")" : label;
                 i = target->end;
                 continue;
             }
@@ -134,22 +126,22 @@ std::string inline_text(std::string_view text, bool in_link = false) {
         if (c == '<') {
             const size_t close = rest.find('>');
             const std::string_view inside = close == npos ? std::string_view() : rest.substr(1, close - 1);
-            if (is_web(inside) && inside.find(' ') == npos) {
+            if (shell::is_web_address(inside) && inside.find(' ') == npos) {
                 out += link(inside, in_link);
                 i += close + 1;
                 continue;
             }
             const size_t name = !inside.empty() && inside[0] == '/' ? 1 : 0;
-            if (inside.size() > name && is_alpha(inside[name]) && inside.find('<') == npos) {
+            if (inside.size() > name && ascii::is_alpha(inside[name]) && inside.find('<') == npos) {
                 const std::string_view tag = trim(inside.substr(0, inside.size() - (inside.back() == '/')));
                 if (tag == "br") out += "<br>";
                 i += close + 1;
                 continue;
             }
         }
-        if (c == 'h' && is_web(rest)) {
+        if (c == 'h' && shell::is_web_address(rest)) {
             const std::string_view url = bare_url(rest.substr(0, rest.find_first_of(" \t<>\"`")));
-            if (is_web(url)) {
+            if (shell::is_web_address(url)) {
                 out += link(url, in_link);
                 i += url.size();
                 continue;
@@ -157,7 +149,7 @@ std::string inline_text(std::string_view text, bool in_link = false) {
         }
         if (c == '@' && (i == 0 || (!is_word(text[i - 1]) && std::string_view("@/.").find(text[i - 1]) == npos))) {
             size_t end = 1;
-            while (end < rest.size() && (is_alpha(rest[end]) || is_digit(rest[end]) || rest[end] == '-')) end++;
+            while (end < rest.size() && (ascii::is_alnum(rest[end]) || rest[end] == '-')) end++;
             const bool stands_alone = end == rest.size() || (!is_word(rest[end]) && rest[end] != '@' && rest[end] != '/');
             if (end > 1 && end <= 40 && rest[1] != '-' && rest[end - 1] != '-' && stands_alone) {
                 const std::string user(rest.substr(1, end - 1));
@@ -211,7 +203,7 @@ size_t list_marker(std::string_view line) {
     if (!line.empty() && std::string_view("-*+").find(line[0]) != npos) {
         end = 1;
     } else {
-        while (end < line.size() && end < 9 && is_digit(line[end])) end++;
+        while (end < line.size() && end < 9 && ascii::is_digit(line[end])) end++;
         if (end == 0 || end >= line.size() || (line[end] != '.' && line[end] != ')')) return 0;
         end++;
     }
@@ -226,7 +218,7 @@ bool is_heading(std::string_view line) {
 }
 
 std::string quote_text(std::string_view text) {
-    if (text.size() > 3 && text.substr(0, 2) == "[!" && text.back() == ']') {
+    if (text.size() > 3 && text.starts_with("[!") && text.back() == ']') {
         for (const char* name : {"Note", "Tip", "Important", "Warning", "Caution"}) {
             const std::string_view word(name), alert = text.substr(2, text.size() - 3);
             if (alert.size() == word.size() && std::equal(word.begin(), word.end(), alert.begin(), [](char a, char b) {
@@ -238,7 +230,7 @@ std::string quote_text(std::string_view text) {
     return inline_text(text);
 }
 
-bool visible(std::string_view text) { return trim(text).size() > 0; }
+bool visible(std::string_view text) { return !trim(text).empty(); }
 
 }  // namespace
 
@@ -264,7 +256,7 @@ std::string prepare(std::string_view markdown) {
         start = end + 1;
         const size_t spaces = std::min(line.find_first_not_of(' '), line.size());
         if (!fence.empty()) {
-            const bool closes = stripped.substr(0, fence.size()) == fence && stripped.find_first_not_of(fence[0]) == npos;
+            const bool closes = stripped.starts_with(fence) && stripped.find_first_not_of(fence[0]) == npos;
             out += std::string(closes ? stripped : line) + "\n";
             if (closes) fence.clear();
             continue;
@@ -273,7 +265,7 @@ std::string prepare(std::string_view markdown) {
             if (before != Line::Blank) add(Line::Blank, "");
             continue;
         }
-        if (spaces <= 3 && (stripped.substr(0, 3) == "```" || stripped.substr(0, 3) == "~~~")) {
+        if (spaces <= 3 && (stripped.starts_with("```") || stripped.starts_with("~~~"))) {
             fence = std::string(stripped.substr(0, std::min(stripped.find_first_not_of(stripped[0]), stripped.size())));
             in_list = false;
             add(Line::Other, std::string(stripped));
@@ -293,7 +285,7 @@ std::string prepare(std::string_view markdown) {
         }
         if (const size_t marker = list_marker(stripped)) {
             // One kind of bullet: another would start a new list
-            const std::string bullet = is_digit(stripped[0]) ? std::string(stripped.substr(0, marker)) : "-" + std::string(marker - 1, ' ');
+            const std::string bullet = ascii::is_digit(stripped[0]) ? std::string(stripped.substr(0, marker)) : "-" + std::string(marker - 1, ' ');
             add(Line::Item, std::string(in_list ? spaces : 0, ' ') + bullet + inline_text(stripped.substr(marker)));
             in_list = true;
             continue;
@@ -332,7 +324,7 @@ std::string shorten(std::string_view markdown, size_t limit) {
 void view(cui_ctx* ctx, const char* id, const std::string& prepared) {
     const cui_markdown_opts opts{.width = CUI_FILL, .compact = true};
     const cui_markdown_result result = cui_markdown_ex(ctx, id, prepared.c_str(), &opts);
-    if (result.link && is_web(result.link)) cui_app_open_url(result.link);
+    if (result.link && shell::is_web_address(result.link)) cui_app_open_url(result.link);
 }
 
 }  // namespace etvr::markdown

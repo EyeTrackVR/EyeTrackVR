@@ -20,6 +20,7 @@
 
 #include "camera/frame_eye.hpp"
 #include "core/log.hpp"
+#include "platform/fd_posix.hpp"
 
 namespace etvr {
 namespace {
@@ -31,23 +32,6 @@ constexpr uint32_t kRequestMemoryOnly = 0;    // no messages, no change of the s
 constexpr int kMaxFds = 4;
 
 [[noreturn]] void fail(const char* what) { throw std::system_error(errno, std::generic_category(), what); }
-
-class Fd {
-public:
-    explicit Fd(int fd = -1) : fd_(fd) {}
-    ~Fd() {
-        if (fd_ >= 0) close(fd_);
-    }
-    Fd(Fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
-    Fd& operator=(Fd&& other) noexcept {
-        std::swap(fd_, other.fd_);
-        return *this;
-    }
-    int get() const { return fd_; }
-
-private:
-    int fd_;
-};
 
 // One region of the memory, read only
 class Mapping {

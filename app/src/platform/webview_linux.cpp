@@ -252,7 +252,7 @@ private:
         if (type == kPolicyNavigation) {
             Object* action = lib.webkit_navigation_policy_decision_get_navigation_action(decision);
             const char* url = lib.webkit_uri_request_get_uri(lib.webkit_navigation_action_get_request(action));
-            refuse = url && std::string_view(url).substr(0, 5) == "file:";
+            refuse = url && std::string_view(url).starts_with("file:");
         } else if (type == kPolicyResponse) {
             refuse = !lib.webkit_response_policy_decision_is_mime_type_supported(decision);
         }
@@ -300,8 +300,6 @@ paths::fs::path downloaded_engine() {
 }
 
 }  // namespace
-
-bool available() { return library() || !downloaded_engine().empty(); }
 
 void run(const Options& options, const std::function<void(Window&)>& control) {
     const Library* const lib = library();

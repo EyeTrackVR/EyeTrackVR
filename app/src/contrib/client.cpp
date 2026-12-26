@@ -1,11 +1,10 @@
 #include "contrib/client.hpp"
 
-#include <fmt/chrono.h>
+#include <fmt/format.h>
 #include <sodium.h>
 
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 #include <fstream>
 #include <system_error>
 #include <tuple>
@@ -14,6 +13,7 @@
 #include "contrib/age.hpp"
 #include "contrib/python_json.hpp"
 #include "core/i18n.hpp"
+#include "core/local_time.hpp"
 #include "platform/os.hpp"
 #include "platform/private_files.hpp"
 #include "platform/sha256.hpp"
@@ -27,6 +27,7 @@ constexpr int64_t kMinChunk = 1024, kMaxChunk = 8 * 1024 * 1024;
 constexpr uint64_t kMaxReceiptFile = 32768;
 constexpr size_t kMaxToken = 2048;
 constexpr int kAttempts = 3;  // for each chunk
+constexpr const char* kPrepareFolder = "prepare-";
 constexpr const char* kBadConfiguration = "Invalid contribution service configuration";
 constexpr const char* kBadAnswer = "Invalid contribution service answer";
 
@@ -143,6 +144,17 @@ void remove_quietly(const fs::path& path) {
     fs::remove(path, ec);
 }
 
+// The working folders of an operation that a crash or a power cut ended: they hold the recording unencrypted
+void remove_leftovers(const fs::path& directory) {
+    std::error_code ec;
+    std::vector<fs::path> left;
+    for (fs::directory_iterator entry(directory, ec), end; !ec && entry != end; entry.increment(ec)) {
+        const std::string name = paths::to_utf8(entry->path().filename());
+        if (name.starts_with(kPrepareFolder) || name.starts_with(kLogsFolder)) left.push_back(entry->path());
+    }
+    for (const fs::path& folder : left) fs::remove_all(folder, ec);
+}
+
 Json parse_receipt_file(const fs::path& path) {
     Json data = Json::parse(paths::read_file(path), nullptr, false);
     if (data.is_discarded()) throw Error("Invalid private contribution receipt");
@@ -166,17 +178,6 @@ std::string random_token() {
     randombytes_buf(bytes, sizeof bytes);
     char text[sodium_base64_ENCODED_LEN(sizeof bytes, sodium_base64_VARIANT_URLSAFE_NO_PADDING)];
     return sodium_bin2base64(text, sizeof text, bytes, sizeof bytes, sodium_base64_VARIANT_URLSAFE_NO_PADDING);
-}
-
-std::string today() {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    return fmt::format("{:%Y-%m-%d}", local);
 }
 
 const Terms& terms_of(const ServiceConfig& config, Kind kind) {
@@ -215,7 +216,7 @@ ServiceConfig parse_service_config(const Json& answer, const std::vector<std::st
         if (field(terms, "version").is_string() && field(terms, "text").is_string())
             config.terms[kind] = {text_field(terms, "version"), text_field(terms, "text")};
     }
-    if (config.chunk_bytes < kMinChunk || config.chunk_bytes > kMaxChunk || !config.max_bytes.count(Kind::Dataset))
+    if (config.chunk_bytes < kMinChunk || config.chunk_bytes > kMaxChunk || !config.max_bytes.contains(Kind::Dataset))
         throw Error(kBadConfiguration);
 
     std::vector<std::string> advertised, expected = recipients;
@@ -345,7 +346,7 @@ std::unique_ptr<FileLock> ContributionClient::exclusive() {
     auto lock = std::make_unique<FileLock>();
     const fs::path file = directory_ / "operation.lock";
     switch (lock->try_lock(file)) {
-        case FileLock::Result::Locked: return lock;
+        case FileLock::Result::Locked: remove_leftovers(directory_); return lock;
         case FileLock::Result::Busy: throw Error(tr("contributions_service.operation_running"));
         case FileLock::Result::Unavailable: break;
     }
@@ -440,7 +441,7 @@ std::string ContributionClient::seal(Kind kind, const Terms& agreed, const std::
     const ServiceConfig service = config(&cancel);
     if (!service.enabled) throw Error(tr("contributions_service.collection_closed"));
     if (!(terms_of(service, kind) == agreed)) throw Error(tr("contributions_service.terms_changed"));
-    if (!service.max_bytes.count(kind)) throw Error(kBadConfiguration);
+    if (!service.max_bytes.contains(kind)) throw Error(kBadConfiguration);
     const auto limit = static_cast<uint64_t>(service.max_bytes.at(kind));
 
     Receipt receipt;
@@ -448,7 +449,7 @@ std::string ContributionClient::seal(Kind kind, const Terms& agreed, const std::
     receipt.id = random_id();
     receipt.withdrawal_token = random_token();
     receipt.kind = kind;
-    receipt.prepared = today();
+    receipt.prepared = local_time_text("%Y-%m-%d");
     receipt.terms_version = agreed.version;
     receipt.terms_sha256 = sha256_hex(agreed.text);
     receipt.chunk_bytes = service.chunk_bytes;
@@ -457,7 +458,7 @@ std::string ContributionClient::seal(Kind kind, const Terms& agreed, const std::
     check_pause(cancel);
     progress(tr("contributions_service.progress_preparing"), 0, 0);
 
-    const private_files::TempDir folder("prepare-", directory_);
+    const private_files::TempDir folder(kPrepareFolder, directory_);
     const fs::path bundle = folder.path() / (std::string(kind_name(kind)) + ".zip"), encrypted = folder.path() / "payload.age";
     build(bundle, submission_record(receipt.id, kind, receipt.terms_version, receipt.terms_sha256, receipt.hmd));
     check_pause(cancel);
@@ -475,7 +476,7 @@ std::string ContributionClient::seal(Kind kind, const Terms& agreed, const std::
     receipt.sha256 = std::move(sums.sha256);
     receipt.chunks = std::move(sums.chunks);
     const fs::path payload = payload_path(receipt.id);
-    fs::rename(encrypted, payload);
+    paths::replace(encrypted, payload, paths::kVirusScanS);
     try {
         save_receipt(receipt_path(receipt.id), receipt);
     } catch (...) {

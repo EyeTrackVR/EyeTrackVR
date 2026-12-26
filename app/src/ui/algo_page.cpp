@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/i18n.hpp"
 #include "core/runtime_state.hpp"
@@ -59,28 +60,17 @@ int index_of(const std::array<std::string_view, N>& keys, std::string_view key, 
     return static_cast<int>(it - keys.begin());
 }
 
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
-    return out;
-}
-std::string upper(std::string_view text) {
-    std::string out(text);
-    for (char& c : out) c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
-    return out;
-}
-
 int headset_of(SettingsForm& form) {
     return index_of(kHmdTypes, split_variant(form.get<std::string>("gui_model_variant")).hmd, kHmdTypes[0]);
 }
 int model_size_of(SettingsForm& form) {
     std::string size = form.get<std::string>("gui_model_size");
     if (size.empty()) size = split_variant(form.get<std::string>("gui_model_variant")).size;  // as older releases stored it
-    return index_of(kModelSizes, upper(size), kDefaultModelSize);
+    return index_of(kModelSizes, ascii::upper(size), kDefaultModelSize);
 }
-int gaze_mode_of(SettingsForm& form) { return index_of(kGazeModes, lower(form.get<std::string>("gui_NEXT_gaze_mode")), "fused"); }
+int gaze_mode_of(SettingsForm& form) { return index_of(kGazeModes, ascii::lower(form.get<std::string>("gui_NEXT_gaze_mode")), "fused"); }
 int dominant_eye_of(SettingsForm& form) {
-    return index_of(kDominantEyes, lower(form.get<std::string>("gui_NEXT_dominant_eye")), "left");
+    return index_of(kDominantEyes, ascii::lower(form.get<std::string>("gui_NEXT_dominant_eye")), "left");
 }
 
 std::string name(std::string_view key) { return std::string(key); }
@@ -169,7 +159,7 @@ void AlgoPage::next_options(cui_ctx* ctx) {
     {
         const auto label = ui::row(ctx, {.width = CUI_FILL, .gap = 8});
         ui::text(ctx, tr("algo_tracking.model_size"), {.tooltip = tip});
-        ui::text(ctx, tr("algo_tracking.model_size_" + lower(kModelSizes[static_cast<size_t>(size)])),
+        ui::text(ctx, tr("algo_tracking.model_size_" + ascii::lower(kModelSizes[static_cast<size_t>(size)])),
                  {.color = CUI_COLOR_ACCENT, .bold = true});
     }
     // One notch per size, lightest on the left and the best (most compute) on the right
@@ -228,7 +218,8 @@ void AlgoPage::eye_preview(cui_ctx* ctx, EyeView& eye) {
         eye.shown = std::move(newest);
         eye.version++;
     }
-    if (!runtime.readout().show_output) eye.shown.reset();
+    const EyeReadout readout = runtime.readout();
+    if (!readout.show_output) eye.shown.reset();
 
     const auto id = ui::id_scope(ctx, static_cast<int>(eye.id));
     const auto column = ui::column(ctx, {.width = CUI_FILL, .gap = 10});
@@ -239,8 +230,12 @@ void AlgoPage::eye_preview(cui_ctx* ctx, EyeView& eye) {
     const float half = (std::min(window.x - kPageEdges, settings::kBodyWidth) - kColumnGap) / 2;
     const float size = std::min(std::floor((half - kPictureGap) / (1 + 1 / kPlotShare)), window.y < kLowWindow ? kLowPictureMax : kPictureMax);
     {
-        const auto picture = ui::stack(ctx, {.width = CUI_PX(size), .height = CUI_PX(size), .bg = theme::colors(ctx).surface});
-        if (eye.shown) ui::image(ctx, "picture", eye.shown->picture, eye.version, {.width = size, .height = size});
+        const auto picture = ui::stack(ctx, {.width = CUI_PX(size), .height = CUI_PX(size), .align = CUI_ALIGN_CENTER,
+                                             .justify = CUI_JUSTIFY_CENTER, .bg = theme::colors(ctx).surface, .radius = 8});
+        if (eye.shown)
+            ui::image(ctx, "picture", eye.shown->picture, eye.version, {.width = size, .height = size, .radius = 8});
+        else if (readout.status_key == "camera.status_no_camera")
+            ui::icon(ctx, CUI_ICON_CAMERA, 24, CUI_COLOR_TEXT_MUTED);
     }
     ui::output_visualizer(ctx, "output", eye.shown ? &eye.shown->info : nullptr, std::floor(size / kPlotShare));
 }

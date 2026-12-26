@@ -39,7 +39,4 @@ private:
     uint16_t command_port_ = 0;
 };
 
-// Polls until it holds, 10 s at most
-bool wait_until(const std::function<bool()>& holds);
-
 }  // namespace etvr::test

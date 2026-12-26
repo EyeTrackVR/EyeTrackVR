@@ -7,6 +7,7 @@
 #include <limits>
 
 #include <fmt/ranges.h>
+#include <nlohmann/json.hpp>
 
 #include "core/clock.hpp"
 #include "core/log.hpp"
@@ -119,7 +120,7 @@ double median_or_nan(std::vector<double> values) {
 }
 
 std::vector<double> finite_only(std::vector<double> values) {
-    values.erase(std::remove_if(values.begin(), values.end(), [](double v) { return !std::isfinite(v); }), values.end());
+    std::erase_if(values, [](double v) { return !std::isfinite(v); });
     return values;
 }
 

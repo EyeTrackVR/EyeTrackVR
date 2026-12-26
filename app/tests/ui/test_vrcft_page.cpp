@@ -12,7 +12,7 @@ using test::widget_rect;
 namespace {
 
 struct Vrcft {
-    test::TempConfig temp{"vrcft"};
+    test::TempConfig temp;
     test::FakeNavigator navigator;
     OscQueue queue{kOscQueueSize};
     VrcftPage page{{temp.config, navigator}, queue, [](const auto&) {}};

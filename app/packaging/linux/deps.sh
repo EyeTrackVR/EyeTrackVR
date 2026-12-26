@@ -70,6 +70,8 @@ build_curl() {
 build_ffmpeg() {  # network cameras and video files; mpeg4 and mjpeg write the recordings
     # Without zlib: Ubuntu's static one can't go into a shared library on x86_64
     unpack ffmpeg https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
+    # Its random numbers would bring a copy of OpenSSL into libavutil, only for a system without /dev/urandom
+    sed -i 's/CONFIG_OPENSSL/0/' "$WORK/ffmpeg/libavutil/random_seed.c"
     # Only static libraries in here: the linker takes a shared OpenSSL first where both are
     local static="$WORK/static"
     mkdir -p "$static"

@@ -10,6 +10,7 @@
 #include <unistd.h>
 #endif
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "core/paths.hpp"
 #include "platform/os.hpp"
@@ -58,21 +59,17 @@ std::optional<fs::path> first_program(const fs::path& path) {
 }  // namespace
 
 std::optional<bool> running(std::string_view name) {
-    const auto lower = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(c < 128 ? std::tolower(c) : c); });
-        return text;
-    };
     const std::vector<std::string> names = list_names();
     if (names.empty()) return std::nullopt;
     if (os::kIsWindows) {
-        const std::string wanted = lower(std::string(name) + ".exe");
-        return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return lower(n) == wanted; });
+        const std::string wanted = std::string(name) + ".exe";
+        return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return ascii::equals(n, wanted); });
     }
     return std::find(names.begin(), names.end(), name.substr(0, 15)) != names.end();
 }
 
 Environment without_bundled_libraries(Environment env, const fs::path& bundle_dir) {
-    std::string search = env.count("LD_LIBRARY_PATH") ? env["LD_LIBRARY_PATH"] : std::string();
+    std::string search = env.contains("LD_LIBRARY_PATH") ? env["LD_LIBRARY_PATH"] : std::string();
     if (const auto original = env.find("LD_LIBRARY_PATH_ORIG"); original != env.end()) {
         search = original->second;
         env.erase(original);
@@ -86,7 +83,7 @@ Environment without_bundled_libraries(Environment env, const fs::path& bundle_di
     const std::string bundle = real(bundle_dir);
     std::string kept;
     for (const std::string& part : split(search, ':')) {
-        if (part.empty() || real(paths::from_utf8(part)).rfind(bundle, 0) == 0) continue;
+        if (part.empty() || real(paths::from_utf8(part)).starts_with(bundle)) continue;
         if (!kept.empty()) kept += ':';
         kept += part;
     }
@@ -119,7 +116,7 @@ std::vector<std::string> self_command(std::vector<std::string> args) {
     std::string exe = paths::to_utf8(paths::exe_path());
     // Linux says this once an update has replaced the file; the new one is at the same place
     constexpr std::string_view kReplaced = " (deleted)";
-    if (os::kIsLinux && exe.size() > kReplaced.size() && exe.compare(exe.size() - kReplaced.size(), kReplaced.size(), kReplaced) == 0) {
+    if (os::kIsLinux && exe.size() > kReplaced.size() && exe.ends_with(kReplaced)) {
         exe.resize(exe.size() - kReplaced.size());
     }
     args.insert(args.begin(), std::move(exe));

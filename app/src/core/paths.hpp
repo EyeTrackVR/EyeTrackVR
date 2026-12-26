@@ -34,7 +34,11 @@ bool is_installed_build();
 // Copies the user's files from the first legacy folder with settings into new_dir, once. Returns the folder to use
 fs::path migrate(const fs::path& new_dir, const std::vector<fs::path>& legacy_dirs);
 
-// Writes through a temporary file and a rename. Throws std::filesystem::filesystem_error
+// Renames, also over a file. Windows refuses that while something reads either one, such as a virus scanner: tries again until
+// time is up. Throws std::filesystem::filesystem_error
+void replace(const fs::path& from, const fs::path& to, double timeout_s = 0.2);
+inline constexpr double kVirusScanS = 5.0;  // for a large file written just now
+// Writes through a temporary file and replace(). Throws std::filesystem::filesystem_error
 void atomic_write(const fs::path& path, std::string_view data);
 // Throws std::filesystem::filesystem_error
 std::string read_file(const fs::path& path);

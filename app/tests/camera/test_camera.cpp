@@ -122,7 +122,7 @@ struct Rig {
             return event.is_set();
         };
         deps.new_capture = [this] { return std::make_unique<FakeCapture>(system); };
-        deps.open_mjpeg = [](const std::string&) { return OpenedMjpeg{nullptr, "no answer (timed out)"}; };
+        deps.open_mjpeg = [](const std::string&, const Event&) { return OpenedMjpeg{nullptr, "no answer (timed out)"}; };
         deps.list_ports = [] { return std::vector<serial::PortInfo>(); };
         deps.open_port = [](const std::string&, const serial::PortOptions&) -> std::unique_ptr<serial::Port> {
             throw std::system_error(std::make_error_code(std::errc::device_or_resource_busy));
@@ -353,7 +353,7 @@ TEST_CASE("the plain reader is tried after the 2nd, 8th and 14th failure") {
     };
     std::vector<size_t> at;
     CameraDeps deps = rig.deps();
-    deps.open_mjpeg = [&](const std::string& url) {
+    deps.open_mjpeg = [&](const std::string& url, const Event&) {
         CHECK(url == "http://etvr.local/");
         at.push_back(rig.system.calls.size());
         return OpenedMjpeg{nullptr, "no answer (timed out)"};
@@ -369,7 +369,7 @@ TEST_CASE("the plain reader takes over a stream that opens but gives no picture"
     Rig rig{std::string("http://etvr.local/eye.mp4")};  // still a stream: its frames are counted
     rig.system.reads = [](cv::Mat&) { return false; };
     CameraDeps deps = rig.deps();
-    deps.open_mjpeg = [&](const std::string&) {
+    deps.open_mjpeg = [&](const std::string&, const Event&) {
         CHECK(rig.system.open_now == 0);  // a server with room for one client
         auto capture = std::make_unique<FakeCapture>(plain);
         capture->open(0, 0);

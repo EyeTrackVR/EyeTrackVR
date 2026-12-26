@@ -13,6 +13,7 @@
 #include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
+#include "free_port.hpp"
 #include "osc/mdns.hpp"
 #include "osc/osc_client.hpp"
 #include "platform/net.hpp"
@@ -22,20 +23,7 @@
 
 namespace etvr::osc_test {
 
-inline bool wait_for(const std::function<bool()>& done, double timeout_s = 5.0) {
-    const double end = now_s() + timeout_s;
-    while (!done()) {
-        if (now_s() > end) return false;
-        sleep_s(0.002);
-    }
-    return true;
-}
-
-inline int free_udp_port() {
-    net::UdpSocket socket;
-    socket.bind(net::kLoopback, 0);
-    return socket.local().port;
-}
+using etvr::free_udp_port;
 
 struct TestConfig {
     private_files::TempDir dir{"etvr-osc-"};

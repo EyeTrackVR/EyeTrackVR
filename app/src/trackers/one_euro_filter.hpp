@@ -2,6 +2,7 @@
 #pragma once
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "core/clock.hpp"
@@ -45,5 +46,8 @@ private:
     std::optional<double> step_s_;
     double pending_s_ = 0.0;  // fixed-step mode: elapsed time not yet committed as a whole step
 };
+
+// The user's cutoff or speed, whatever locale the process runs in. nullopt when it is no number
+std::optional<double> filter_setting(const std::string& text);
 
 }  // namespace etvr

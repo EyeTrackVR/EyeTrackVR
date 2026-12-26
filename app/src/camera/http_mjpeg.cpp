@@ -6,7 +6,7 @@
 #include <fmt/format.h>
 
 #include "camera/jpeg.hpp"
-#include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 
 namespace etvr {
@@ -16,8 +16,6 @@ namespace {
 constexpr double kConnectTimeoutS = 3.0;  // also the longest silence, as Python's socket timeout was
 constexpr double kFrameTimeoutS = 5.0;    // the whole wait for one picture
 constexpr size_t kMaxBufferBytes = 4 * 1024 * 1024;
-constexpr std::string_view kSoi = "\xff\xd8\xff";
-constexpr std::string_view kEoi = "\xff\xd9";
 
 std::string connect_problem(const http::Error& error, const std::string& url) {
     switch (error.kind) {
@@ -34,12 +32,12 @@ std::string connect_problem(const http::Error& error, const std::string& url) {
 }  // namespace
 
 std::optional<std::string> take_newest_jpeg(std::string& buffer) {
-    const size_t end = buffer.rfind(kEoi);
-    if (end == std::string::npos || end < kSoi.size()) return std::nullopt;
-    const size_t start = buffer.rfind(kSoi, end - kSoi.size());
+    const size_t end = buffer.rfind(kJpegEnd);
+    if (end == std::string::npos || end < kJpegStart.size()) return std::nullopt;
+    const size_t start = buffer.rfind(kJpegStart, end - kJpegStart.size());
     if (start == std::string::npos) return std::nullopt;
-    std::string jpeg = buffer.substr(start, end + kEoi.size() - start);
-    buffer.erase(0, end + kEoi.size());
+    std::string jpeg = buffer.substr(start, end + kJpegEnd.size() - start);
+    buffer.erase(0, end + kJpegEnd.size());
     return jpeg;
 }
 
@@ -72,7 +70,7 @@ bool MjpegHttpCapture::next_image(cv::Mat& image) {
     const double deadline = now_s() + kFrameTimeoutS;
     while (stream_ && now_s() < deadline) {
         // Without a new end marker there is no new picture: look only at what came since
-        const bool ended = buffer_.find(kEoi, scanned_ ? scanned_ - 1 : 0) != std::string::npos;
+        const bool ended = buffer_.find(kJpegEnd, scanned_ ? scanned_ - 1 : 0) != std::string::npos;
         scanned_ = buffer_.size();
         if (ended) {
             if (const auto jpeg = take_newest_jpeg(buffer_)) {
@@ -102,15 +100,16 @@ bool MjpegHttpCapture::next_image(cv::Mat& image) {
     return false;
 }
 
-OpenedMjpeg open_mjpeg(const std::string& url, http::Client& client) {
+OpenedMjpeg open_mjpeg(const std::string& url, const Event* cancelled) {
     http::Request request;
-    request.url = std::string(source_address::trimmed(url));
+    request.url = std::string(ascii::trimmed(url));
     request.connect_timeout_s = kConnectTimeoutS;
     request.read_timeout_s = kConnectTimeoutS;
     request.use_proxy = false;  // on this PC or the local network
+    request.cancel = cancelled;
     std::unique_ptr<http::Stream> stream;
     try {
-        stream = client.open(request);
+        stream = http::default_client().open(request);
     } catch (const http::Error& e) {
         return {nullptr, connect_problem(e, request.url)};
     }

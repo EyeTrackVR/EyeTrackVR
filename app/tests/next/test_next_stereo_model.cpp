@@ -8,6 +8,7 @@
 #include "core/log.hpp"
 #include "next/next_helpers.hpp"
 #include "next/quest_next.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::next_test;
@@ -67,7 +68,7 @@ void check_model(const Json& golden, const char* name, const std::string& path, 
 }  // namespace
 
 TEST_CASE("cameras that come, go, lag and rest give Python's passes") {
-    const Json golden = load_golden("models.json");
+    const Json golden = golden_json("next/models.json");
     const std::string fixtures = ETVR_REPO "/tests/fixtures/";
     check_model(golden, "etvr", "assets/models/NEXT_ETVR_122126.onnx", 2e-4, 2e-4);
     check_model(golden, "tap", fixtures + "NEXT_TAP_FIXTURE.onnx", 2e-4, 2e-4);
@@ -186,7 +187,7 @@ TEST_CASE("a failed inference reaches the caller and the next one works") {
 }
 
 TEST_CASE("both eyes and a calibration can use it at once") {
-    StereoNextCoordinator coordinator(session_of(hybrid_model()), {now_s, 0.001});
+    StereoNextCoordinator coordinator(session_of(hybrid_model()), {now_s, 0.001, 0.0});
     coordinator.set_paired(true);
     const cv::Mat image = picture(16, 8, 8, 6);
     std::atomic<bool> stop{false}, in_order{true};

@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <filesystem>
 #include <memory>
 #include <opencv2/imgproc.hpp>
 #include <optional>
@@ -10,6 +9,8 @@
 #include "core/clock.hpp"
 #include "core/ui_thread.hpp"
 #include "doctest.h"
+#include "platform/private_files.hpp"
+#include "ui/page_test.hpp"
 #include "ui/shot.hpp"
 #include "ui/tracking_page.hpp"
 
@@ -38,26 +39,6 @@ struct DrawnCamera final : cv::VideoCapture {
     bool set(int, double) override { return true; }
 };
 
-struct Nav final : Navigator {
-    std::string shown = "tracking";
-    void show(std::string_view page) override { shown = page; }
-    void back() override {}
-    const std::string& current() const override { return shown; }
-    void quit() override {}
-};
-
-struct Folder {
-    std::filesystem::path path = std::filesystem::temp_directory_path() / "etvr-ui-tracking-page";
-    Folder() {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-    }
-    ~Folder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path, ignored);
-    }
-};
-
 TrackingControllerDeps no_hardware() {
     TrackingControllerDeps deps;
     deps.eye.camera.new_capture = [] { return std::make_unique<DrawnCamera>(); };
@@ -73,13 +54,13 @@ TrackingControllerDeps no_hardware() {
 }
 
 struct Window {
-    Folder folder;
-    ConfigStore store{folder.path};
+    private_files::TempDir folder{"etvr-ui-"};
+    ConfigStore store{folder.path()};
     OscQueue queue{kOscQueueSize};
     OverlayRuns runs{store};
     TrackingController tracking{store, queue, no_hardware()};
     CalibrationActions actions{store, tracking, runs};
-    Nav nav;
+    test::FakeNavigator nav;
     bool setup_paused = false;
     TrackingPage page{{store, nav}, tracking, actions, [this] { return setup_paused; }};
     Shot shot{{.width = 900, .height = 700}};
@@ -273,7 +254,7 @@ TEST_CASE("the buttons: recenter without an eye tells the user, the wizard opens
     CHECK(w.rect("###refine").w == 0);
     CHECK(w.page.style().refresh_hz == 0);  // nothing live to show
     w.click("###wizard");
-    CHECK(w.nav.shown == "wizard");
+    CHECK(w.nav.page == "wizard");
 }
 
 TEST_CASE("the wizard's button stands out while setup waits to be continued") {

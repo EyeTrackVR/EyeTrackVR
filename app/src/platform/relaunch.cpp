@@ -1,7 +1,5 @@
 #include "platform/relaunch.hpp"
 
-#include <filesystem>
-
 #include "core/clock.hpp"
 #include "core/log.hpp"
 

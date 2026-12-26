@@ -10,7 +10,7 @@
 #include <variant>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include "core/eye.hpp"
 #include "core/paths.hpp"
@@ -18,6 +18,19 @@
 namespace etvr {
 
 using Json = nlohmann::json;
+
+// A JSON object in a setting. Copies share it, and headers with settings do without the whole JSON library
+class JsonObject {
+public:
+    JsonObject();
+    JsonObject(Json value);
+    const Json& operator*() const { return *value_; }
+    const Json* operator->() const { return value_.get(); }
+    bool operator==(const JsonObject& other) const;
+
+private:
+    std::shared_ptr<const Json> value_;
+};
 
 inline constexpr int kConfigVersion = 9;
 inline constexpr int kDefaultSync = 55;  // next_eye_coupling.DEFAULT_SYNC
@@ -64,8 +77,6 @@ struct CameraConfig {
     std::optional<double> next_smartcal_lid_neutral;
     std::optional<double> next_smartcal_brow_neutral;
     std::optional<std::string> next_smartcal_model;
-
-    bool has_calibration_data() const { return calib_axes && calib_evecs && calib_center; }
 };
 
 struct Settings {
@@ -87,7 +98,7 @@ struct Settings {
     // Keep each Smart Calib run in logs/smartcal: numbers only, the newest 20 runs
     bool gui_NEXT_smartcal_recording = true;
     std::optional<std::string> next_refine_gaze;
-    std::optional<Json> next_refine_expression;
+    std::optional<JsonObject> next_refine_expression;
     bool gui_NEXT_refine_pupil = false;
     // Left/right sync on the shared NEXT model, 0..100 per channel
     int gui_NEXT_lid_sync = kDefaultSync;
@@ -175,7 +186,7 @@ struct Settings {
     bool gui_foveation_gaze = true;
     // Per-game DFR for SteamVR games: the PimaxMagic4All folder, and each game's choice by SteamVR app key: {"enabled"
     std::string gui_dfr_tool_dir = "";
-    Json gui_dfr_games = Json::object();
+    JsonObject gui_dfr_games;
     // Turn per-game DFR on by itself in games with no saved choice
     bool gui_dfr_auto_enable = false;
     // EyeTrackVR's panel in the SteamVR dashboard
@@ -270,19 +281,17 @@ public:
     void edit(const std::function<void(Config&)>& change, bool save = false);
     // Settings by name, e.g. {{"gui_NEXT", true}}. Listeners hear about them
     void update(const Json& settings, bool save = false);
-    // Camera fields by name. False when nothing changed or when the camera is already the other eye's
-    bool update_eye(EyeId eye, const Json& fields, bool save = true, bool notify = true);
-    // Does nothing when the file already holds the configuration. Failures are logged and rethrown
-    void save(bool write_backup = true);
+    // Does nothing when the file already holds the configuration. False when it can't be written:
+    // that is logged, and the settings still hold until the app ends
+    bool save(bool write_backup = true);
     void disable_saving();
-    // With an eye: hears only that eye's camera fields, and all settings
-    void add_listener(Listener listener, std::optional<EyeId> eye = std::nullopt);
+    void add_listener(Listener listener);
 
     paths::fs::path file() const { return directory_ / "eyetrack_settings.json"; }
     paths::fs::path backup_file() const { return directory_ / "eyetrack_settings.backup"; }
 
 private:
-    void notify(const Json& changes, std::optional<EyeId> eye);
+    void notify(const Json& changes);
     void keep_corrupt_copy() const;
 
     paths::fs::path directory_;
@@ -290,7 +299,7 @@ private:
     std::mutex write_mutex_;    // one change at a time
     std::mutex save_mutex_;
     ConfigPtr current_;
-    std::vector<std::pair<Listener, std::optional<EyeId>>> listeners_;
+    std::vector<Listener> listeners_;
     bool saving_disabled_ = false;
 };
 

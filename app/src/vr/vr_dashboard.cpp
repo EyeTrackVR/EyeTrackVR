@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
 #include "vr/gaze_selftest.hpp"
+#include "vr/json_text.hpp"
 #include "vr/openvr_loader.hpp"
 #include "vr/panel_text.hpp"
 
@@ -137,13 +139,6 @@ void draw_button(cv::Mat& image, const Button& button) {
     draw_middle(image, text, (r.left + r.right - (box.left + box.right)) / 2, (r.top + r.bottom) / 2.0, label.size, colors.text);
 }
 
-void read(const Json& data, const char* name, std::string& field) {
-    if (const auto found = data.find(name); found != data.end() && found->is_string()) field = found->get<std::string>();
-}
-void read(const Json& data, const char* name, bool& field) {
-    if (const auto found = data.find(name); found != data.end() && found->is_boolean()) field = found->get<bool>();
-}
-
 }  // namespace
 
 const std::map<std::string, std::string>& default_labels() {
@@ -184,23 +179,23 @@ PanelState panel_state_from_json(const Json& message) {
             if (label.is_string()) state.labels[name] = label.get<std::string>();
         }
     }
-    read(message, "game", state.game);
-    read(message, "note", state.note);
-    read(message, "dfr_supported", state.dfr_supported);
+    read_field(message, "game", state.game);
+    read_field(message, "note", state.note);
+    read_field(message, "dfr_supported", state.dfr_supported);
     if (const auto qualities = message.find("qualities"); qualities != message.end() && qualities->is_array()) {
         for (const auto& quality : *qualities) {
             if (quality.is_string()) state.qualities.push_back(quality.get<std::string>());
         }
     }
     if (const auto refine = message.find("refine"); refine != message.end() && refine->is_object()) {
-        read(*refine, "available", state.refine_available);
-        read(*refine, "refined", state.refine_refined);
+        read_field(*refine, "available", state.refine_available);
+        read_field(*refine, "refined", state.refine_refined);
     }
     if (const auto dfr = message.find("dfr"); dfr != message.end() && dfr->is_object()) {
-        read(*dfr, "available", state.dfr_available);
-        read(*dfr, "enabled", state.dfr_enabled);
-        read(*dfr, "mode", state.dfr_mode);
-        read(*dfr, "key", state.dfr_key);
+        read_field(*dfr, "available", state.dfr_available);
+        read_field(*dfr, "enabled", state.dfr_enabled);
+        read_field(*dfr, "mode", state.dfr_mode);
+        read_field(*dfr, "key", state.dfr_key);
     }
     return state;
 }
@@ -245,7 +240,7 @@ const Button* hit(const std::vector<Button>& buttons, double x, double y) {
 
 Json action_for(const Button& button, const PanelState& state) {
     Json message = {{"type", "action"}, {"name", button.name}};
-    if (button.name.rfind("dfr_", 0) == 0) {
+    if (button.name.starts_with("dfr_")) {
         message["key"] = state.dfr_key;
         if (const auto* on = std::get_if<bool>(&button.value)) message["value"] = *on;
         if (const auto* text = std::get_if<std::string>(&button.value)) message["value"] = *text;

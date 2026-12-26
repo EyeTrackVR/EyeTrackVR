@@ -107,14 +107,12 @@ close_btn = "Close"
 # Status messages from the tracking page
 # ---------------------------------------------------------------------------
 [status]
-# Shown when a headset check is asked for while the overlay shows something else
-overlay_busy = "Wait for the current calibration or preview to finish, or stop it and try again."
-# Calibration, preview or range check could not start the headset overlay
+# Calibration or preview could not start the headset overlay
 overlay_missing = "Headset overlay missing. Reinstall EyeTrackVR and try again."
 steamvr_not_running = "Start SteamVR, then try again."
 # Start Calibration with NEXT while the overlay calibration setting is off
 next_needs_overlay = "NEXT needs the headset overlay. Turn on \"Use SteamVR overlay for calibration\" in General settings."
-# A calibration or headset check was started with no camera running
+# A calibration was started with no camera running
 no_camera = "Start tracking with a camera first."
 
 # ---------------------------------------------------------------------------
@@ -975,26 +973,6 @@ failed = "Calibration failed"
 stopped = "Calibration stopped before it finished. Nothing was changed."
 # Instruction in the headset while the Smart Calib dots show
 follow = "Look at the dot\nHold your head still. Follow the dots as they appear."
-
-[range_check]
-# Gaze range check: a Tracking page button that measures how far out the gaze
-# stays on target. Angles are in degrees.
-follow = "Look at the dot\nKeep your head still. Follow each dot with your eyes."
-title = "Gaze range check"
-verified = "Gaze stays within {error}° of the dot out to:"
-side = "{direction} {verified}° of {shown}°"
-up = "up"
-down = "down"
-left = "left"
-right = "right"
-up_left = "up left"
-up_right = "up right"
-down_left = "down left"
-down_right = "down right"
-limits = "Your gaze limits are {yaw}° sideways, {up}° up and {down}° down."
-not_tracked = "No gaze detected. Start tracking and try again."
-stopped = "Range check stopped."
-no_range = "No dot positions received from the headset. Try again."
 
 # ---------------------------------------------------------------------------
 # Message and yes/no dialogs (ui_dialog.py)

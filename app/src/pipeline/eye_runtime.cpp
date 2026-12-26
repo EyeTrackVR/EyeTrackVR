@@ -1,6 +1,5 @@
 #include "pipeline/eye_runtime.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <deque>

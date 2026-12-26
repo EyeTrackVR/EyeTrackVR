@@ -97,7 +97,7 @@ TEST_CASE("the newest picture of each eye is kept and every frame acknowledged")
     CHECK(left->jpeg == large);
     CHECK(left->capture_ts <= now_s());
     CHECK(left->capture_ts > now_s() - 5);
-    CHECK(quest.stream->latest(EyeId::Right, std::nullopt, 5)->jpeg == "right");
+    CHECK(quest.stream->latest(EyeId::Right, std::nullopt, 5).value().jpeg == "right");
     CHECK(quest.stream->connected());
     CHECK_FALSE(quest.stream->latest(EyeId::Left, left->count, 0.02));
 }

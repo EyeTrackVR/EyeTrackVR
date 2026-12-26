@@ -69,7 +69,7 @@ public:
     // setting changes. clock: seconds, for the calibration window and the lid filter
     LeapTracker(ConfigStore& store, EyeId eye, OnnxSessionFactory factory = create_inference_session,
                 std::function<double()> clock = now_s);
-    ~LeapTracker();  // stop()
+    ~LeapTracker();
     LeapTracker(const LeapTracker&) = delete;
     LeapTracker& operator=(const LeapTracker&) = delete;
 
@@ -77,9 +77,6 @@ public:
     // clean: the same picture without drawings, which the model gets. Edits the store when calibration values change and
     // saves it when a calibration completes
     LeapFrame run(const Config& config, const cv::Mat& gray, const cv::Mat& clean);
-
-    // Ends the worker after the inference it is in. Safe to call again; run() gives no new results afterwards
-    void stop();
 
 private:
     struct Impl;

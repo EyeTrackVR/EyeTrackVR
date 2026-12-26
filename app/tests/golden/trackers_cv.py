@@ -146,9 +146,8 @@ def make_dilation():
         average = 0 if i < 250 else 6
         out = tracker.intense(w, h, x, y, frame, 200, average)
         rows.append([w, h, x, y, average, round(float(out), 12)])
-    print("dilation", rows[-1], tracker.maxval, int(tracker.data[:, :-1].astype(np.int64).sum()))
-    total = int(tracker.data[:, :-1].astype(np.int64).sum())
-    save("dilation.json", {"start": 20.0, "maxval": float(tracker.maxval), "sum": total, "rows": rows})
+    print("dilation", rows[-1])
+    save("dilation.json", {"start": 20.0, "rows": rows})
 
 
 def reset_shared_state():

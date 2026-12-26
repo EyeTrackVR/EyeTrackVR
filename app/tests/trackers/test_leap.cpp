@@ -4,18 +4,14 @@
 #include <random>
 
 #include "golden_images.hpp"
+#include "platform/private_files.hpp"
+#include "support.hpp"
 #include "trackers/leap.hpp"
 
 using namespace etvr;
 namespace fs = std::filesystem;
 
 namespace {
-
-struct TempDir {
-    fs::path path = fs::temp_directory_path() / ("etvr-leap-" + std::to_string(std::random_device{}()));
-    TempDir() { fs::create_directories(path); }
-    ~TempDir() { fs::remove_all(path); }
-};
 
 // Answers every frame with the same landmarks, but fails on the first and gives no numbers on the second
 class FakeSession final : public OnnxSession {
@@ -53,9 +49,9 @@ LeapFrame track(LeapTracker& tracker, const ConfigStore& store, const cv::Mat& i
 }  // namespace
 
 TEST_CASE("LEAP finds the pupil and the lids like Python") {
-    const auto golden = golden_json("leap.json");
-    TempDir dir;
-    ConfigStore store(dir.path);
+    const auto golden = golden_json("trackers/leap.json");
+    private_files::TempDir dir{"etvr-trackers-"};
+    ConfigStore store(dir.path());
     store.edit([&](Config& c) {
         c.left_eye.leap_calibrated = true;
         c.left_eye.leap_calibration_percentile_90 = golden["percentile_90"];
@@ -83,9 +79,9 @@ TEST_CASE("LEAP finds the pupil and the lids like Python") {
 }
 
 TEST_CASE("the lid calibration takes the same steps as Python") {
-    const auto golden = golden_json("leap_lid.json");
-    TempDir dir;
-    ConfigStore store(dir.path);
+    const auto golden = golden_json("trackers/leap_lid.json");
+    private_files::TempDir dir{"etvr-trackers-"};
+    ConfigStore store(dir.path());
     store.edit([&](Config& c) {
         c.settings.leap_calibration_duration = golden["duration"];
         c.right_eye.leap_lid_metric_version = 0;
@@ -105,7 +101,7 @@ TEST_CASE("the lid calibration takes the same steps as Python") {
         CHECK(camera.leap_calibration_percentile_90 == doctest::Approx(row[5].get<double>()).epsilon(1e-9));
         CHECK(camera.leap_calibration_percentile_2 == doctest::Approx(row[6].get<double>()).epsilon(1e-9));
         if (camera.leap_calibrated && !was_calibrated) {
-            ConfigStore restarted(dir.path);
+            ConfigStore restarted(dir.path());
             restarted.load();
             CHECK(restarted.get()->right_eye.leap_calibrated);
         }
@@ -114,8 +110,8 @@ TEST_CASE("the lid calibration takes the same steps as Python") {
 }
 
 TEST_CASE("LEAP: the GPU setting applies while running, and bad frames do not end it") {
-    TempDir dir;
-    ConfigStore store(dir.path);
+    private_files::TempDir dir{"etvr-trackers-"};
+    ConfigStore store(dir.path());
     store.edit([](Config& c) {
         c.left_eye.leap_calibrated = true;
         c.left_eye.leap_calibration_percentile_90 = 0.3;
@@ -143,11 +139,4 @@ TEST_CASE("LEAP: the GPU setting applies while running, and bad frames do not en
     store.edit([](Config& c) { c.settings.gui_use_gpu = false; });
     CHECK(track(tracker, store, image).result->x == 40);
     CHECK(gpu_built == 1);
-
-    // Stopped: the last result stays
-    tracker.stop();
-    const int runs = cpu_runs;
-    CHECK(tracker.run(*store.get(), image, image).result->x == 40);
-    CHECK(tracker.run(*store.get(), image, image).preview.data == image.data);
-    CHECK(cpu_runs == runs);
 }

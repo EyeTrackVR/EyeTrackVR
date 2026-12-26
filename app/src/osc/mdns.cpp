@@ -5,6 +5,7 @@
 #include <deque>
 #include <exception>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 
 namespace etvr::mdns {
@@ -167,7 +168,7 @@ std::optional<Query> parse_query(std::string_view packet) {
         Question question;
         uint16_t type_class = 0;
         if (!reader.name(question.name) || !reader.u16(question.type) || !reader.u16(type_class)) return std::nullopt;
-        for (char& c : question.name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        question.name = ascii::lower(question.name);
         while (!question.name.empty() && question.name.back() == '.') question.name.pop_back();
         question.unicast = (type_class & kTopBit) != 0;
         query.questions.push_back(std::move(question));
@@ -278,7 +279,7 @@ std::optional<net::Endpoint> discover_vrchat_oscquery(double timeout_s, const Ev
         if (received == Socket::Received::Error && ++errors >= kMaxReceiveErrors) return std::nullopt;
         if (received != Socket::Received::Packet) continue;
         for (const SrvRecord& record : parse_srv_records(packet.data)) {
-            if (record.owner.rfind(instance_prefix, 0) == 0 && record.owner.find(kOscJsonService) != std::string::npos) {
+            if (record.owner.starts_with(instance_prefix) && record.owner.find(kOscJsonService) != std::string::npos) {
                 return net::Endpoint{net::kLoopback, static_cast<uint16_t>(record.port)};
             }
         }

@@ -4,6 +4,7 @@
 #include "fake_overlay.hpp"
 #include "run_env.hpp"
 #include "scripted_overlay.hpp"
+#include "support.hpp"
 
 using namespace etvr;
 using namespace etvr::test;
@@ -32,7 +33,7 @@ TEST_CASE("one run has the overlay until its program is gone, then the next may 
     REQUIRE(runs.start_ellipse({}, true));
     CHECK(calibration_state::overlay_active());
     CHECK_FALSE(calibration_state::overlay_run());  // it can't be asked to stop
-    CHECK_FALSE(runs.start_range_check({}, true));
+    CHECK_FALSE(runs.start_smartcal({}, true));
     CHECK_FALSE(runs.start_gaze_preview(true));
     CHECK_FALSE(runs.gaze_preview_running());
     REQUIRE(wait_until([&] { return env.sounds() == Strings{"completed.wav"}; }));
@@ -55,14 +56,11 @@ TEST_CASE("a missing overlay is only reported when the user asked") {
         runs.wait();
         CHECK(runs.start_smartcal({}, notify));
         runs.wait();
-        CHECK(runs.start_range_check({}, notify));
-        runs.wait();
         CHECK(runs.start_gaze_preview(notify));
         runs.wait();
         CHECK_FALSE(runs.start_expression_refinement(notify));
     }
-    CHECK(env.notices() == Strings{"status.overlay_missing", "status.overlay_missing", "status.overlay_missing", "status.overlay_missing",
-                                   "refine.no_model"});
+    CHECK(env.notices() == Strings{kOverlayMissing, kOverlayMissing, kOverlayMissing, "refine.no_model"});
     CHECK_FALSE(calibration_state::overlay_active());
 }
 

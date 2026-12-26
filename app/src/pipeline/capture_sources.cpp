@@ -10,18 +10,13 @@
 #include "camera/psvr2_toolkit.hpp"
 #include "camera/quest_link.hpp"
 #include "camera/source_address.hpp"
+#include "core/ascii.hpp"
 #include "core/ui_thread.hpp"
 
 namespace etvr {
 namespace {
 
-bool has_text(const CaptureSource& source) { return !source_address::trimmed(source_text(source)).empty(); }
-
-std::string lower(std::string_view text) {
-    std::string out(text);
-    std::transform(out.begin(), out.end(), out.begin(), source_address::lower);
-    return out;
-}
+bool has_text(const CaptureSource& source) { return !ascii::trimmed(source_text(source)).empty(); }
 
 bool is_number(std::string_view text) {
     return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
@@ -61,19 +56,17 @@ const std::string* SourceMap::label_of(std::string_view source) const {
 }
 
 CaptureSource normalize_camera_input(std::string_view field, const SourceMap& labels) {
-    std::string_view value = source_address::trimmed(field);
+    std::string_view value = ascii::trimmed(field);
     if (value.empty()) return {};
     if (const std::string* source = labels.source_of(value)) value = *source;
     int index = 0;
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), index);
     if (error == std::errc() && end == value.data() + value.size()) return index;
 
-    const auto starts = [&](std::string_view prefix) { return value.substr(0, prefix.size()) == prefix; };
-    const auto ends = [name = lower(value)](std::string_view suffix) {
-        return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-    const bool complete = value.size() <= 5 || value.find("://") != std::string_view::npos || starts("COM") || starts("/dev") ||
-                          starts("uvc:") || ends(".mp4") || ends(".avi") || ends(".mkv") || ends(".mov");
+    const std::string name = ascii::lower(value);
+    const bool complete = value.size() <= 5 || value.find("://") != std::string_view::npos || value.starts_with("COM") ||
+                          value.starts_with("/dev") || value.starts_with("uvc:") || name.ends_with(".mp4") || name.ends_with(".avi") ||
+                          name.ends_with(".mkv") || name.ends_with(".mov");
     return complete ? std::string(value) : http_source_url(value);
 }
 
@@ -198,9 +191,9 @@ void SourceScanner::start(std::vector<CaptureSource> skip_serial, Update on_upda
 // ---- Which source is which eye
 
 SourceKind source_kind(std::string_view value) {
-    const std::string_view text = source_address::trimmed(value);
-    if (text.substr(0, 4) == "uvc:" || is_number(text)) return SourceKind::Uvc;
-    if (source_address::equals(text.substr(0, 3), "com") || text.substr(0, 4) == "/dev") return SourceKind::Serial;
+    const std::string_view text = ascii::trimmed(value);
+    if (text.starts_with("uvc:") || is_number(text)) return SourceKind::Uvc;
+    if (ascii::equals(text.substr(0, 3), "com") || text.starts_with("/dev")) return SourceKind::Serial;
     const CaptureSource source = std::string(text);
     if (is_frame_capture_source(source)) return SourceKind::Frame;
     if (is_psvr2_source(source)) return SourceKind::Psvr2;
@@ -216,7 +209,7 @@ std::vector<FoundSource> sources_from_scan(const SourceMap& map) {
 }
 
 std::optional<EyeId> side_hint(const FoundSource& source) {
-    const std::string text = lower(source.label + " " + source.value);
+    const std::string text = ascii::lower(source.label + " " + source.value);
     const bool left = names(text, "left"), right = names(text, "right");
     if (left == right) return std::nullopt;
     return left ? EyeId::Left : EyeId::Right;
@@ -225,7 +218,7 @@ std::optional<EyeId> side_hint(const FoundSource& source) {
 std::string source_label(const CaptureSource& source) {
     std::string text = source_text(source);
     if (is_psvr2_source(source)) return psvr2::kLabel;
-    if (text.rfind("uvc:", 0) != 0) return text;
+    if (!text.starts_with("uvc:")) return text;
     std::string name = parse_uvc_named_source(text).first;
     return name.empty() ? text : name;
 }
@@ -241,7 +234,7 @@ Assignment proposed_assignment(std::string_view headset, const std::vector<Found
         // One camera sees both eyes
         std::vector<const FoundSource*> named;
         for (const FoundSource& source : sources) {
-            const std::string label = lower(source.label);
+            const std::string label = ascii::lower(source.label);
             for (const char* name : {"bigeye", "bigscreen", "beyond"}) {
                 if (label.find(name) == std::string::npos) continue;
                 named.push_back(&source);

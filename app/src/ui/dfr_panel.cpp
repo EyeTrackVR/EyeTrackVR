@@ -32,7 +32,7 @@ const std::string& method_label(dfr::Method method) {
 // Another sentence, after a space where the language has them
 void add_sentence(std::string& text, const std::string& more) {
     constexpr std::string_view kFullStop = "\xE3\x80\x82";  // of Chinese and Japanese
-    const bool wide = text.size() >= kFullStop.size() && text.compare(text.size() - kFullStop.size(), kFullStop.size(), kFullStop) == 0;
+    const bool wide = text.ends_with(kFullStop);
     text += (wide ? "" : " ") + more;
 }
 
@@ -136,26 +136,9 @@ void DfrPanel::set_up() {
     if (setting_up_) return;
     setting_up_ = true;
     step_.reset();
-    // Downloads and the Windows prompt take minutes at worst and can't be stopped, so nobody waits for this thread.
-    // It touches nothing of this object: what it has to say goes to the UI thread, if the panel is still there
-    std::thread([this, alive = std::weak_ptr<int>(alive_), set_up = deps_.set_up, tool_dir = controller_.tool_dir()] {
-        log::set_thread_name("DfrSetup");
-        const auto tell = [this, alive](std::function<void(DfrPanel&)> what) {
-            ui_thread::post([this, alive, what = std::move(what)] {
-                if (!alive.expired()) what(*this);
-            });
-        };
-        dfr_setup::Failure failure = dfr_setup::Failure::DownloadFailed;
-        try {
-            const paths::fs::path done = set_up(tool_dir, [&](dfr_setup::Step step) { tell([step](DfrPanel& p) { p.step_ = step; }); });
-            return tell([done](DfrPanel& p) { p.set_up_done(done); });
-        } catch (const dfr_setup::SetupError& e) {
-            failure = e.reason;
-        } catch (const std::exception& e) {
-            logger.error("DFR setup failed: {}", e.what());
-        }
-        tell([failure](DfrPanel& p) { p.set_up_failed(failure); });
-    }).detach();
+    dfr_setup::run_detached(
+        "DfrSetup", "DFR setup", deps_.set_up, controller_.tool_dir(), alive_, [this](dfr_setup::Step step) { step_ = step; },
+        [this](const paths::fs::path& tool_dir) { set_up_done(tool_dir); }, [this](dfr_setup::Failure reason) { set_up_failed(reason); });
 }
 
 void DfrPanel::set_up_done(const paths::fs::path& tool_dir) {
@@ -178,7 +161,7 @@ void DfrPanel::set_up_done(const paths::fs::path& tool_dir) {
                     if (yes && !alive.expired()) run([] { quad_views::apply_settings(true); });
                 });
             // PimaxMagic4All is ready either way; only OpenXR games miss out
-            if (!quad_views) dialogs::show_warning(tr("dfr.section"), tr("dfr.setup_quad_views_failed"));
+            if (!quad_views) dialogs::show_message(tr("dfr.section"), tr("dfr.setup_quad_views_failed"));
         });
     });
 }
@@ -186,7 +169,7 @@ void DfrPanel::set_up_done(const paths::fs::path& tool_dir) {
 void DfrPanel::set_up_failed(dfr_setup::Failure reason) {
     setting_up_ = false;
     run([this] { controller_.recheck_setup(); });
-    dialogs::show_warning(tr("dfr.section"), tr(std::string("dfr.setup_") + dfr_setup::failure_key(reason)));
+    dialogs::show_message(tr("dfr.section"), tr(std::string("dfr.setup_") + dfr_setup::failure_key(reason)));
 }
 
 // ---- What is shown

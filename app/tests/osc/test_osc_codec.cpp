@@ -24,7 +24,6 @@ TEST_CASE("every argument type is encoded as python-osc does, and read back") {
     const OscArgs args = {true, false, int32_t{-3}, int32_t{2147483647}, 0.1, -1.5e-7, "caf\xc3\xa9"s, ""s, OscBytes{1, 2, 3}};
     const std::string packet = osc::encode_message("/a/b", args);
     CHECK(packet == osc_test::base64_decode(osc_test::golden().at("all_argument_types").get<std::string>()));
-    CHECK(osc::encode_message_to(osc::encode_string("/a/b"), args) == packet);
     const auto parsed = osc::parse(packet);
     REQUIRE(parsed.size() == 1);
     CHECK(parsed[0].address == "/a/b");

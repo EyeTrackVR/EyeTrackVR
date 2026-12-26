@@ -197,8 +197,6 @@ private:
 
 }  // namespace
 
-bool available() { return true; }
-
 void run(const Options& options, const std::function<void(Window&)>& control) {
     @autoreleasepool {
         MacWindow window(options);

@@ -67,6 +67,38 @@ private:
     double latency_ms_ = 0.0;
 };
 
+// Keeps the tracking at max_hz on average, 0 for no limit. A camera of about that speed delivers now a little early, now a
+// little late, and its frames must not wait for that. One that comes much too early is left out for the next one, which is
+// fresher than the same one after a wait. When no next one comes in time, as with frames that arrive in bursts, none is waited
+// for for a while. Two frames that arrive together after a break are both tracked, unless spaced is set: then the second one
+// waits for as long as between two frames. NEXT needs that: its smoother takes a lid that moves a whole frame's way in less
+// time for a blink, and holds the gaze. Times are of one clock, in seconds. One thread
+class TrackingLimit {
+public:
+    struct Early {
+        double pause;     // no frame before that is wanted
+        double for_next;  // then how long to wait for the next frame, may be 0. Without one the newest so far is tracked
+    };
+    // For a frame that is there now. Empty: track it
+    std::optional<Early> early(double now, int max_hz, bool spaced);
+    void none_came(double now) { no_patience_until_ = now + kNoPatienceS; }  // for_next passed without a frame
+    void track(double now, int max_hz);                                      // one is tracked now
+
+private:
+    // In shares of the time between two frames
+    static constexpr double kEarly = 0.3;
+    static constexpr double kPatience = 1.3;
+    static constexpr double kCredit = 1.0;    // what the first frame after a break may make up for
+    static constexpr double kTogether = 0.5;  // frames closer than this arrived together
+    static constexpr double kNoPatienceS = 1.0;
+
+    static constexpr double kNever = -std::numeric_limits<double>::infinity();
+    double due_ = kNever;       // when the last one should have come
+    double last_ = kNever;      // when it was tracked, or would have been had its wait not ended late
+    double planned_ = -kNever;  // when a wait of early() ends
+    double no_patience_until_ = kNever;
+};
+
 // The user's gaze multiplier: value * scale, kept in -1..1. NaN stays NaN
 double scale_gaze(double value, double scale);
 // Pupil axes in pixels for EllipseBasedPupilDilation. measured counts for RANSAC 3D and AHRAC only, and when both are above

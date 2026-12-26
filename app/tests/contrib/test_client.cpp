@@ -382,6 +382,20 @@ TEST_CASE_FIXTURE(Setup, "one operation at a time, across instances") {
     CHECK(other.exclusive());
 }
 
+TEST_CASE_FIXTURE(Setup, "what a crash left unencrypted goes with the next operation, receipts and payloads stay") {
+    const fs::path private_folder = folder.path() / "private";
+    const std::string sid = prepare();
+    for (const char* name : {"prepare-abc", "logs-abc"}) {
+        fs::create_directory(private_folder / name);
+        paths::atomic_write(private_folder / name / "dataset.zip", "plain");
+    }
+    CHECK(client.exclusive());
+    CHECK_FALSE(fs::exists(private_folder / "prepare-abc"));
+    CHECK_FALSE(fs::exists(private_folder / "logs-abc"));
+    CHECK(fs::exists(client.payload_path(sid)));
+    CHECK(client.receipts().size() == 1);
+}
+
 TEST_CASE("the service address is a bare https origin, or http on this computer") {
     CHECK(service_origin("https://verify.example/") == "https://verify.example");
     CHECK(service_origin("http://127.0.0.1:80") == "http://127.0.0.1:80");

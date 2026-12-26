@@ -1,8 +1,7 @@
-#include <atomic>
 #include <memory>
 #include <string>
 
-#include "contrib/client.hpp"
+#include "../contrib/fake_service.hpp"
 #include "core/clock.hpp"
 #include "core/ui_thread.hpp"
 #include "doctest.h"
@@ -16,33 +15,8 @@ using test::widget_rect;
 
 namespace {
 
-// Publishes a notice; everything after that finds no network
-struct FakeService final : http::Client {
-    bool offline = false;
-    std::atomic<int> configs{0}, others{0};
-    http::Response send(const http::Request& request) override {
-        const bool config = request.url.find("/v1/config") != std::string::npos;
-        (config ? configs : others)++;
-        if (offline || !config) throw http::Error(http::ErrorKind::HostNotFound, "no network");
-        http::Response response;
-        response.status = 200;
-        response.body = Json{{"protocol", contrib::kProtocol},
-                             {"enabled", true},
-                             {"recipients", contrib::pinned_recipients(contrib::kService)},
-                             {"chunk_bytes", 8192},
-                             {"max_bytes", {{"dataset", 131072}, {"issue", 65536}}},
-                             {"terms",
-                              {{"dataset", {{"version", "dataset-test"}, {"text", "18+ dataset notice"}}},
-                               {"issue", {{"version", "issue-test"}, {"text", "Notice\n\nWho we are. Us.\n\n- One\n- Two"}}}}},
-                             {"issue_quota_full", nullptr}}
-                            .dump();
-        return response;
-    }
-    std::unique_ptr<http::Stream> open(const http::Request&) override { return nullptr; }
-};
-
 struct Screen {
-    test::TempConfig settings{"bug-report"};
+    test::TempConfig settings;
     private_files::TempDir folder{"etvr-reports-"};
     FakeService service;
     test::FakeNavigator navigator;
@@ -56,13 +30,17 @@ struct Screen {
     };
 
     explicit Screen(const test::ShotOptions& options = {.width = 900, .height = 760}, bool offline = false) : shot(options) {
-        service.offline = offline;
+        service.config["terms"]["issue"]["text"] = "Notice\n\nWho we are. Us.\n\n- One\n- Two";
+        if (offline) answer([](const FakeService::Seen&) { return FakeService::Answer{0, {}, ""}; });
         contrib::ReportSession::Options session;
-        session.client.directory = folder.path();
-        session.client.http = &service;
+        session.client = service.client_options(folder.path());
         session.verify = [](const std::string&, const Event&, const auto&) { return std::string("token"); };
         page = std::make_unique<BugReportPage>(AppContext{settings.config, navigator}, std::move(session));
         page->on_show();
+    }
+    void answer(std::function<std::optional<FakeService::Answer>(const FakeService::Seen&)> with) {
+        const std::lock_guard lock(service.mutex);
+        service.intercept = std::move(with);
     }
     template <class Done> bool until(const Done& done) {
         for (const double end = now_s() + 10; !done(); sleep_s(0.002)) {
@@ -101,14 +79,36 @@ TEST_CASE("a report needs both consents, and asks for them again after a failure
     CHECK_FALSE(screen.can_send());
     screen.click("###transfer", test::kCheckboxId);
     CHECK(screen.can_send());
+    screen.answer([](const FakeService::Seen&) { return FakeService::Answer{503, {}, ""}; });
     screen.click("###send");
-    REQUIRE(screen.until([&] { return screen.service.others > 0; }));
     REQUIRE(screen.until([&] { return screen.idle(); }));
     CHECK_FALSE(screen.can_send());
     screen.shot.keep("bug-report-failed");
     screen.click("###agree", test::kCheckboxId);
     screen.click("###transfer", test::kCheckboxId);
     CHECK(screen.can_send());
+}
+
+TEST_CASE("a delivered report shows its ID to copy, and a new one starts with an empty form") {
+    static std::string clipboard;
+    Screen screen;
+    cui_platform_iface platform{};
+    platform.set_clipboard = [](void*, const char* text) { clipboard = text; };
+    cui_set_platform(screen.shot.ctx(), &platform);
+    REQUIRE(screen.until([&] { return screen.idle(); }));
+    screen.click("###agree", test::kCheckboxId);
+    screen.click("###transfer", test::kCheckboxId);
+    REQUIRE(screen.can_send());
+    screen.click("###send");
+    REQUIRE(screen.until([&] { return widget_rect(screen.shot.ctx(), {}, "###copy").w > 0; }));
+    screen.shot.keep("bug-report-sent");
+    screen.click("###copy");
+    REQUIRE(screen.service.submissions.size() == 1);
+    CHECK(clipboard == screen.service.submissions.begin()->first);
+    CHECK(screen.service.submissions.begin()->second.status == "pending");
+    screen.click(tr("bug_report.new_report_btn").c_str());
+    REQUIRE(screen.until([&] { return screen.idle(); }));
+    CHECK_FALSE(screen.can_send());  // it asks for the consents again
 }
 
 TEST_CASE("a report without a text can't be sent") {
@@ -131,11 +131,12 @@ TEST_CASE("a report without a text can't be sent") {
 TEST_CASE("without a connection the page says so, closes, and asks again when it opens") {
     Screen screen({.width = 720, .height = 540, .language = "de"}, true);
     REQUIRE(screen.until([&] { return screen.idle(); }));
-    CHECK(screen.service.configs == 1);
+    const size_t asked = screen.service.count("GET", "/v1/config");
+    CHECK(asked > 0);
     screen.shot.keep("bug-report-offline");
     screen.click("###close");
     CHECK(screen.navigator.page == "tracking");
-    screen.service.offline = false;
+    screen.answer({});
     screen.page->on_show();
-    CHECK(screen.until([&] { return screen.service.configs == 2; }));
+    CHECK(screen.until([&] { return screen.service.count("GET", "/v1/config") > asked; }));
 }

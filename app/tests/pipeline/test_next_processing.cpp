@@ -2,11 +2,12 @@
 #include <opencv2/imgproc.hpp>
 
 #include "../next/next_helpers.hpp"
-#include "../trackers/temp_dir.hpp"
 #include "core/calibration_state.hpp"
 #include "core/log.hpp"
 #include "next/next_stereo_model.hpp"
 #include "pipeline/next_processing.hpp"
+#include "platform/private_files.hpp"
+#include "set_camera.hpp"
 
 using namespace etvr;
 using next_test::fake_model;
@@ -19,8 +20,8 @@ namespace {
 smartcal::Transform fit_moved_by(double x) { return {{1, 0, 0, 1, 0, 1}, {x, 0}, "angle"}; }
 
 struct Rig {
-    TempDir dir;
-    ConfigStore store{dir.path};
+    private_files::TempDir dir{"etvr-pipeline-"};
+    ConfigStore store{dir.path()};
     double now = 10.0;
     std::string model_file = "models/NEXT_A.onnx";
     std::shared_ptr<FakeModel> own = fake_model(3, 8, {0.5f, 0.8f, 0, 0, 0});
@@ -40,7 +41,7 @@ struct Rig {
     ~Rig() { log::set_sink(nullptr); }
 
     void set(const Json& settings) { store.update(settings); }
-    void set_camera(EyeId eye, const Json& fields) { store.update_eye(eye, fields, false, false); }
+    void set_camera(EyeId eye, const Json& fields) { pipeline_test::set_camera(store, eye, fields); }
     std::function<double()> clock() {
         return [this] { return now; };
     }
@@ -49,9 +50,9 @@ struct Rig {
         out.coordinator = [this](std::string_view, bool) { return shared; };
         out.generation = [this] { return generation; };
         out.remote = [this](const auto&) { return remote; };
-        out.runner = [this](const std::string& variant, bool gpu, EyeId eye) {
+        out.runner = [this](const std::string&, bool, EyeId eye) {
             ++runners;
-            return std::make_unique<NextRunner>(variant, gpu, eye, NextSession(model_file, std::make_unique<FakeSession>(own)), clock());
+            return std::make_unique<NextRunner>(eye, NextSession(model_file, std::make_unique<FakeSession>(own)), clock());
         };
         return out;
     }

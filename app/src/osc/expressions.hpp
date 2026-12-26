@@ -133,7 +133,6 @@ inline constexpr size_t kFaceV1Size = kFaceV1EyeKeys + kShapeCount;
 static_assert(kFaceV1Size == 102);
 // The /tracking/face/v1 payload: 14 eye bytes, then one per Shape. 0..1 becomes 0..255, not finite becomes 0
 std::array<uint8_t, kFaceV1Size> compute_face_v1(const UnifiedTrackingData& data, const SingleEyeData& combined);
-constexpr size_t face_v1_index(Shape shape) { return kFaceV1EyeKeys + static_cast<size_t>(shape); }
 
 // An eye tracker's parameter. False for the mouth, jaw, tongue, nose and head, which are a face tracker's
 bool is_eye_param(std::string_view name);

@@ -1,5 +1,7 @@
 #include "ui/app_offers.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "core/i18n.hpp"
 #include "core/log.hpp"
 #include "core/ui_thread.hpp"

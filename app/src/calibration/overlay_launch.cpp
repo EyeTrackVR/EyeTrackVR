@@ -53,7 +53,7 @@ Live& live() {
 void forget(const std::shared_ptr<process::Child>& child) {
     std::lock_guard lock(live().mutex);
     auto& children = live().children;
-    children.erase(std::remove(children.begin(), children.end(), child), children.end());
+    std::erase(children, child);
 }
 
 // The program's output file, emptied. "" when it can't be written
@@ -318,8 +318,13 @@ bool overlay_supports(std::string_view mode, const fs::path& executable, const p
 
 void report_overlay_failure(const OverlayError& error, const Overlay* overlay, bool notify) {
     using calibration_state::OverlayFailure;
+    const bool missing = dynamic_cast<const OverlayMissing*>(&error);
+    if (missing && os::kIsMac) {  // there is none for macOS: installing again would not help
+        if (notify) calibration_state::notify_user("dfr.state_unsupported");
+        return;
+    }
     OverlayFailure failure = OverlayFailure::Other;
-    if (dynamic_cast<const OverlayMissing*>(&error)) failure = OverlayFailure::MissingBinary;
+    if (missing) failure = OverlayFailure::MissingBinary;
     if (dynamic_cast<const OverlayExited*>(&error)) failure = OverlayFailure::Exited;
     calibration_state::report_overlay_failure(failure, overlay && overlay->signalled(), notify);
 }

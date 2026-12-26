@@ -14,6 +14,7 @@
 
 #include "contrib/python_json.hpp"
 #include "contrib/unicode_text.hpp"
+#include "core/ascii.hpp"
 #include "platform/zip.hpp"
 
 namespace etvr::contrib {
@@ -26,19 +27,8 @@ constexpr uint64_t kInMemory = 4ull * 1024 * 1024;  // members up to this size a
 constexpr const char* kCorrupt = "Corrupt or unsupported archive";
 constexpr const char* kTooLarge = "exceeds safe member/expanded-size limits";
 
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
-bool is_alnum(char c) { return is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
-char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c | 0x20) : c; }
-std::string lower(std::string_view text) {
-    std::string out(text);
-    std::transform(out.begin(), out.end(), out.begin(), [](char c) { return lower(c); });
-    return out;
-}
-bool ends_with(std::string_view text, std::string_view end) {
-    return text.size() >= end.size() && text.substr(text.size() - end.size()) == end;
-}
 bool is_hex(std::string_view text, size_t size) {
-    return text.size() == size && std::all_of(text.begin(), text.end(), [](char c) { return is_digit(c) || (c >= 'a' && c <= 'f'); });
+    return text.size() == size && std::all_of(text.begin(), text.end(), [](char c) { return ascii::is_digit(c) || (c >= 'a' && c <= 'f'); });
 }
 
 // A name from an archive, for a message: cut, quoted and without anything that could change the line
@@ -53,10 +43,10 @@ std::string shown(std::string_view name) {
 // v6_Abc123456_ then full_session_<eye>.avi or .mp4, <eye>_timestamps.txt or <eye>_<number>_<label>.png, in any case.
 // The eye, or nullptr for any other name
 const char* capture_eye(std::string_view text) {
-    const std::string name = lower(text);
+    const std::string name = ascii::lower(text);
     std::string_view rest = name;
     const auto take = [&rest](std::string_view word) {
-        if (rest.substr(0, word.size()) != word) return false;
+        if (!rest.starts_with(word)) return false;
         rest.remove_prefix(word.size());
         return true;
     };
@@ -67,7 +57,7 @@ const char* capture_eye(std::string_view text) {
         return count;
     };
     const auto take_eye = [&]() -> const char* { return take("left") ? "Left" : take("right") ? "Right" : nullptr; };
-    if (!take("v") || !take_all(is_digit) || !take("_") || take_all(is_alnum) != 9 || !take("_")) return nullptr;
+    if (!take("v") || !take_all(ascii::is_digit) || !take("_") || take_all(ascii::is_alnum) != 9 || !take("_")) return nullptr;
     if (take("full_session_")) {
         const char* eye = take_eye();
         return rest == ".avi" || rest == ".mp4" ? eye : nullptr;
@@ -75,16 +65,16 @@ const char* capture_eye(std::string_view text) {
     const char* eye = take_eye();
     if (!eye || !take("_")) return nullptr;
     if (rest == "timestamps.txt") return eye;
-    if (!take_all(is_digit) || !take("_") || !ends_with(rest, ".png")) return nullptr;
+    if (!take_all(ascii::is_digit) || !take("_") || !rest.ends_with(".png")) return nullptr;
     rest.remove_suffix(4);
     const bool label =
-        !rest.empty() && std::all_of(rest.begin(), rest.end(), [](char c) { return is_alnum(c) || c == '_' || c == '.' || c == '+' || c == '-'; });
+        !rest.empty() && std::all_of(rest.begin(), rest.end(), [](char c) { return ascii::is_alnum(c) || c == '_' || c == '.' || c == '+' || c == '-'; });
     return label ? eye : nullptr;
 }
 
 bool is_issue_member(std::string_view name) {
     if (name == "description.txt") return true;
-    if (name.substr(0, 4) != "log-" || !ends_with(name, ".txt") || name.size() < 9) return false;
+    if (!name.starts_with("log-") || !name.ends_with(".txt") || name.size() < 9) return false;
     const std::string_view number = name.substr(4, name.size() - 8);
     return number == "10" || (number.size() == 1 && number[0] >= '1' && number[0] <= '9');
 }
@@ -93,7 +83,7 @@ bool is_issue_member(std::string_view name) {
 
 Json parse_json(std::string_view text) {
     // nlohmann would skip a byte order mark, which Python refuses
-    if (text.substr(0, 3) == "\xEF\xBB\xBF") throw Error("Invalid JSON");
+    if (text.starts_with("\xEF\xBB\xBF")) throw Error("Invalid JSON");
     Json value = Json::parse(text, nullptr, false);
     if (value.is_discarded()) throw Error("Invalid JSON");
     return value;
@@ -236,8 +226,8 @@ template <class Work> void write_archive(const fs::path& destination, Work work)
 // The bytes of the line end that text starts with, by the rules of str.splitlines(), or 0
 size_t line_end(std::string_view text) {
     const char c = text[0];
-    if (text.substr(0, 2) == "\r\n" || text.substr(0, 2) == "\xC2\x85") return 2;
-    if (text.substr(0, 3) == "\xE2\x80\xA8" || text.substr(0, 3) == "\xE2\x80\xA9") return 3;
+    if (text.starts_with("\r\n") || text.starts_with("\xC2\x85")) return 2;
+    if (text.starts_with("\xE2\x80\xA8") || text.starts_with("\xE2\x80\xA9")) return 3;
     return (c >= '\n' && c <= '\r') || (c >= '\x1c' && c <= '\x1e') ? 1 : 0;
 }
 
@@ -252,7 +242,7 @@ std::string clean_timestamps(std::string_view text) {
         const std::string_view line = text.substr(0, size);
         text.remove_prefix(size + end);
         constexpr std::string_view kRecorded = "# Recorded on:";
-        if (line.substr(0, kRecorded.size()) == kRecorded) continue;
+        if (line.starts_with(kRecorded)) continue;
         out += separator;
         out += line;
         separator = "\n";
@@ -269,8 +259,8 @@ void check_text(zip::Reader& archive, const zip::Entry& entry, uint64_t most) {
 }
 
 void check_capture(zip::Reader& archive, const zip::Entry& entry, EyeSummary& eye, const Checkpoint& check) {
-    const std::string name = lower(entry.name);
-    if (ends_with(name, ".txt")) {
+    const std::string name = ascii::lower(entry.name);
+    if (name.ends_with(".txt")) {
         check_text(archive, entry, kMaxTimestamps);
         eye.timestamps = true;
         return;
@@ -283,7 +273,7 @@ void check_capture(zip::Reader& archive, const zip::Entry& entry, EyeSummary& ey
     });
     const std::string_view head = header;
     const auto at = [&](size_t offset, std::string_view magic) { return head.size() >= offset && head.substr(offset, magic.size()) == magic; };
-    if (ends_with(name, ".png")) {
+    if (name.ends_with(".png")) {
         if (head.size() < 24 || !at(0, "\x89PNG\r\n\x1a\n") || !at(12, "IHDR")) throw Error("Invalid PNG frame: " + shown(entry.name));
         std::array<int, 2> size{};
         for (size_t side = 0; side < 2; ++side) {
@@ -296,8 +286,8 @@ void check_capture(zip::Reader& archive, const zip::Entry& entry, EyeSummary& ey
         if (std::find(eye.frame_sizes.begin(), eye.frame_sizes.end(), size) == eye.frame_sizes.end()) eye.frame_sizes.push_back(size);
         return;
     }
-    const bool avi = ends_with(name, ".avi") && at(0, "RIFF") && at(8, "AVI ");
-    const bool mp4 = ends_with(name, ".mp4") && at(4, "ftyp");
+    const bool avi = name.ends_with(".avi") && at(0, "RIFF") && at(8, "AVI ");
+    const bool mp4 = name.ends_with(".mp4") && at(4, "ftyp");
     if (!avi && !mp4) throw Error("Invalid video container: " + shown(entry.name));
     ++eye.videos;
     eye.video_bytes += entry.size;
@@ -430,7 +420,7 @@ void dataset_bundle(const fs::path& source, const fs::path& destination, std::st
                 manifest = true;
             } else if (!is_capture_member(name)) {
                 throw Error("Unrecognized capture member: " + shown(name) + "; export a clean capture ZIP");
-            } else if (ends_with(name, "_timestamps.txt")) {
+            } else if (name.ends_with("_timestamps.txt")) {
                 target.add(name, clean_timestamps(read_member(*archive, entry, kMaxTimestamps)));
             } else if (entry.size <= kInMemory) {
                 target.add(name, read_member(*archive, entry, kInMemory));
@@ -484,7 +474,7 @@ BundleSummary inspect_bundle(const fs::path& path, Kind kind, const Checkpoint& 
     std::set<std::string_view> names;
     for (const zip::Entry& entry : entries) {
         const std::string& name = entry.name;
-        if (names.count(name) || entry.directory || name.find_first_of("/\\:") != std::string::npos || entry.symlink)
+        if (names.contains(name) || entry.directory || name.find_first_of("/\\:") != std::string::npos || entry.symlink)
             throw Error("Unsafe or duplicate archive member: " + shown(name));
         if (entry.encrypted || (entry.method != 0 && entry.method != 8)) throw Error("Unsupported archive member encoding: " + shown(name));
         names.insert(name);
@@ -508,7 +498,7 @@ BundleSummary inspect_bundle(const fs::path& path, Kind kind, const Checkpoint& 
     if (summary.submission.is_null() || summary.submission["kind"] != kind_name(kind))
         throw Error("Missing or mismatched encrypted submission record");
     if (!dataset) {
-        if (!names.count("description.txt")) throw Error("Issue description is required");
+        if (!names.contains("description.txt")) throw Error("Issue description is required");
         return summary;
     }
     if (summary.manifest.is_null()) throw Error("Capture manifest is required");

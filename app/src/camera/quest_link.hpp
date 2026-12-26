@@ -105,8 +105,7 @@ private:
 // The app's one link. Without it nothing is found and no pass comes
 namespace quest_link {
 
-void start(ConfigStore& store);  // does nothing when it runs
-void stop();                     // after the capture and tracking threads have ended. Not needed before std::_Exit
+void start(ConfigStore& store);  // does nothing when it runs, which it does until the process ends
 
 // Any thread
 std::optional<QuestPass> latest_pass();

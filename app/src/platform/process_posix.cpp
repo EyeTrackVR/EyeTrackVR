@@ -15,7 +15,7 @@
 #include <utility>
 
 #include "core/clock.hpp"
-#include "core/paths.hpp"
+#include "platform/fd_posix.hpp"
 #include "platform/process_detail.hpp"
 
 #ifdef __APPLE__
@@ -30,26 +30,6 @@ namespace {
 namespace fs = std::filesystem;
 
 [[noreturn]] void fail(int code, const std::string& what) { throw std::system_error(code, std::generic_category(), what); }
-
-class Fd {
-public:
-    Fd() = default;
-    explicit Fd(int fd) : fd_(fd) {}
-    ~Fd() { reset(); }
-    Fd(Fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
-    Fd& operator=(Fd&& other) noexcept {
-        std::swap(fd_, other.fd_);
-        return *this;
-    }
-    int get() const { return fd_; }
-    explicit operator bool() const { return fd_ >= 0; }
-    void reset() {
-        if (fd_ >= 0) close(std::exchange(fd_, -1));
-    }
-
-private:
-    int fd_ = -1;
-};
 
 // Keeps descriptors out of 0 to 2, which the child gets overwritten one by one. An empty fd is a failed call, with its errno
 Fd above_std(Fd fd, const std::string& what) {
@@ -86,7 +66,7 @@ Abandoned& abandoned() {
 void collect_abandoned() {
     std::lock_guard lock(abandoned().mutex);
     auto& pids = abandoned().pids;
-    pids.erase(std::remove_if(pids.begin(), pids.end(), [](pid_t pid) { return waitpid(pid, nullptr, WNOHANG) != 0; }), pids.end());
+    std::erase_if(pids, [](pid_t pid) { return waitpid(pid, nullptr, WNOHANG) != 0; });
 }
 
 class PosixChild final : public Child {

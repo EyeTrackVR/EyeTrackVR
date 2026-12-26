@@ -87,12 +87,12 @@ void ask_yes_no(std::string title, std::string message, std::function<void(bool 
          }});
 }
 
-void ask_yes_no_later(std::string title, std::string message, std::function<void(std::optional<bool>)> answer, std::string yes,
-                      std::string no) {
+void ask_yes_no_later(std::string title, std::string message, std::function<void(std::optional<bool>)> answer,
+                      const std::string& yes, const std::string& no) {
     ask({.title = std::move(title),
          .message = std::move(message),
-         .no = no.empty() ? tr("dialog.no") : std::move(no),
-         .yes = yes.empty() ? tr("dialog.yes") : std::move(yes),
+         .no = no.empty() ? tr("dialog.no") : no,
+         .yes = yes.empty() ? tr("dialog.yes") : yes,
          .closed = std::nullopt,
          .answer = std::move(answer)});
 }
@@ -109,18 +109,10 @@ void ask_confirm(std::string heading, std::string message, std::string confirm, 
          }});
 }
 
-void show_info(std::string title, std::string message, std::function<void()> closed) {
+void show_message(std::string title, std::string message, std::function<void()> closed) {
     ask({.title = std::move(title), .message = std::move(message), .yes = tr("dialog.ok"), .answer = [closed = std::move(closed)](Answer) {
              if (closed) closed();
          }});
-}
-
-// A warning or an error reads the same: the message says what happened
-void show_warning(std::string title, std::string message, std::function<void()> closed) {
-    show_info(std::move(title), std::move(message), std::move(closed));
-}
-void show_error(std::string title, std::string message, std::function<void()> closed) {
-    show_info(std::move(title), std::move(message), std::move(closed));
 }
 
 void frame(cui_ctx* ctx) {

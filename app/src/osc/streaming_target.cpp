@@ -5,6 +5,7 @@
 #include <fstream>
 #include <map>
 
+#include "core/ascii.hpp"
 #include "core/clock.hpp"
 #include "osc/osc_client.hpp"
 
@@ -77,9 +78,7 @@ std::string tail(const paths::fs::path& path) {
 }  // namespace
 
 bool is_auto(std::string_view address) {
-    std::string text = trimmed(address);
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text == kAuto;
+    return ascii::equals(ascii::trimmed(address), kAuto);
 }
 
 void use_auto_on_frame(ConfigStore& store, bool on_steam_frame) {
@@ -87,7 +86,7 @@ void use_auto_on_frame(ConfigStore& store, bool on_steam_frame) {
     store.edit(
         [](Config& config) {
             // VRChat runs on the PC the headset streams from, not on the headset
-            const std::string address = trimmed(config.settings.gui_osc_address);
+            const std::string address(ascii::trimmed(config.settings.gui_osc_address));
             if (address == net::kLoopback || address == "localhost") config.settings.gui_osc_address = kAuto;
             config.settings.gui_osc_auto_on_frame = true;
         },
@@ -160,7 +159,7 @@ std::optional<std::string> mdns_vrchat_host(double timeout_s, const Event* stop,
         if (!usable(source)) continue;
         const std::vector<mdns::SrvRecord> records = mdns::parse_srv_records(packet.data);
         if (std::none_of(records.begin(), records.end(),
-                         [](const mdns::SrvRecord& record) { return record.owner.rfind(mdns::kVrchatInstance, 0) == 0; })) {
+                         [](const mdns::SrvRecord& record) { return record.owner.starts_with(mdns::kVrchatInstance); })) {
             continue;
         }
         if (!own_addresses) own_addresses = own();

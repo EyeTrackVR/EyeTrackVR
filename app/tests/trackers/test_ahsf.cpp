@@ -4,12 +4,13 @@
 #include <opencv2/imgproc.hpp>
 
 #include "golden_images.hpp"
+#include "support.hpp"
 #include "trackers/ahsf.hpp"
 
 using namespace etvr;
 
 TEST_CASE("AHSF finds the pupil Python finds") {
-    for (const auto& row : golden_json("ahsf.json")) {
+    for (const auto& row : golden_json("trackers/ahsf.json")) {
         const std::string name = row["image"];
         CAPTURE(name);
         const cv::Mat eye = golden_image(name);

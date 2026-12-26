@@ -1,3 +1,5 @@
+#include <nlohmann/json.hpp>
+
 #include "calibration/calibration_actions.hpp"
 
 #include "core/ui_thread.hpp"
@@ -54,7 +56,7 @@ TEST_CASE("the button stops a Smart Calib and no other run") {
     t.actions.toggle_calibration();
     CHECK_FALSE(calibration_state::overlay_keep_going());
     calibration_state::end_overlay_run();
-    REQUIRE(calibration_state::begin_overlay_run(OverlayRun::RangeCheck));
+    REQUIRE(calibration_state::begin_overlay_run(OverlayRun::Refine));
     CHECK_FALSE(t.actions.calibrating());
     t.actions.toggle_calibration();
     CHECK(calibration_state::overlay_keep_going());

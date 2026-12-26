@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <locale>
 #include <mutex>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -17,6 +15,7 @@
 #include "next/next_eye_gaze.hpp"
 #include "next/next_view.hpp"
 #include "next/quest_next.hpp"
+#include "trackers/one_euro_filter.hpp"
 
 namespace etvr {
 namespace {
@@ -28,11 +27,8 @@ constexpr double kLogEveryS = 5.0;
 constexpr double kClosedBelow = 0.08;
 
 double setting_number(const std::string& text) {
-    std::istringstream in(text);
-    in.imbue(std::locale::classic());
-    double value = 0;
-    if (!(in >> value) || !(in >> std::ws).eof()) throw std::invalid_argument("not a number in the filter settings: '" + text + "'");
-    return value;
+    if (const auto value = filter_setting(text)) return *value;
+    throw std::invalid_argument("not a number in the filter settings: '" + text + "'");
 }
 
 // NaN stays NaN
@@ -96,7 +92,7 @@ NextModels NextModels::real() {
     NextModels models;
     models.coordinator = [](std::string_view variant, bool use_gpu) { return get_stereo_coordinator(variant, use_gpu); };
     models.runner = [](const std::string& variant, bool use_gpu, EyeId eye) {
-        return std::make_unique<NextRunner>(variant, use_gpu, eye);
+        return std::make_unique<NextRunner>(eye, load_next_session(model_file_for_variant(variant), use_gpu, "NEXT " + variant));
     };
     models.generation = coordinator_generation;
     models.remote = remote_coordinator;

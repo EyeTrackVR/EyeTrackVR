@@ -38,8 +38,6 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// False when this system has no usable engine (WebView2, WKWebView, WebKitGTK or the downloaded browser)
-bool available();
 // Opens the window and blocks until it is closed and control has returned. Call it on the main thread. Nothing is kept on disk
 // (private mode); links to new windows, downloads, file addresses and developer tools are off. control runs on a worker
 // thread and may return early; the window then stays open until closed. Throws std::runtime_error when no window can be made,

@@ -22,6 +22,7 @@
 
 #include "core/clock.hpp"
 #include "core/log.hpp"
+#include "platform/fd_posix.hpp"
 #include "platform/private_files.hpp"
 #include "platform/process.hpp"
 #include "platform/webview_engine_window.hpp"
@@ -115,22 +116,6 @@ socket.on('data', async (part) => {
 )js";
 
 [[noreturn]] void fail(const char* what) { throw std::system_error(errno, std::generic_category(), what); }
-
-class Fd {
-public:
-    explicit Fd(int fd = -1) : fd_(fd) {}
-    ~Fd() { reset(); }
-    Fd(const Fd&) = delete;
-    Fd& operator=(const Fd&) = delete;
-    int get() const { return fd_; }
-    void reset(int fd = -1) {
-        if (fd_ >= 0) ::close(fd_);
-        fd_ = fd;
-    }
-
-private:
-    int fd_;
-};
 
 // Chromium ends itself when it can't build its sandbox. Containers and Ubuntu 24.04 forbid the user namespaces it needs, some only
 // what is done inside them, so this tries just that

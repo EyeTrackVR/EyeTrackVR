@@ -32,7 +32,7 @@ bool is_problem(std::string_view entry) {
     if (!has_stamp(entry)) return false;
     const std::string_view rest = entry.substr(kStamp);
     for (const std::string_view level : {"WARNING", "ERROR", "CRITICAL"}) {
-        if (rest.substr(0, level.size()) != level) continue;
+        if (!rest.starts_with(level)) continue;
         const std::u32string next = unicode::decode(rest.substr(level.size(), 4));
         return next.empty() || !unicode::is_word(next[0]);
     }
@@ -124,7 +124,7 @@ std::optional<fs::path> previous_log(const fs::path& current, const fs::path& di
     std::error_code ec;
     for (fs::directory_iterator entry(directory, ec), end; !ec && entry != end; entry.increment(ec)) {
         const std::string name = paths::to_utf8(entry->path().filename());
-        if (name.rfind("eyetrackapp-", 0) != 0 || entry->path().extension() != ".log") continue;
+        if (!name.starts_with("eyetrackapp-") || entry->path().extension() != ".log") continue;
         std::error_code same_ec;
         if (!current.empty() && fs::equivalent(entry->path(), current, same_ec)) continue;
         logs.emplace_back(entry->last_write_time(same_ec), entry->path());
@@ -140,7 +140,7 @@ std::vector<fs::path> session_log_files(const fs::path& source) {
     const fs::path folder = source.has_parent_path() ? source.parent_path() : fs::path(".");
     for (fs::directory_iterator entry(folder, ec), end; !ec && entry != end; entry.increment(ec)) {
         const std::string name = paths::to_utf8(entry->path().filename());
-        if (name.rfind(prefix, 0) != 0) continue;
+        if (!name.starts_with(prefix)) continue;
         const std::string number = name.substr(prefix.size());
         if (number.empty() || number.size() > 6 || number.find_first_not_of("0123456789") != std::string::npos) continue;
         rotated.emplace_back(std::stoi(number), entry->path());
@@ -225,7 +225,7 @@ void write_tail(const fs::path& source, const fs::path& destination, size_t limi
         }
     }
     std::string text = unicode::to_valid(data);
-    text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
+    std::erase(text, '\0');
     const bool crlf = text.find("\r\n") != std::string::npos;
     if (crlf) replace_all(text, "\r\n", "\n");
     CondensedLog log = condense_log(text, limit, crlf ? 2 : 1);

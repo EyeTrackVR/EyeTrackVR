@@ -117,10 +117,7 @@ struct DaddyTracker::Impl {
 DaddyTracker::DaddyTracker(const OnnxSessionFactory& factory, std::function<double()> clock, bool use_gpu) {
     const bool on_gpu = use_gpu && kAccelerated;
     auto session = open_session(factory, on_gpu);
-    OneEuroOptions options;
-    options.min_cutoff = 0.0004;
-    options.beta = 0.9;
-    OneEuroFilter filter(std::vector<double>(kLandmarks * 2, 0.0), options, clock());
+    OneEuroFilter filter(std::vector<double>(kLandmarks * 2, 0.0), {.min_cutoff = 0.0004, .beta = 0.9}, clock());
     impl_.reset(new Impl{factory, on_gpu, std::move(session), std::move(clock), std::move(filter)});
 }
 

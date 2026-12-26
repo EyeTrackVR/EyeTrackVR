@@ -11,6 +11,7 @@
 #include "core/log.hpp"
 #include "doctest.h"
 #include "platform/private_files.hpp"
+#include "support.hpp"
 
 #ifdef __linux__
 #include <sys/mman.h>
@@ -92,15 +93,6 @@ FrameEyeService::ClientFactory clients_of(Service& service) {
     return [&service] { return std::make_unique<FakeClient>(service); };
 }
 
-bool wait_for(const std::function<bool()>& condition) {
-    const double deadline = now_s() + 5;
-    while (!condition()) {
-        if (now_s() > deadline) return false;
-        sleep_s(0.002);
-    }
-    return true;
-}
-
 }  // namespace
 
 TEST_CASE("frame sources name an eye") {
@@ -158,7 +150,7 @@ TEST_CASE("the service publishes cut, upright pictures") {
     Service dsp;
     FrameEyeService service(clients_of(dsp), quick());
     service.subscribe();
-    REQUIRE(wait_for([&] { return service.state().camera_fps == 90.0; }));
+    REQUIRE(wait_until([&] { return service.state().camera_fps == 90.0; }));
     dsp.left = 3;
     auto picture = service.latest(EyeId::Left, 0, 5);
     REQUIRE(picture);
@@ -183,7 +175,7 @@ TEST_CASE("pictures already in the ring at connect are skipped") {
     dsp.right = 5;
     FrameEyeService service(clients_of(dsp), quick());
     service.subscribe();
-    REQUIRE(wait_for([&] { return service.state().camera_fps == 90.0; }));
+    REQUIRE(wait_until([&] { return service.state().camera_fps == 90.0; }));
     CHECK_FALSE(service.latest(EyeId::Left, 0, 0.05));
     CHECK_FALSE(service.latest(EyeId::Right, 0, 0));
     dsp.left = 3;
@@ -205,8 +197,8 @@ TEST_CASE("a gap in the pictures waits instead of reconnecting") {
     {
         FrameEyeService service(clients_of(dsp), timing);
         service.subscribe();
-        CHECK(wait_for([&] { return service.state().waiting; }));
-        CHECK(wait_for([&] {
+        CHECK(wait_until([&] { return service.state().waiting; }));
+        CHECK(wait_until([&] {
             std::lock_guard lock(mutex);
             return text.find("headset not worn") != std::string::npos;
         }));
@@ -218,7 +210,7 @@ TEST_CASE("a gap in the pictures waits instead of reconnecting") {
             }
         });
         CHECK(service.latest(EyeId::Right, 0, 5));
-        CHECK(wait_for([&] { return !service.state().waiting; }));
+        CHECK(wait_until([&] { return !service.state().waiting; }));
         wearer.join();
         CHECK(dsp.connected == 1);
     }
@@ -229,14 +221,14 @@ TEST_CASE("the service reconnects when dsp_service goes away or its index makes 
     Service dsp;
     FrameEyeService service(clients_of(dsp), quick());
     service.subscribe();
-    REQUIRE(wait_for([&] { return dsp.connected == 1; }));
+    REQUIRE(wait_until([&] { return dsp.connected == 1; }));
     dsp.gone = true;
-    CHECK(wait_for([&] { return dsp.connected >= 2; }));
-    CHECK(wait_for([&] { return service.state().streaming && dsp.open == 1; }));
+    CHECK(wait_until([&] { return dsp.connected >= 2; }));
+    CHECK(wait_until([&] { return service.state().streaming && dsp.open == 1; }));
     const int before = dsp.connected;
     sleep_s(0.02);  // the new connection has read its first indexes
     dsp.left = 9;
-    CHECK(wait_for([&] { return dsp.connected > before; }));
+    CHECK(wait_until([&] { return dsp.connected > before; }));
 }
 
 TEST_CASE("the last subscriber stops the service, and it can start again") {
@@ -244,7 +236,7 @@ TEST_CASE("the last subscriber stops the service, and it can start again") {
     FrameEyeService service(clients_of(dsp), quick());
     service.subscribe();
     service.subscribe();
-    REQUIRE(wait_for([&] { return service.state().camera_fps == 90.0; }));
+    REQUIRE(wait_until([&] { return service.state().camera_fps == 90.0; }));
     service.unsubscribe();
     CHECK(dsp.open == 1);
     dsp.left = 1;
@@ -257,7 +249,7 @@ TEST_CASE("the last subscriber stops the service, and it can start again") {
     CHECK(now_s() - started < 1);
 
     service.subscribe();
-    REQUIRE(wait_for([&] { return dsp.connected == 2 && service.state().streaming; }));
+    REQUIRE(wait_until([&] { return dsp.connected == 2 && service.state().streaming; }));
     sleep_s(0.02);
     dsp.left = 2;
     const auto picture = service.latest(EyeId::Left, 1, 5);
@@ -270,7 +262,7 @@ TEST_CASE("connection errors are reported and retried") {
     dsp.on_connect = [] { throw std::runtime_error("no dsp_service here"); };
     FrameEyeService service(clients_of(dsp), quick());
     service.subscribe();
-    CHECK(wait_for([&] { return dsp.connected >= 2; }));
+    CHECK(wait_until([&] { return dsp.connected >= 2; }));
     CHECK(service.state().last_error == "no dsp_service here");
     CHECK_FALSE(service.state().streaming);
     CHECK_FALSE(service.latest(EyeId::Left, 0, 0.01));
@@ -287,12 +279,12 @@ TEST_CASE("cameras that are not set up yet are retried quickly") {
     timing.not_ready_retry = 0.01;
     FrameEyeService service(clients_of(dsp), timing);
     service.subscribe();
-    CHECK(wait_for([&] { return dsp.connected >= 3; }));
+    CHECK(wait_until([&] { return dsp.connected >= 3; }));
     auto state = service.state();
     CHECK((state.not_ready && state.eye_tracking_off && !state.streaming));
     CHECK(state.last_error == "eye tracking is turned off in SteamVR settings");
     ready = true;
-    CHECK(wait_for([&] { return service.state().streaming; }));
+    CHECK(wait_until([&] { return service.state().streaming; }));
     state = service.state();
     CHECK((!state.not_ready && !state.eye_tracking_off && state.last_error.empty()));
 }
@@ -398,7 +390,7 @@ TEST_CASE("the client against a stand-in dsp_service") {
     CHECK(client->read_index(EyeId::Left) == 3);
     client->drain();
     dsp.hang_up.set();
-    CHECK(wait_for([&] {
+    CHECK(wait_until([&] {
         try {
             client->drain();
         } catch (const std::runtime_error&) {

@@ -121,7 +121,7 @@ TEST_CASE("the newest picture wins and comes once") {
     Psvr2Reader reader(toolkit.deps());
     reader.read(0, kNever);
     for (int shade = 1; shade < 13; ++shade) toolkit.write(picture(shade));  // more than the ring holds
-    CHECK(reader.read(0.5, kNever)->gray.at<uint8_t>(100, 0) == 12);
+    CHECK(reader.read(0.5, kNever).value().gray.at<uint8_t>(100, 0) == 12);
     CHECK_FALSE(reader.read(0, kNever));
 }
 
@@ -171,7 +171,7 @@ TEST_CASE("an odd size in the header is logged once and never used") {
     reader.read(0, kNever);
     for (int i = 0; i < 3; ++i) {
         toolkit.write(picture(), "VI", kEyePictureType, 0xFFFFFFFF);
-        CHECK(reader.read(0.5, kNever)->gray.size() == cv::Size(400, 200));
+        CHECK(reader.read(0.5, kNever).value().gray.size() == cv::Size(400, 200));
     }
     REQUIRE(lines.warnings.size() == 1);
     CHECK(lines.warnings[0].find("4294967295 bytes") != std::string::npos);

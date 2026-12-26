@@ -9,6 +9,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <nlohmann/json.hpp>
+
 #include "core/log.hpp"
 #include "next/refinement_math.hpp"
 #include "platform/sha256.hpp"
@@ -55,7 +57,7 @@ std::optional<cv::Vec2d> residual_delta(const ResidualAdapter& a, cv::Vec2d z, s
     return out;
 }
 
-// tap: eyes x channels x height x width
+// tap: eyes x channels x height x width. nullopt when the shapes do not fit
 std::optional<cv::Vec2d> spatial_delta(const SpatialAdapter& a, const float* tap, int eyes, int channels, int height, int width,
                                        cv::Vec2d z) {
     const int hidden_width = a.W1.cols;
@@ -353,11 +355,6 @@ std::optional<cv::Vec2d> ResidualAdapter::delta(cv::Vec2d z, std::span<const dou
     return residual_delta(*this, z, features);
 }
 
-std::optional<cv::Vec2d> SpatialAdapter::delta(const cv::Mat& tap, cv::Vec2d z) const {
-    if (tap.dims != 4 || tap.type() != CV_32F || !tap.isContinuous()) return std::nullopt;
-    return spatial_delta(*this, tap.ptr<float>(), tap.size[0], tap.size[1], tap.size[2], tap.size[3], z);
-}
-
 std::vector<double> GazeRefinement::apply(std::vector<double> vec, const cv::Mat& feat, EyesValid valid, const cv::Mat& tap) const {
     if (vec.size() >= 8 && usable_features(feat)) correct_gaze(*this, vec, feat, valid, usable_tap(tap) ? &tap : nullptr);
     return vec;
@@ -533,13 +530,13 @@ std::map<int, std::vector<std::pair<double, double>>> capture_windows(std::span<
     std::map<int, std::vector<std::pair<double, double>>> windows;
     std::map<int, double> open;
     for (const CaptureEvent& event : events) {
-        if (!event.key.is_number_integer()) continue;
-        const int dot = event.key.get<int>();
+        const int* dot = std::get_if<int>(&event.key);
+        if (!dot) continue;
         if (event.kind == "capture") {
-            open[dot] = event.t;
+            open[*dot] = event.t;
         } else if (event.kind == "captured") {
-            if (const auto it = open.find(dot); it != open.end()) {
-                windows[dot].emplace_back(it->second, event.t);
+            if (const auto it = open.find(*dot); it != open.end()) {
+                windows[*dot].emplace_back(it->second, event.t);
                 open.erase(it);
             }
         }
@@ -640,8 +637,8 @@ void NextRefinement::sync(const Settings& settings) {
     }));
     set_expression(parse("expression", [&]() -> ExpressionState {
         const auto& source = settings.next_refine_expression;
-        return source && !source->empty() ? std::make_shared<const ExpressionRefinement>(ExpressionRefinement::from_json(*source))
-                                          : nullptr;
+        return source && !(*source)->empty() ? std::make_shared<const ExpressionRefinement>(ExpressionRefinement::from_json(**source))
+                                             : nullptr;
     }));
     gaze_source_ = settings.next_refine_gaze;
     expression_source_ = settings.next_refine_expression;

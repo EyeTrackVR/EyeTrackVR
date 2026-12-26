@@ -16,6 +16,7 @@
 #include "camera/camera_enum.hpp"
 #include "camera/frame_eye.hpp"
 #include "camera/http_mjpeg.hpp"
+#include "camera/http_open.hpp"
 #include "camera/psvr2_toolkit.hpp"
 #include "camera/quest_link.hpp"
 #include "camera/quest_stream.hpp"
@@ -84,7 +85,10 @@ struct CameraDeps {
         return cancelled.wait_for(seconds);
     };
     std::function<std::unique_ptr<cv::VideoCapture>()> new_capture = [] { return std::make_unique<cv::VideoCapture>(); };
-    std::function<OpenedMjpeg(const std::string& url)> open_mjpeg = [](const std::string& url) { return etvr::open_mjpeg(url); };
+    // Asked before OpenCV opens an http address while the other eye has another one
+    std::function<bool(const std::string& address, const Event& cancelled)> http_answers = http_camera_answers;
+    std::function<OpenedMjpeg(const std::string& url, const Event& cancelled)> open_mjpeg =
+        [](const std::string& url, const Event& cancelled) { return etvr::open_mjpeg(url, &cancelled); };
     serial::PortLister list_ports = serial::list_ports;
     serial::PortOpener open_port = serial::open_port;
     UvcCameras* uvc = &UvcCameras::shared();
@@ -108,16 +112,16 @@ public:
 
     // ---- The capture thread ----
 
-    // Blocks until cancelled is set, then closes the camera. Ends within 0.3 s, except inside a driver or network
-    // call: a camera that doesn't answer can take 10 s and more
+    // Blocks until cancelled is set, then closes the camera. Ends within 0.3 s, except inside a driver call, which can take
+    // 10 s and more, or while an open network stream is silent, up to 5 s. An open that OpenCV has begun ends by itself later
     void run(const Event& cancelled);
-    // One pass of run(): opens the camera or waits for the next try when it is not open, else reads one picture
+    // One pass of run(): opens the camera or waits for the next try when it is not open, else reads one picture. cancelled must
+    // live until close()
     void step(const Event& cancelled);
     void close();
 
     // ---- Any thread. None of these blocks ----
 
-    EyeId eye() const;
     CameraState status() const;    // Connecting before the first run; keeps its last value after one
     bool usb_conflict() const;     // this USB camera keeps failing to open while the other one streams
     Psvr2Problem psvr2_problem() const;  // None for other sources

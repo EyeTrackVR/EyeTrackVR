@@ -12,6 +12,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/eye.hpp"
 #include "next/next_session.hpp"
@@ -76,8 +77,6 @@ class PupilFilter {
 public:
     PupilFilter();
     ~PupilFilter();
-    PupilFilter(PupilFilter&&) noexcept;
-    PupilFilter& operator=(PupilFilter&&) noexcept;
 
     // The filtered reading, 0..1; the last one when raw is not usable; nullopt before the first
     std::optional<double> operator()(std::optional<double> raw, bool usable, double now);
@@ -102,10 +101,8 @@ struct NextEyeOutput {
 // Owned by one eye's processing thread, which makes every call
 class NextRunner {
 public:
-    // Loads the model: slow, throws when it cannot be loaded
-    explicit NextRunner(std::string variant, bool use_gpu = false, EyeId eye = EyeId::Left);
-    // Tests: with their own session and clock
-    NextRunner(std::string variant, bool use_gpu, EyeId eye, NextSession session, std::function<double()> clock);
+    // Throws when the model can't track one eye
+    NextRunner(EyeId eye, NextSession session, std::function<double()> clock = now_s);
     ~NextRunner();
     NextRunner(const NextRunner&) = delete;
     NextRunner& operator=(const NextRunner&) = delete;
@@ -116,8 +113,6 @@ public:
     // Forgets earlier frames, for a picture that was turned or cropped anew
     void reset_history();
 
-    const std::string& variant() const;
-    bool use_gpu() const;
     const std::string& model_path() const;
     const std::string& gaze_space() const;  // "norm" or "tan"
     // Of the last run

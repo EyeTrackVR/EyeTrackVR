@@ -1,6 +1,7 @@
 #include <cmath>
 
 #include "golden_images.hpp"
+#include "support.hpp"
 #include "trackers/daddy.hpp"
 
 using namespace etvr;
@@ -27,7 +28,7 @@ TEST_CASE("landmarks are found between heatmap pixels, scaled to the image's wid
 }
 
 TEST_CASE("DADDY follows the eyes like Python") {
-    const auto golden = golden_json("daddy.json");
+    const auto golden = golden_json("trackers/daddy.json");
 
     // The landmarks before smoothing. This picture has the model's input size
     const log::Logger logger("test");

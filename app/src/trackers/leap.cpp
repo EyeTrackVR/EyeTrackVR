@@ -39,13 +39,6 @@ double random_start() {
     return std::uniform_real_distribution<double>(0.0, 1.0)(generator);
 }
 
-OneEuroFilter lid_filter(double t) {
-    OneEuroOptions options;
-    options.min_cutoff = 0.0004;
-    options.beta = 0.9;
-    return OneEuroFilter({random_start()}, options, t);
-}
-
 double distance(const cv::Point2f& a, const cv::Point2f& b) {
     return std::hypot(static_cast<double>(a.x) - b.x, static_cast<double>(a.y) - b.y);
 }
@@ -87,19 +80,15 @@ double LeapLid::openness(const Config& config, double distance, double now) {
 }
 
 void LeapLid::store_changes(const Stored& stored, bool save) {
-    try {
-        store_.edit(
-            [&](Config& config) {
-                CameraConfig& camera = config.eye(eye_);
-                camera.leap_lid_metric_version = stored.metric_version;
-                camera.leap_calibrated = stored.calibrated;
-                camera.leap_calibration_percentile_90 = stored.percentile_90;
-                camera.leap_calibration_percentile_2 = stored.percentile_2;
-            },
-            save);
-    } catch (const std::exception&) {
-        // The store logged that it could not save. The calibration still works until the app closes
-    }
+    store_.edit(
+        [&](Config& config) {
+            CameraConfig& camera = config.eye(eye_);
+            camera.leap_lid_metric_version = stored.metric_version;
+            camera.leap_calibrated = stored.calibrated;
+            camera.leap_calibration_percentile_90 = stored.percentile_90;
+            camera.leap_calibration_percentile_2 = stored.percentile_2;
+        },
+        save);
 }
 
 void LeapLid::calibrate(Stored& stored, const Settings& settings, double distance, double now) {
@@ -151,27 +140,24 @@ struct LeapTracker::Impl {
         : factory(std::move(factory_in)),
           clock(std::move(clock_in)),
           lid(store, eye),
-          filter(lid_filter(clock())),
+          filter({random_start()}, {.min_cutoff = 0.0004, .beta = 0.9}, clock()),
           on_gpu(store.get()->settings.gui_use_gpu),
           session(factory(paths::resource(kModelFile), session_options(), on_gpu, "LEAP", logger)) {
         worker = std::thread([this] { work(); });
     }
-    ~Impl() { stop(); }
+    ~Impl() {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        cv_changed.notify_one();
+        worker.join();
+    }
 
     static OnnxOptions session_options() {
         OnnxOptions options;
         options.mem_pattern = false;
         return options;
-    }
-
-    void stop() {
-        {
-            std::lock_guard lock(mutex);
-            stopping = true;
-            has_landmarks = false;
-        }
-        cv_changed.notify_one();
-        if (worker.joinable()) worker.join();
     }
 
     // -- worker thread --
@@ -208,7 +194,6 @@ struct LeapTracker::Impl {
                 continue;
             }
             std::lock_guard lock(mutex);
-            if (stopping) return;
             std::swap(points, landmarks);
             has_landmarks = true;
         }
@@ -243,12 +228,10 @@ struct LeapTracker::Impl {
         bool fresh = false;
         {
             std::lock_guard lock(mutex);
-            if (!stopping) {
-                // A frame the worker has not taken yet is replaced: the newest one is the one worth tracking
-                std::swap(resized, pending_frame);
-                pending_use_gpu = config.settings.gui_use_gpu;
-                has_frame = true;
-            }
+            // A frame the worker has not taken yet is replaced: the newest one is the one worth tracking
+            std::swap(resized, pending_frame);
+            pending_use_gpu = config.settings.gui_use_gpu;
+            has_frame = true;
             fresh = std::exchange(has_landmarks, false);
             if (fresh) std::swap(points, landmarks);
         }
@@ -305,7 +288,5 @@ LeapTracker::LeapTracker(ConfigStore& store, EyeId eye, OnnxSessionFactory facto
 LeapTracker::~LeapTracker() = default;
 
 LeapFrame LeapTracker::run(const Config& config, const cv::Mat& gray, const cv::Mat& clean) { return impl_->run(config, gray, clean); }
-
-void LeapTracker::stop() { impl_->stop(); }
 
 }  // namespace etvr

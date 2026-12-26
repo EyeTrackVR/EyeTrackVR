@@ -5,7 +5,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -102,8 +101,6 @@ public:
     // Made at the first call and valid as long as the session. Throws OpenVrInitError without the interface
     virtual OpenVrOverlays& overlays() = 0;
 };
-
-using OpenVrOpener = std::function<std::unique_ptr<OpenVrSession>()>;  // open_openvr() or a test's fake
 
 // Loads the library if needed (it stays loaded) and opens a session with IVRSystem and IVRApplications; nothing stays
 // open on failure. Blocks for about 0.1 s while SteamVR is closed. Throws OpenVrLibraryMissing or OpenVrInitError, always

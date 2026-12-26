@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include "core/clock.hpp"
 #include "core/config.hpp"
@@ -81,7 +81,6 @@ public:
     bool autostart() const;
     bool connected() const;
     bool registered() const;  // with the SteamVR now connected to
-    paths::fs::path manifest_path() const;
 
 private:
     struct Impl;

@@ -3,8 +3,10 @@
 #include <fmt/format.h>
 
 #include <map>
+#include <thread>
 
 #include "core/log.hpp"
+#include "core/ui_thread.hpp"
 #include "platform/sha256.hpp"
 #include "platform/shell.hpp"
 #include "platform/zip.hpp"
@@ -181,6 +183,29 @@ fs::path run(const fs::path& chosen_dir, const std::function<void(Step)>& progre
         if (!pimax && !added) throw SetupError(Failure::SystemFilesFailed);  // the prompt was declined, or the MSI failed
     }
     return tool_dir;
+}
+
+void run_detached(const char* thread, const char* task, const Run& run, const fs::path& tool_dir, const std::weak_ptr<int>& owner,
+                  const std::function<void(Step)>& progress, const std::function<void(const fs::path& tool_dir)>& done,
+                  const std::function<void(Failure)>& failed) {
+    std::thread([=] {
+        log::set_thread_name(thread);
+        const auto tell = [&](std::function<void()> what) {
+            ui_thread::post([owner, what = std::move(what)] {
+                if (!owner.expired()) what();
+            });
+        };
+        Failure failure = Failure::DownloadFailed;
+        try {
+            const fs::path installed = run(tool_dir, [&](Step step) { tell([=] { progress(step); }); });
+            return tell([=] { done(installed); });
+        } catch (const SetupError& e) {
+            failure = e.reason;
+        } catch (const std::exception& e) {
+            logger.error("{} failed: {}", task, e.what());
+        }
+        tell([=] { failed(failure); });
+    }).detach();
 }
 
 void finish(DfrController& controller, const fs::path& tool_dir) {

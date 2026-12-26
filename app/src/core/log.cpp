@@ -1,17 +1,16 @@
 #include "core/log.hpp"
 
-#include <fmt/chrono.h>
-
 #include <algorithm>
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <exception>
 #include <mutex>
 #include <thread>
 #include <vector>
 
-#include "core/clock.hpp"
+#include "core/local_time.hpp"
 #include "core/paths.hpp"
 
 #ifdef _WIN32
@@ -76,16 +75,6 @@ FILE* open_file(const fs::path& path, const char* mode) {
 #endif
 }
 
-std::tm local_time(std::time_t t) {
-    std::tm out{};
-#ifdef _WIN32
-    localtime_s(&out, &t);
-#else
-    localtime_r(&t, &out);
-#endif
-    return out;
-}
-
 fs::path rotated(const fs::path& path, int n) { return fs::path(path) += "." + std::to_string(n); }
 
 void rotate(State& s) {
@@ -112,7 +101,7 @@ void prune(const fs::path& dir) {
     std::vector<fs::path> all;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         const std::string name = paths::to_utf8(entry.path().filename());
-        if (name.rfind(std::string(kPrefix) + "-", 0) != 0) continue;
+        if (!name.starts_with(std::string(kPrefix) + "-")) continue;
         all.push_back(entry.path());
         if (entry.path().extension() == ".log") logs.emplace_back(entry.last_write_time(ec), entry.path());
     }
@@ -120,7 +109,7 @@ void prune(const fs::path& dir) {
     for (size_t i = kKeepSessions; i < logs.size(); ++i) {
         const std::string session = paths::to_utf8(logs[i].second.filename());
         for (const fs::path& path : all)
-            if (paths::to_utf8(path.filename()).rfind(session, 0) == 0) fs::remove(path, ec);
+            if (paths::to_utf8(path.filename()).starts_with(session)) fs::remove(path, ec);
     }
 }
 
@@ -135,7 +124,9 @@ bool writable(const fs::path& dir) {
     return true;
 }
 
-[[noreturn]] void on_terminate() {
+void log_crash() {
+    static std::atomic<bool> logged = false;
+    if (logged.exchange(true)) return;
     std::string what = "unknown exception";
     if (const auto current = std::current_exception()) {
         try {
@@ -147,6 +138,10 @@ bool writable(const fs::path& dir) {
     }
     write(Level::Critical, "app", "Unhandled exception: " + what);
     shutdown();
+}
+
+[[noreturn]] void on_terminate() {
+    log_crash();
     std::abort();
 }
 
@@ -179,7 +174,7 @@ fs::path directory() {
 
 fs::path setup(std::string_view app_name) {
     const fs::path dir = directory();
-    const fs::path path = dir / fmt::format("{}-{:%Y%m%d-%H%M%S}.log", kPrefix, local_time(std::time(nullptr)));
+    const fs::path path = dir / fmt::format("{}-{}.log", kPrefix, local_time_text("%Y%m%d-%H%M%S"));
     State& s = state();
     {
         std::lock_guard lock(s.mutex);
@@ -188,6 +183,9 @@ fs::path setup(std::string_view app_name) {
     }
     if (thread_name.empty()) thread_name = "MainThread";
     std::set_terminate(on_terminate);
+#ifdef _WIN32
+    std::signal(SIGABRT, [](int) { log_crash(); });  // the one above is only for this thread there
+#endif
     prune(dir);
     logger.info("{} logging to {}", app_name, paths::to_utf8(path));
     std::lock_guard lock(s.mutex);
@@ -222,8 +220,9 @@ void write(Level level, std::string_view module, std::string_view message) {
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
     std::string thread = thread_name;
     if (thread.empty()) thread = fmt::format("Thread-{:x}", std::hash<std::thread::id>{}(std::this_thread::get_id()) & 0xffffff);
-    const std::string line = fmt::format("{:%Y-%m-%d %H:%M:%S},{:03d} {:<8} [{}] {}: {}\n",
-                                         local_time(std::chrono::system_clock::to_time_t(now)), ms, name_of(level), thread, module, message);
+    const std::string line = fmt::format("{},{:03d} {:<8} [{}] {}: {}\n",
+                                         local_time_text("%Y-%m-%d %H:%M:%S", std::chrono::system_clock::to_time_t(now)), ms,
+                                         name_of(level), thread, module, message);
     State& s = state();
     std::lock_guard lock(s.mutex);
     if (s.file) write_line(s, line);

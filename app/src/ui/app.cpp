@@ -87,7 +87,7 @@ App::App(ConfigStore& config, AppOptions options)
         if (*running) on_config_update(changes);
     });
     calibration_state::set_user_notifier([this](std::string_view key) {
-        post([key = std::string(key)] { dialogs::show_warning(kName, tr(key)); });
+        post([key = std::string(key)] { dialogs::show_message(kName, tr(key)); });
     });
     shell_.set_tick([this] { tick(); });
     shell_.set_on_page([this](const std::string&) {
@@ -120,7 +120,7 @@ void App::start_openvr() {
     openvr_->set_on_failed([this, running = running_](const std::string& reason) {
         if (!*running) return;
         config_.edit([](Config& config) { config.settings.gui_openvr_autostart = false; }, true);
-        dialogs::show_warning(tr("openvr.warning_title"), tr("openvr.autostart_failed", {{"error", reason}}));
+        dialogs::show_message(tr("openvr.warning_title"), tr("openvr.autostart_failed", {{"error", reason}}));
     });
     config_.add_listener([this, running = running_](const Json& changes) {
         if (*running) openvr_->on_config_update(changes);
@@ -181,9 +181,7 @@ void App::first_run() {
     switch (first_run_action(*config_.get())) {
         case FirstRun::None: break;
         case FirstRun::MarkDone:
-            guarded("Saving the setup wizard's state", [&] {
-                config_.edit([](Config& config) { config.settings.gui_setup_wizard_done = true; }, true);
-            });
+            config_.edit([](Config& config) { config.settings.gui_setup_wizard_done = true; }, true);
             break;
         case FirstRun::Open: shell_.show("wizard"); break;
     }

@@ -1,6 +1,7 @@
 #include "vr/dfr_monitor.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <system_error>

@@ -1,4 +1,6 @@
 // The one-step setup of foveated rendering in games
+#include <nlohmann/json.hpp>
+
 #include "doctest.h"
 #include "platform/private_files.hpp"
 #include "platform/sha256.hpp"

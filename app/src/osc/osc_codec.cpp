@@ -183,7 +183,7 @@ void parse_into(std::string_view data, std::vector<ParsedOscMessage>& out, int d
         return;
     }
     std::string_view address, tags;
-    if (!reader.string(address) || address.substr(0, 1) != "/" || !reader.string(tags)) return;
+    if (!reader.string(address) || !address.starts_with("/") || !reader.string(tags)) return;
     ParsedOscMessage message{std::string(address), {}};
     tags.remove_prefix(std::min(tags.find_first_not_of(','), tags.size()));
     message.args.reserve(tags.size());
@@ -195,24 +195,9 @@ void parse_into(std::string_view data, std::vector<ParsedOscMessage>& out, int d
 
 }  // namespace
 
-std::string encode_string(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 4);
-    append_string(out, text);
-    return out;
-}
-
 std::string encode_message(std::string_view address, const OscArgs& args) {
     std::string out;
     append_message(out, address, args);
-    return out;
-}
-
-std::string encode_message_to(std::string_view encoded_address, const OscArgs& args) {
-    std::string out;
-    out.reserve(encoded_address.size() + 16);
-    out.append(encoded_address);
-    append_args(out, args);
     return out;
 }
 

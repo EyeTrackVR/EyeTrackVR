@@ -1,22 +1,17 @@
 #include "osc/params.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <utility>
 
+#include "core/ascii.hpp"
+
 namespace etvr::vrcft {
 namespace {
 
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-bool ends_with(std::string_view text, std::string_view end) {
-    return text.size() >= end.size() && text.substr(text.size() - end.size()) == end;
-}
-
 std::string_view without_digits(std::string_view text) {
-    while (!text.empty() && is_digit(text.back())) text.remove_suffix(1);
+    while (!text.empty() && ascii::is_digit(text.back())) text.remove_suffix(1);
     return text;
 }
 
@@ -86,13 +81,13 @@ std::optional<OscArg> OutputSlot::update(double value) {
 
 bool address_matches(std::string_view address, std::string_view name) {
     if (address == name) return true;
-    if (!ends_with(address, name)) return false;
+    if (!address.ends_with(name)) return false;
     address.remove_suffix(name.size());
     if (address.empty() || address.back() != '/') return false;
     address.remove_suffix(1);
     // ".../v2" + "/JawOpen" is another parameter than the v1 "JawOpen"
     const size_t size = address.size();
-    return !(size >= 2 && address[size - 2] == 'v' && is_digit(address[size - 1]));
+    return !(size >= 2 && address[size - 2] == 'v' && ascii::is_digit(address[size - 1]));
 }
 
 std::vector<OutputSlot> resolve_slots(std::string_view name, const std::vector<AvatarParameter>& parameters, double bool_threshold) {

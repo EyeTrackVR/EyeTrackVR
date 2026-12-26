@@ -1,5 +1,6 @@
 // What a test of the overlay runs swaps out: the settings folder, the speakers and the messages to the user
 #pragma once
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -8,10 +9,14 @@
 #include "core/config.hpp"
 #include "core/i18n.hpp"
 #include "core/paths.hpp"
+#include "platform/os.hpp"
 #include "platform/private_files.hpp"
 #include "platform/sound.hpp"
 
 namespace etvr::test {
+
+// What the user hears when there is no overlay program
+inline const std::string kOverlayMissing = os::kIsMac ? "dfr.state_unsupported" : "status.overlay_missing";
 
 class RunEnv {
 public:
@@ -27,6 +32,8 @@ public:
 
     std::vector<std::string> sounds() const { return copy(sounds_); }    // file names
     std::vector<std::string> notices() const { return copy(notices_); }  // lang keys
+
+    void block_settings_file() const { std::filesystem::create_directories(config.file() / "in the way"); }
 
 private:
     void add(std::vector<std::string>& to, std::string text) {

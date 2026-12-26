@@ -54,7 +54,7 @@ TEST_CASE("a temporary folder goes with everything in it") {
         const TempDir inner("prepare-", parent.path());
         path = inner.path();
         CHECK(path.parent_path() == parent.path());
-        CHECK(paths::to_utf8(path.filename()).rfind("prepare-", 0) == 0);
+        CHECK(paths::to_utf8(path.filename()).starts_with("prepare-"));
         fs::create_directories(path / "x" / "y");
         std::ofstream(path / "x" / "file") << "x";
     }

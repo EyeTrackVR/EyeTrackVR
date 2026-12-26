@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,22 +20,35 @@ namespace etvr::pipeline_test {
 
 struct FakeCameras {
     std::atomic<int> open_now = 0;
+    std::atomic<int> alive = 0;
     std::atomic<bool> hang = false;  // the next read blocks until released
     std::atomic<int> hanging = 0;
+    std::atomic<bool> open_hangs = false;  // the same for the next open
+    std::string slow_to_close;             // this address takes 0.2 s to close. Set before the cameras run
+    std::atomic<int> clashes = 0;          // opens of a camera that was still held: a real one would have refused
     Event released;
     std::vector<UvcCamera> webcams;
     UvcCameras uvc{{[this] { return webcams; }, [] { return std::vector<int>(); }}, now_s};
     UvcStreams streams;
 
-    ~FakeCameras() { released.set(); }
+    // An open that was given up may still have its camera
+    ~FakeCameras() {
+        released.set();
+        while (alive > 0) sleep_s(0.002);
+    }
 
     std::vector<std::string> opened() const {
         std::lock_guard lock(mutex_);
         return opened_;
     }
-    void add_opened(std::string address) {
+    void hold(const std::string& address) {
         std::lock_guard lock(mutex_);
-        opened_.push_back(std::move(address));
+        opened_.push_back(address);
+        if (!held_.insert(address).second) ++clashes;
+    }
+    void let_go(const std::string& address) {
+        std::lock_guard lock(mutex_);
+        held_.erase(address);
     }
 
     CameraDeps deps();
@@ -42,19 +56,26 @@ struct FakeCameras {
 private:
     mutable std::mutex mutex_;
     std::vector<std::string> opened_;  // addresses, in order
+    std::set<std::string> held_;
 };
 
 class FakeVideo final : public cv::VideoCapture {
 public:
-    explicit FakeVideo(FakeCameras& cameras) : cameras_(cameras) {}
-    ~FakeVideo() override { release(); }
+    explicit FakeVideo(FakeCameras& cameras) : cameras_(cameras) { ++cameras_.alive; }
+    ~FakeVideo() override {
+        release();
+        --cameras_.alive;
+    }
     bool open(const cv::String& address, int) override { return start(address); }
     bool open(const cv::String& address, int, const std::vector<int>&) override { return start(address); }
     bool open(int index, int) override { return start(std::to_string(index)); }
     bool open(int index, int, const std::vector<int>&) override { return start(std::to_string(index)); }
     bool isOpened() const override { return on_; }
     void release() override {
-        if (on_) --cameras_.open_now;
+        if (!on_) return;
+        if (address_ == cameras_.slow_to_close) sleep_s(0.2);
+        cameras_.let_go(address_);
+        --cameras_.open_now;
         on_ = false;
     }
     bool grab() override { return on_; }
@@ -76,11 +97,14 @@ public:
 
 private:
     bool start(std::string address) {
-        cameras_.add_opened(std::move(address));
+        cameras_.hold(address);
+        address_ = std::move(address);
+        if (cameras_.open_hangs) cameras_.released.wait_for(20);
         ++cameras_.open_now;
         return on_ = true;
     }
     FakeCameras& cameras_;
+    std::string address_;
     bool on_ = false;
 };
 
@@ -91,12 +115,6 @@ inline CameraDeps FakeCameras::deps() {
     out.uvc_streams = &streams;
     out.directshow = false;
     return out;
-}
-
-inline bool wait_until(const std::function<bool()>& done, double seconds = 10.0) {
-    for (const double end = now_s() + seconds; now_s() < end; sleep_s(0.002))
-        if (done()) return true;
-    return done();
 }
 
 // A tracker without a model, and its crop area set for both eyes

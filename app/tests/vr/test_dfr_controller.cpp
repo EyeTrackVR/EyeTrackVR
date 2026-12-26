@@ -6,6 +6,7 @@
 #include "doctest.h"
 #include "osc/foveation_gaze_sender.hpp"
 #include "platform/private_files.hpp"
+#include "support.hpp"
 #include "vr/dfr.hpp"
 
 using namespace etvr;
@@ -103,8 +104,8 @@ struct Pc {
         deps.modules = [this](int pid) -> std::optional<std::set<std::string>> {
             if (!readable) return std::nullopt;
             auto all = modules;
-            if (injected.count(pid)) all.insert("libmagicd3d1164.dll");
-            if (injected.count(pid) && in_use) all.insert("libpvrclient64.dll");
+            if (injected.contains(pid)) all.insert("libmagicd3d1164.dll");
+            if (injected.contains(pid) && in_use) all.insert("libpvrclient64.dll");
             return all;
         };
         deps.tracking = [this](const std::string&) { return tracker; };
@@ -143,7 +144,7 @@ struct Pc {
         set(change, key);
         return c().status();
     }
-    Json saved(const std::string& key = kGame) { return config.get()->settings.gui_dfr_games.value(key, Json()); }
+    Json saved(const std::string& key = kGame) { return config.get()->settings.gui_dfr_games->value(key, Json()); }
 };
 
 xr_apps::XrApp xr_app(int pid = 200, const std::string& runtime = "VirtualDesktopXR") {
@@ -152,7 +153,7 @@ xr_apps::XrApp xr_app(int pid = 200, const std::string& runtime = "VirtualDeskto
     app.app = "Some Game";
     app.runtime = runtime;
     app.graphics = "d3d11";
-    app.gaze_source = xr_apps::kGazeEtvr;
+    app.gaze_source = "etvr";
     return app;
 }
 xr_apps::XrApp with_quad_views(xr_apps::XrApp app) {
@@ -449,7 +450,7 @@ TEST_CASE("junk from the companion and SteamVR's own scenes are no games") {
     Pc pc;
     CHECK(pc.scene(50, "system.vrdashboard", "Dashboard").state == State::NoGame);
     pc.enable(true, "system.vrdashboard");
-    CHECK(pc.config.get()->settings.gui_dfr_games.empty());
+    CHECK(pc.config.get()->settings.gui_dfr_games->empty());
     pc.scene(100);
     pc.c().on_monitor_message({{"type", "scene"}, {"pid", "soon"}, {"key", nullptr}});
     CHECK(pc.c().status().state == State::NoGame);
@@ -589,7 +590,7 @@ TEST_CASE("the panel hears about every change once") {
     auto& sent = pc.link->sent;
     CHECK(sent.back()["dfr"] == Json{{"available", true}, {"enabled", false}, {"mode", "balanced"}, {"key", kGame}});
     CHECK(sent.back()["game"].get<std::string>().find("Half-Life: Alyx") != std::string::npos);
-    for (const auto& [name, label] : sent.back()["labels"].items()) CHECK(label.get<std::string>().rfind("dashboard.", 0) != 0);
+    for (const auto& [name, label] : sent.back()["labels"].items()) CHECK(!label.get<std::string>().starts_with("dashboard."));
     const size_t count = sent.size();
     pc.c().tick();
     pc.c().tick();
@@ -648,7 +649,7 @@ TEST_CASE("the panel's switch works for the game in front and brings the gaze ou
     };
     press("dfr_enabled", "steam.app.999", true);  // no longer in front
     press("dfr_enabled", kGame, "yes");
-    CHECK(pc.config.get()->settings.gui_dfr_games.empty());
+    CHECK(pc.config.get()->settings.gui_dfr_games->empty());
     press("dfr_enabled", kGame, true);
     CHECK(pc.saved()["enabled"] == true);
     CHECK(pc.config.get()->settings.gui_foveation_gaze);
@@ -669,26 +670,20 @@ TEST_CASE("the controller's thread handles the companion's messages, and what is
     pc.deps.tick_s = 0.01;
     std::atomic<bool> steamvr{true};
     pc.deps.steamvr_running = [&] { return steamvr.load(); };
-    const auto until = [&](const auto& condition) {
-        for (const double end = now_s() + 5; now_s() < end; sleep_s(0.002)) {
-            if (condition()) return true;
-        }
-        return false;
-    };
     pc.c().start();
     say({{"type", "scene"}, {"pid", 77}, {"key", kGame}, {"name", "HL:A"}, {"exe", ""}});
-    CHECK(until([&] { return pc.c().status().game_name == "HL:A"; }));
+    CHECK(wait_until([&] { return pc.c().status().game_name == "HL:A"; }));
     std::thread user([&] {
         for (int i = 0; i < 50; ++i) pc.enable(i % 2 == 1);
     });
     for (int i = 0; i < 50; ++i) say({{"type", "scene"}, {"pid", 77 + i % 2}, {"key", kGame}, {"name", "HL:A"}});
     user.join();
-    CHECK(until([&] { return pc.c().status().state == State::Attached; }));
+    CHECK(wait_until([&] { return pc.c().status().state == State::Attached; }));
     steamvr = false;
-    CHECK(until([&] { return pc.c().status().state == State::SteamVrOff; }));
+    CHECK(wait_until([&] { return pc.c().status().state == State::SteamVrOff; }));
     CHECK(pc.c().running_game().empty());
     steamvr = true;
-    CHECK(until([&] { return pc.c().status().state == State::NoGame; }));
+    CHECK(wait_until([&] { return pc.c().status().state == State::NoGame; }));
     pc.c().stop();
     CHECK(pc.registry.modes.back() == kModeOff);
 }

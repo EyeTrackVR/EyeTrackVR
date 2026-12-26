@@ -6,8 +6,9 @@
 #include "core/calibration_state.hpp"
 #include "core/log.hpp"
 #include "golden_images.hpp"
+#include "platform/private_files.hpp"
 #include "platform/sound.hpp"
-#include "temp_dir.hpp"
+#include "support.hpp"
 #include "trackers/osc_calibrate_filter.hpp"
 
 using namespace etvr;
@@ -16,8 +17,8 @@ namespace {
 
 // Both eyes on one store and a clock the test moves. The output filter lets everything through
 struct Eyes {
-    TempDir dir;
-    ConfigStore store{dir.path};
+    private_files::TempDir dir{"etvr-trackers-"};
+    ConfigStore store{dir.path()};
     EyeFalloff pair;
     double now = 10;
     int chimes = 0;
@@ -69,7 +70,7 @@ void check_gaze(const ClassicGaze& gaze, double x, double y) {
 }  // namespace
 
 TEST_CASE("both eyes give Python's output through a run, a recenter and every falloff mode") {
-    const auto golden = golden_json("classic.json");
+    const auto golden = golden_json("trackers/classic.json");
     Eyes eyes(false);
     eyes.now = golden["start"];
     eyes.store.edit([](Config& c) {
@@ -244,6 +245,25 @@ TEST_CASE("a recenter settles for 0.2 s, then saves once") {
         CHECK(eyes.chimes == 1);
         CHECK(eyes.dots == (overlay ? 1 : 0));
     }
+}
+
+TEST_CASE("what can't be saved is in use, but without the chime") {
+    Eyes eyes;
+    std::filesystem::create_directories(eyes.store.file() / "in the way");
+    eyes.left->start_run();
+    for (int i = 0; i < 40; ++i) eyes.frame(cv::Point2d(i % 2 ? 90 : 110, i % 4 < 2 ? 98 : 102));
+    eyes.now += 60;
+    eyes.frame(cv::Point2d(90, 100));
+    CHECK_FALSE(eyes.left->run_active());
+    CHECK(eyes.camera().calib_axes != std::vector<double>{20, 10});
+
+    eyes.request_recenter();
+    eyes.frame(cv::Point2d(110, 115));
+    eyes.now += 0.3;
+    eyes.frame(cv::Point2d(120, 125));
+    CHECK_FALSE(eyes.recentering());
+    CHECK(eyes.camera().calib_XOFF == 120);
+    CHECK(eyes.chimes == 0);
 }
 
 TEST_CASE("an eye that finished keeps its centre while it waits for the other") {
