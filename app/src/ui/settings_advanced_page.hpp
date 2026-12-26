@@ -7,6 +7,7 @@
 #include "core/i18n.hpp"
 #include "ui/dfr_panel.hpp"
 #include "ui/eye_panel.hpp"
+#include "ui/face_panel.hpp"
 #include "ui/next_crop_editor.hpp"
 #include "ui/settings_common.hpp"
 #include "ui/tracking_device_picker.hpp"
@@ -20,6 +21,7 @@ struct SettingsPageDeps {
     bool foveation = foveation_support::supported();
     DfrPanelDeps dfr;
     TrackingDevicePickerDeps device;
+    FacePanel* face = nullptr;  // must outlive the page. Null while face tracking is off
 };
 
 class SettingsAdvancedPage final : public Page {
@@ -58,6 +60,7 @@ private:
     TrackingDevicePicker device_;
     DfrPanel dfr_;
     NextCropEditor crop_;
+    FacePanel* const face_;
     std::array<EyePanel, 2> leap_;
     std::optional<EyeId> crop_eye_;
     Group open_ = Group::None;

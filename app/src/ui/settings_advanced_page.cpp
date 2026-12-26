@@ -27,6 +27,7 @@ SettingsAdvancedPage::SettingsAdvancedPage(AppContext app, TrackingController& t
           EyeRuntime& eye = tracking.eye(id);
           return eye.started() && eye.camera_state() == CameraState::Connected ? eye.processor().raw_frame() : cv::Mat{};
       }),
+      face_(deps.face),
       leap_{EyePanel(EyeId::Left, app.config, tracking), EyePanel(EyeId::Right, app.config, tracking)} {}
 
 PageStyle SettingsAdvancedPage::style() const {
@@ -34,8 +35,8 @@ PageStyle SettingsAdvancedPage::style() const {
     if (open_ == Group::Foveation) style.refresh_hz = 2;
     if (open_ != Group::Camera && open_ != Group::Eyelids) return style;
     const auto config = app_.config.get();
-    if (open_ == Group::Camera && next_selected(config->settings) && !NextCropEditor::live(config->settings)) return style;
-    if (tracking_.any_started()) style.refresh_hz = CameraCropEditor::kRefreshHz;
+    if (open_ == Group::Camera && !face_ && next_selected(config->settings) && !NextCropEditor::live(config->settings)) return style;
+    if (tracking_.any_started() || (face_ && face_->live())) style.refresh_hz = CameraCropEditor::kRefreshHz;
     return style;
 }
 
@@ -52,6 +53,7 @@ void SettingsAdvancedPage::select(Group group) {
     form_.flush();
     if (open_ == Group::Camera) {
         crop_.cancel_drag();
+        if (face_) face_->end_cropping();
         for (auto& eye : leap_) eye.end_cropping();
         if (tracking_.cropping()) tracking_.set_cropping(std::nullopt);
         tracking_.flush_save();
@@ -68,17 +70,16 @@ void SettingsAdvancedPage::frame(cui_ctx* ctx) {
     const auto output = settings::output_mode(form_);
     const bool game = foveation_ && config->settings.gui_foveation_gaze;
     const bool local = !quest_tracks(*config);
-    if ((!game && open_ == Group::Foveation) || (!local && open_ == Group::Camera)) select(Group::None);
+    const bool cameras = local || face_;
+    if ((!game && open_ == Group::Foveation) || (!cameras && open_ == Group::Camera)) select(Group::None);
     const bool closed = open_ == Group::None;
     const bool network = open_ == Group::Connection;
-    const float gap = closed ? space(15, 9) : open_ == Group::Tracking ? space(10, 4) : space(12, 5);
+    const float gap = space(10, 4), pad = space(9, 3);  // the same open or closed: no header moves when a group opens
     {
         const auto row = ui::row(ctx, {.width = CUI_FILL, .pad_x = 24, .pad_top = space(16, 10), .gap = 12});
         if (ui::button(ctx, tr("wizard.back_btn"), {.look = ui::Look::Accent, .icon = CUI_ICON_CHEVRON_LEFT, .id = "back"}))
             app_.navigator.back();
         ui::heading(ctx, title(), 16);
-        ui::spacer(ctx);
-        ui::muted(ctx, tr("preferences.autosave"));
     }
     const struct {
         Group group;
@@ -106,24 +107,26 @@ void SettingsAdvancedPage::frame(cui_ctx* ctx) {
     reveal_expanded_ = reveal && !closed;
     Group chosen = open_;
     for (const auto& item : headers) {
-        if ((item.group == Group::Camera && !local) || (item.group == Group::Foveation && !game)) continue;
+        if ((item.group == Group::Camera && !cameras) || (item.group == Group::Foveation && !game)) continue;
         const bool active = item.group == open_;
-        const float folded = network ? space(11, 5) : space(8, 2);
-        const float pad = closed ? space(21, 11) : active ? space(16, network ? 10 : 6) : folded;
         const float inside = open_ == Group::Tracking ? space(12, 5) : space(16, network ? 9 : 6);
         const auto box = ui::section(ctx, "", {.gap = inside, .id = active ? "expanded" : nullptr, .pad_x = space(18, 14), .pad_y = pad});
-        if (settings::group_header(ctx, item.id, item.icon, tr(item.title), closed ? ui::Text(tr(item.detail)) : ui::Text(), active))
+        if (settings::group_header(ctx, item.id, item.icon, tr(item.title), tr(item.detail), active))
             chosen = active ? Group::None : item.group;
         if (!active) continue;
         switch (item.group) {
             case Group::Tracking: tracking(ctx); break;
-            case Group::Camera: camera(ctx); break;
+            case Group::Camera:
+                if (local) camera(ctx);
+                if (face_) face_->cropping_view(ctx);
+                break;
             case Group::Eyelids: eyelids(ctx); break;
             case Group::Connection: connection(ctx); break;
             case Group::Foveation: dfr_.frame(ctx); break;
             case Group::App: application(ctx); break;
             case Group::None: break;
         }
+        ui::gap(ctx, space(1, 0));  // below the content as much as above it
     }
     if (chosen != open_) {
         select(chosen);

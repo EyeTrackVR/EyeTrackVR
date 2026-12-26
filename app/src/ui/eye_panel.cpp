@@ -108,8 +108,12 @@ void EyePanel::tracking_view(cui_ctx* ctx, float width, bool live, bool side_by_
         ui::text(ctx, name(), {.bold = true, .nowrap = true});
         if (!starting && readout.fps && readout.latency_ms) {
             ui::spacer(ctx);
-            ui::muted(ctx, format_fps(*readout.fps) + "  " + format_latency(*readout.latency_ms),
-                      {.size = width < 235 ? 12.0f : kStatusSize, .nowrap = true, .tabular = true});
+            const float text = width < 235 ? 12.0f : kStatusSize;
+            std::string speed = format_fps(*readout.fps) + "  " + format_latency(*readout.latency_ms);
+            const float room = width - 8 - cui_measure_text(ctx, CUI_FONT_MEDIUM, cui_theme_get(ctx)->text_body, name().c_str(), -1).width;
+            if (cui_measure_text(ctx, CUI_FONT_BODY, text, speed.c_str(), -1).width > room) speed = format_fps(*readout.fps);
+            ui::muted(ctx, speed,
+                      {.size = text, .nowrap = true, .tabular = true});
         }
     }
     const float size = side_by_side ? std::floor((width - 12) * 0.3976f) : width;

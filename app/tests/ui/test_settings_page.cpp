@@ -82,16 +82,69 @@ struct Fixture {
 
 }  // namespace
 
-TEST_CASE("the theme is saved at once, and the app restarts once the note is closed") {
+TEST_CASE("theme colors apply while they are picked, and are saved, reset and changed with the mode") {
     Fixture f;
     f.screen.show(f.page);
+    const cui_id picker = f.screen.control("gui_color_accent");
+    const auto hue = [&] {  // in the popover, whose id cui_color_picker makes from its own
+        const auto scope = ui::id_scope(f.screen.shot.ctx(), static_cast<int>(picker ^ 0xC010Eu));
+        return f.screen.control("#hue");
+    };
+    CHECK_FALSE(f.screen.shown(hue()));
+    f.screen.click(picker);
+    f.screen.frames(20);
+    REQUIRE(f.screen.shown(hue()));
+    f.screen.shot.keep("20-picker");
+    f.screen.click(hue());  // its middle
+    const std::string accent = f.screen.settings().gui_color_accent;
+    CHECK(theme::parse_color(accent));
+    f.screen.frames(20);
+    f.screen.shot.key(CUI_KEY_ESCAPE, f.screen.build);
+    f.screen.frames(20);
+
+    f.screen.config.update({{"gui_color_background", "#ffffff"}, {"gui_color_text", "#000000"}});
+    CHECK(theme::Style(f.screen.settings()).light);  // so the other colors suit it
+    f.screen.choose("theme", -1);
+    CHECK_FALSE(f.screen.settings().gui_light_mode);
+    CHECK(f.screen.settings().gui_color_background.empty());
+    CHECK(f.screen.settings().gui_color_text.empty());
+    CHECK(f.screen.settings().gui_color_accent == accent);
     f.screen.choose("theme", 1);
     CHECK(f.screen.settings().gui_light_mode);
-    f.screen.frames(30);
+    f.page.on_hide();
+    ConfigStore saved(f.screen.folder.path());
+    saved.load();
+    CHECK(saved.get()->settings.gui_color_accent == accent);
+    CHECK(saved.get()->settings.gui_light_mode);
+
+    f.screen.click(f.screen.button("reset colors"));
+    CHECK(f.screen.settings().gui_color_accent.empty());
+    CHECK(f.screen.settings().gui_light_mode);
     CHECK(f.screen.restarts.empty());
-    f.screen.shot.key(CUI_KEY_ENTER, f.screen.build);
-    f.screen.frames(30);
-    CHECK(f.screen.restarts == std::vector<std::vector<std::string>>{{}});
+}
+
+TEST_CASE("any choice of theme colors can be read") {
+    CHECK_FALSE(theme::parse_color(""));
+    CHECK_FALSE(theme::parse_color("#12345"));
+    CHECK_FALSE(theme::parse_color("#12345g"));
+    CHECK(theme::color_text(*theme::parse_color("#0A1b2C")) == "#0a1b2c");
+    const std::vector<std::string> picks{"", "#000000", "#ffffff", "#808080", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#18171c"};
+    for (const std::string& background : picks)
+        for (const std::string& text : picks)
+            for (const std::string& accent : picks) {
+                CAPTURE(background);
+                CAPTURE(text);
+                CAPTURE(accent);
+                Settings settings;
+                settings.gui_color_background = background;
+                settings.gui_color_text = text;
+                settings.gui_color_accent = accent;
+                const theme::Palette p = theme::palette(theme::Style(settings));
+                CHECK(theme::contrast(p.fg, p.bg) >= 4.4);
+                CHECK(theme::contrast(p.muted, p.bg) >= 2.9);
+                CHECK(theme::contrast(p.accent, p.bg) >= 2.9);
+                CHECK(theme::contrast(p.on_accent, p.accent) >= 4);
+            }
 }
 
 TEST_CASE("the window's drawing on the GPU restarts too") {

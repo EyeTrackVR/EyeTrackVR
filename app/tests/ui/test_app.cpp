@@ -21,6 +21,7 @@
 #include "ui/app.hpp"
 #include "ui/dialogs.hpp"
 #include "ui/page_test.hpp"
+#include "ui/settings_advanced_page.hpp"
 #include "ui/shot.hpp"
 
 using namespace etvr;
@@ -394,20 +395,19 @@ TEST_CASE("the preview and both footer groups fit at the minimum window size") {
     i18n::init("en");
 }
 
-TEST_CASE("the opt-in face page connects, crops and turns its own camera") {
+TEST_CASE("the opt-in face camera connects beside the eyes and is cropped in Advanced") {
     {
         Running defaults;
         defaults.frames();
-        CHECK(test::widget_rect(defaults.shot.ctx(), {}, "###face").w == 0);
+        CHECK(test::widget_rect(defaults.shot.ctx(), {"tracking", "face source"}, "box").w == 0);
     }
     pipeline_test::FakeCameras cameras;
     Running run([](Config& c) {
         c.face_camera = config_from_json({{"settings", {{"gui_face_tracking", true}}}}).face_camera;
-        c.settings.gui_osc_vrcft_v2 = true;
+        c.left_eye.capture_source = 0;
     }, false, {.width = 720, .height = 540, .language = "de"}, &cameras);
-    run.show("face");
+    run.show("tracking");
     auto* ctx = run.shot.ctx();
-    const auto rect = [&](const char* id) { return test::widget_rect(ctx, {"face"}, id); };
     const auto click = [&](cui_rect at) {
         REQUIRE(at.w > 0);
         run.shot.move_to(at);
@@ -417,15 +417,37 @@ TEST_CASE("the opt-in face page connects, crops and turns its own camera") {
         run.shot.release();
         run.frames(2);
     };
-    CHECK(test::widget_rect(ctx, {}, "###face").w > 0);
-    CHECK(cameras.opened().empty());
+    const auto choose = [&](const char* camera) {
+        click(test::widget_rect(ctx, {"tracking", "face source"}, "box"));
+        cui_input_key(ctx, CUI_KEY_A, true, CUI_MOD_PRIMARY);
+        run.frames(1);
+        cui_input_key(ctx, CUI_KEY_A, false, 0);
+        cui_input_key(ctx, CUI_KEY_NONE, false, 0);
+        run.shot.type(camera);
+        run.frames(2);
+        click(test::widget_rect(ctx, {"tracking"}, "###connect"));
+    };
+    const auto saved = [&] { return run.config.get()->face_camera->capture_source; };
     run.shot.keep("face-empty");
-    click(test::widget_rect(ctx, {"face", "source"}, "box"));
-    run.shot.type("2");
-    run.frames(2);
-    click(rect("###connect"));
+    choose("0");  // the left eye's
+    CHECK_FALSE(has_source(saved()));
+    choose("2");
+    CHECK(saved() == CaptureSource{2});
+    const auto face_shown = [&] {  // the fake camera's light picture, at the right end of the row
+        const cv::Mat pixels = run.shot.pixels();
+        return pixels.at<cv::Vec4b>(100 * pixels.rows / 540, 680 * pixels.cols / 720)[0] > 120;
+    };
+    CHECK_FALSE(face_shown());
+    CHECK(run.until(face_shown));
+    CHECK(cameras.open_now == 2);
+    run.shot.move(10, 10);
+    run.frames(15);
+    run.shot.keep("face-tracking");
+
+    run.show(SettingsAdvancedPage::kId);
+    click(test::widget_rect(ctx, {"settings_advanced"}, "camera group"));
+    const auto rect = [&](const char* id) { return test::widget_rect(ctx, {"settings_advanced", "face"}, id); };
     REQUIRE(run.until([&] { return rect("crop").w > 0; }));
-    CHECK(cameras.opened() == std::vector<std::string>{"2"});
     const auto area = rect("crop");
     run.shot.move(area.x + area.w / 4, area.y + area.h / 4);
     run.frames(1);
@@ -440,9 +462,9 @@ TEST_CASE("the opt-in face page connects, crops and turns its own camera") {
     run.shot.move(10, 10);
     run.frames(15);
     run.shot.keep("face-crop");
-    ConfigStore saved(run.folder.path());
-    saved.load();
-    const auto config = saved.get();
+    ConfigStore stored(run.folder.path());
+    stored.load();
+    const auto config = stored.get();
     REQUIRE(config->face_camera);
     CHECK(config->face_camera->capture_source == CaptureSource{2});
     CHECK(config->face_camera->rotation_angle == 270);
@@ -450,10 +472,9 @@ TEST_CASE("the opt-in face page connects, crops and turns its own camera") {
     REQUIRE(config->face_camera->next_crop);
     CHECK(config->face_camera->next_crop->at(2) == doctest::Approx(0.5));
     CHECK_FALSE(config->settings.gui_next_crop_enabled);
-    CHECK_FALSE(has_source(config->right_eye.capture_source));
-    CHECK_FALSE(has_source(config->left_eye.capture_source));
-    run.show("tracking");
-    CHECK(run.until([&] { return cameras.open_now == 0; }));
+    CHECK(config->left_eye.rotation_angle == 0);
+    run.show("settings");
+    CHECK(run.until([&] { return cameras.open_now == 1; }));  // the left eye's
     run.check_no_errors();
     i18n::init("en");
 }

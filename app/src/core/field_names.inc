@@ -122,4 +122,7 @@
     X(gui_setup_mode) \
     X(gui_setup_wizard_done) \
     X(gui_language) \
-    X(gui_light_mode)
+    X(gui_light_mode) \
+    X(gui_color_background) \
+    X(gui_color_text) \
+    X(gui_color_accent)

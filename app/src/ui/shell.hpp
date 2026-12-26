@@ -3,6 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -95,7 +96,7 @@ private:
     std::string placement_;    // as in the file
     void* window_ = nullptr;
     bool can_wake_ = false;
-    int title_bar_light_ = -1;
+    std::optional<cui_color> title_bar_;  // its colour
     bool hidden_ = false;
     bool minimized_ = false;  // at the start of the frame
     bool minimize_to_tray_ = false;

@@ -89,7 +89,7 @@ void AlgoPage::frame(cui_ctx* ctx) {
             settings::derive_one_euro(form_);
         }
     }
-    preview_section(ctx, next);
+    preview_section(ctx);
 }
 
 void AlgoPage::bottom_row(cui_ctx* ctx) { advanced_.open_button(ctx); }
@@ -99,7 +99,6 @@ void AlgoPage::next_options(cui_ctx* ctx) {
         const auto cell = settings::option(ctx, tr(label), tr(tip));
         return ui::select(ctx, id, items, index, {.tooltip = tr(tip)});
     };
-    bool fused = true;
     {
         const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = settings::short_window(ctx) ? 12.0f : 20.0f, .align = CUI_ALIGN_START});
         static const std::vector<std::string> kHeadsets{"ETVR", "BSB", "PSVR/TOBII"};
@@ -119,8 +118,7 @@ void AlgoPage::next_options(cui_ctx* ctx) {
         for (const auto key : kGazeModes) modes.push_back(tr("algo_tracking.next_gaze_mode_" + name(key)));
         if (select("gaze mode", "algo_tracking.next_gaze_mode", "algo_tracking.next_gaze_mode_tip", modes, mode))
             form_.set("gui_NEXT_gaze_mode", name(kGazeModes[static_cast<size_t>(mode)]));
-        fused = mode == static_cast<int>(GazeMode::Fused);
-        if (!fused) {
+        if (mode != static_cast<int>(GazeMode::Fused)) {
             int eye = dominant_eye_of(form_);
             std::vector<std::string> eyes;
             for (const auto key : kDominantEyes) eyes.push_back(tr("algo_tracking.next_dominant_eye_" + name(key)));
@@ -128,10 +126,9 @@ void AlgoPage::next_options(cui_ctx* ctx) {
                 form_.set("gui_NEXT_dominant_eye", name(kDominantEyes[static_cast<size_t>(eye)]));
         }
     }
-    settings::hint(ctx, tr(fused ? "preferences.model_hint" : "preferences.size_hint"));
 }
 
-void AlgoPage::preview_section(cui_ctx* ctx, bool next) {
+void AlgoPage::preview_section(cui_ctx* ctx) {
     const bool small = settings::short_window(ctx);
     const auto box = settings::section(ctx, tr("algo_widget.eye_preview"), 18);
     {
@@ -145,7 +142,6 @@ void AlgoPage::preview_section(cui_ctx* ctx, bool next) {
         for (EyePanel& eye : eyes_) eye.tracking_view(ctx, width, live_, true);
     }
     const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 12});
-    ui::output_legend(ctx, next);
     ui::spacer(ctx);
     const bool running = runs_.gaze_preview_running();
     if (ui::button(ctx, tr(running ? "tracking.stop_preview" : "tracking.preview_btn"),

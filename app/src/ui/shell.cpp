@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -161,15 +162,16 @@ void Shell::frame(cui_ctx* ctx) {
     change_page();
     if (Page* page = find(current_)) guarded("a page's tick", [&] { page->tick(); });
 
-    const bool light = config_.get()->settings.gui_light_mode;
+    const theme::Style style(config_.get()->settings);
     float refresh_hz = 0;
     {
-        const ui::Frame root(ctx, light);
+        const ui::Frame root(ctx, style);
         if (visible()) refresh_hz = content(ctx);
     }
-    if (window_ && title_bar_light_ != int{light}) {
-        native::set_title_bar(window_, theme::palette(light).bg, light);
-        title_bar_light_ = light;
+    const cui_color bar = theme::colors(ctx).bg;
+    if (window_ && (!title_bar_ || std::memcmp(&*title_bar_, &bar, sizeof bar) != 0)) {
+        native::set_title_bar(window_, bar, style.light);
+        title_bar_ = bar;
     }
     if (window_ && !options_.placement_file.empty() && now_s() - placement_at_ > 1.0) save_placement();
     schedule(ctx, refresh_hz);
@@ -292,7 +294,7 @@ bool Shell::run() {
                             .hidden = hidden_,
                             // Auto draws in software too when the GPU cannot
                             .renderer = settings.gui_gpu_drawing ? CUI_RENDERER_AUTO : CUI_RENDERER_SOFTWARE,
-                            .theme = settings.gui_light_mode ? CUI_THEME_LIGHT : CUI_THEME_DARK,
+                            .theme = theme::Style(settings).light ? CUI_THEME_LIGHT : CUI_THEME_DARK,
                             .accent = theme::kAccent,
                             .app_id = "eyetrackvr",
                             .placement = placement ? &*placement : nullptr};

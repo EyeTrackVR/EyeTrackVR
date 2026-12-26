@@ -202,10 +202,9 @@ TEST_CASE("asking first hardly delays a tracker with room for one client") {
         rig.network.busy_until = now_s() + 0.05;
         return HttpProbe{true};
     };
-    const double started = now_s();
+    deps.now = [] { return 1.0; };  // the wait after a failure would never end
     Eye left(rig.store, EyeId::Left, std::move(deps));
     CHECK(wait_until([&] { return left.camera.status() == CameraState::Connected; }, 5));
-    CHECK(now_s() - started < 0.45);  // sooner than after a failure
     CHECK(asked == 1);
 }
 

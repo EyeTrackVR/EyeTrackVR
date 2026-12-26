@@ -63,7 +63,7 @@ std::optional<int> run_helper(const std::vector<std::string>& args) {
 
 struct Notice {
     std::string text;
-    bool light;
+    theme::Style style;
     double closes_at;
 };
 
@@ -73,17 +73,17 @@ void show_already_running() {
     config.load();
     const Settings settings = config.get()->settings;
     i18n::init(settings.gui_language);
-    Notice notice{tr("openvr.already_running"), settings.gui_light_mode, now_s() + kNoticeS};
+    Notice notice{tr("openvr.already_running"), theme::Style(settings), now_s() + kNoticeS};
     const cui_app_desc window{.title = "EyeTrackVR",
                               .width = 420,
                               .height = 150,
                               .fixed_size = true,
-                              .theme = notice.light ? CUI_THEME_LIGHT : CUI_THEME_DARK,
+                              .theme = notice.style.light ? CUI_THEME_LIGHT : CUI_THEME_DARK,
                               .accent = theme::kAccent,
                               .app_id = "eyetrackvr"};
     const auto frame = [](cui_ctx* ctx, void* data) {
         const Notice& notice = *static_cast<const Notice*>(data);
-        const ui::Frame root(ctx, notice.light);
+        const ui::Frame root(ctx, notice.style);
         const auto page = ui::column(ctx, {.width = CUI_FILL, .height = CUI_FILL, .pad = 20, .gap = 12});
         ui::text(ctx, notice.text, {.width = CUI_FILL});
         ui::spacer(ctx);

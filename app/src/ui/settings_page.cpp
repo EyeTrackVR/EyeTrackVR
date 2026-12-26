@@ -35,11 +35,11 @@ PageStyle SettingsPage::style() const {
 void SettingsPage::frame(cui_ctx* ctx) {
     const auto page = settings::page(ctx, "settings");
     general(ctx);
+    colors(ctx);
     output(ctx);
     if (advanced_.foveation()) {
         const auto box = settings::section(ctx, tr("preferences.foveation"), 12);
         form_.checkbox(ctx, "gui_foveation_gaze", tr("dfr.support"), {.tooltip = tr("dfr.support_tip")});
-        if (form_.get<bool>("gui_foveation_gaze")) settings::hint(ctx, tr("preferences.game_hint"));
     }
     updates(ctx);
 }
@@ -49,12 +49,11 @@ void SettingsPage::bottom_row(cui_ctx* ctx) { advanced_.open_button(ctx); }
 void SettingsPage::general(cui_ctx* ctx) {
     const auto box = settings::section(ctx, tr("preferences.app"));
     const auto config = app_.config.get();
-    const bool small = settings::short_window(ctx);
     {
         const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = 20});
         {
             const auto& tip = tr("settings_general.language_tip");
-            const auto option = settings::option(ctx, tr("settings_general.language"), tip, small);
+            const auto option = settings::option(ctx, tr("settings_general.language"), tip, true);
             std::vector<std::string> names;
             int index = -1;
             std::string current = config->settings.gui_language;
@@ -69,18 +68,49 @@ void SettingsPage::general(cui_ctx* ctx) {
                                              "settings_general.language_restart_title", "settings_general.language_restart_note", advanced_.restart());
             }
         }
-        const auto& tip = tr("preferences.theme_tip");
-        const auto option = settings::option(ctx, tr("preferences.theme"), tip, small);
-        int theme = config->settings.gui_light_mode ? 1 : 0;
-        if (ui::select(ctx, "theme", {tr("preferences.dark"), tr("preferences.light")}, theme, {.tooltip = tip})) {
-            form_.flush();
-            settings::change_and_restart(app_, {{"gui_light_mode", theme == 1}}, "settings_general.light_mode_restart_title",
-                                         "settings_general.light_mode_restart_note", advanced_.restart());
+        const auto cell = ui::column(ctx, {.width = CUI_FILL});
+        if (advanced_.steamvr())
+            form_.checkbox(ctx, "gui_openvr_autostart", tr("settings_general.start_stop_steamvr"),
+                           {.tooltip = tr("settings_general.start_stop_steamvr_tip")});
+    }
+}
+
+void SettingsPage::colors(cui_ctx* ctx) {
+    constexpr float kPickerHeight = 36;  // CUI's own; the other controls are centred on it
+    const auto box = settings::section(ctx, tr("preferences.theme"), 12);
+    const theme::Style style(app_.config.get()->settings);
+    const auto row = ui::row(ctx, {.width = CUI_FILL, .gap = settings::short_window(ctx) ? 12.0f : 20.0f, .align = CUI_ALIGN_END});
+    const auto live = [&](const char* key, std::string Settings::*field, const std::string& value) {
+        form_.set_live(key, value, [&](Settings& settings) { settings.*field = value; });
+    };
+    {
+        const auto cell = settings::option(ctx, tr("preferences.mode"), "");
+        const auto line = ui::row(ctx, {.width = CUI_FILL, .min_height = kPickerHeight});
+        int mode = style.light ? 1 : 0;
+        if (ui::select(ctx, "theme", {tr("preferences.dark"), tr("preferences.light")}, mode)) {
+            form_.set_live("gui_light_mode", mode == 1, [&](Settings& settings) { settings.gui_light_mode = mode == 1; });
+            // The accent goes with either
+            live("gui_color_background", &Settings::gui_color_background, "");
+            live("gui_color_text", &Settings::gui_color_text, "");
         }
     }
-    if (advanced_.steamvr())
-        form_.checkbox(ctx, "gui_openvr_autostart", tr("settings_general.start_stop_steamvr"),
-                       {.tooltip = tr("settings_general.start_stop_steamvr_tip")});
+    const theme::Palette& colors = theme::colors(ctx);
+    const struct {
+        const char *key, *label;
+        std::string Settings::*field;
+        const std::optional<cui_color>& own;
+        cui_color shown;
+    } items[]{{"gui_color_background", "preferences.background", &Settings::gui_color_background, style.background, colors.bg},
+              {"gui_color_text", "preferences.text", &Settings::gui_color_text, style.text, colors.fg},
+              {"gui_color_accent", "preferences.accent", &Settings::gui_color_accent, style.accent, colors.accent}};
+    for (const auto& item : items) {
+        const auto cell = settings::option(ctx, tr(item.label), "");
+        cui_color color = item.own.value_or(item.shown);
+        if (cui_color_picker(ctx, item.key, &color)) live(item.key, item.field, theme::color_text(color));
+    }
+    const auto line = ui::row(ctx, {.min_height = kPickerHeight});
+    if (ui::button(ctx, tr("next_crop.reset"), {.enabled = style.own(), .id = "reset colors"}))
+        for (const auto& item : items) live(item.key, item.field, "");
 }
 
 void SettingsPage::output(cui_ctx* ctx) {
@@ -115,7 +145,6 @@ void SettingsPage::output(cui_ctx* ctx) {
                  ui::button(ctx, tr("preferences.module"), {.icon = CUI_ICON_SLIDERS_HORIZONTAL, .id = "module"}))
             advanced_.open(SettingsAdvancedPage::Group::Connection);
     }
-    if (!settings::short_window(ctx)) settings::hint(ctx, tip());
     if (mode == OutputMode::PyVrcft && form_.get<bool>("gui_babble"))
         if (const char* key = babble_status_key(osc_.babble_state()))
             settings::hint(ctx, tr(key, {{"port", std::to_string(app_.config.get()->settings.gui_babble_port)}}));

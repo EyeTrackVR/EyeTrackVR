@@ -18,7 +18,7 @@
 #include "ui/bug_report_page.hpp"
 #include "ui/data_collection_page.hpp"
 #include "ui/dialogs.hpp"
-#include "ui/face_page.hpp"
+#include "ui/face_panel.hpp"
 #include "ui/settings_advanced_page.hpp"
 #include "ui/settings_page.hpp"
 #include "ui/tracking_page.hpp"
@@ -165,16 +165,16 @@ void App::add_pages(http::Client* service) {
     });
     const AppContext context = shell_.context();
     auto wizard = std::make_unique<WizardPage>(context, tracking_, dfr_);
-    auto advanced = std::make_unique<SettingsAdvancedPage>(context, tracking_, queue_, dfr_);
-    shell_.add_page("tracking", std::make_unique<TrackingPage>(context, tracking_, actions_, *advanced, [w = wizard.get()] { return w->paused(); }));
-    shell_.add_page("settings", std::make_unique<SettingsPage>(context, osc_, *advanced));
-    shell_.add_page("algo", std::make_unique<AlgoPage>(context, tracking_, runs_, *advanced));
     if (config_.get()->face_camera) {
         face_ = std::make_unique<FaceRuntime>(config_, tracking_.camera_deps(), [this](const FaceShapes& shapes, bool active) {
             osc_.output_camera_face(shapes, active);
         });
-        shell_.add_page("face", std::make_unique<FacePage>(config_, tracking_, *face_));
+        face_panel_ = std::make_unique<FacePanel>(config_, tracking_, *face_);
     }
+    auto advanced = std::make_unique<SettingsAdvancedPage>(context, tracking_, queue_, dfr_, SettingsPageDeps{.face = face_panel_.get()});
+    shell_.add_page("tracking", std::make_unique<TrackingPage>(context, tracking_, actions_, *advanced, [w = wizard.get()] { return w->paused(); }, face_panel_.get()));
+    shell_.add_page("settings", std::make_unique<SettingsPage>(context, osc_, *advanced));
+    shell_.add_page("algo", std::make_unique<AlgoPage>(context, tracking_, runs_, *advanced));
     shell_.add_page(SettingsAdvancedPage::kId, std::move(advanced));
     shell_.add_page("wizard", std::move(wizard));
     shell_.add_page("data", std::make_unique<DataCollectionPage>(context, *recorder_, std::move(data)));
@@ -204,7 +204,7 @@ void App::tick() {
     }
     tracking_.tick();
     background_tick(false);
-    if (face_) face_->tick(tracking_.paused(), shell_.visible() && shell_.current() == "face");
+    if (face_) face_->tick(tracking_.paused(), shell_.visible() && (shell_.current() == "tracking" || shell_.current() == SettingsAdvancedPage::kId));
     offers_.tick(shell_.current() == "tracking", shell_.visible(), tracking_.paused());
 }
 

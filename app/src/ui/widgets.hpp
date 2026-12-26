@@ -46,7 +46,7 @@ private:
 // One frame of the app: theme, fonts and the tooltip. Everything drawn goes inside it, after cui_begin_frame
 class Frame {
 public:
-    Frame(cui_ctx* ctx, bool light);
+    Frame(cui_ctx* ctx, const theme::Style& style);
     Frame(const Frame&) = delete;
     ~Frame();
 

@@ -62,8 +62,15 @@ void set_window_icon(void*, const cv::Mat& rgba) {
     }
 }
 
-// CUI gives the window the appearance of its theme
-void set_title_bar(void*, cui_color, bool) {}
+void set_title_bar(void* window, cui_color color, bool light) {
+    @autoreleasepool {
+        NSWindow* const target = (__bridge NSWindow*)window;
+        target.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+        // Seen through the bar, and at an edge while the window grows
+        target.titlebarAppearsTransparent = YES;
+        target.backgroundColor = [NSColor colorWithSRGBRed:color.r / 255.0 green:color.g / 255.0 blue:color.b / 255.0 alpha:1];
+    }
+}
 
 void hide_window(void* window) {
     @autoreleasepool {

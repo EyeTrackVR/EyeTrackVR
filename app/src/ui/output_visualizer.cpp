@@ -112,17 +112,4 @@ void output_visualizer(cui_ctx* ctx, const char* id, const EyeInfo* info, float 
     cui_canvas(ctx, id, CUI_PX(width), CUI_PX(output_visualizer_height(width)), paint, &out, sizeof out);
 }
 
-void output_legend(cui_ctx* ctx, bool brows) {
-    const auto row = ui::row(ctx, {.gap = 18});
-    const auto key = [&](const char* label, cui_color color) {
-        const auto item = ui::row(ctx, {.gap = 5});
-        { const auto dot = ui::column(ctx, {.width = CUI_PX(8), .height = CUI_PX(8), .bg = color, .radius = 4}); }
-        ui::muted(ctx, tr(label));
-    };
-    const auto& colors = theme::colors(ctx);
-    key("preferences.gaze", colors.gaze_dot);
-    key("preferences.lid", colors.accent);
-    if (brows) key("preferences.brow", colors.brow);
-}
-
 }  // namespace etvr::ui

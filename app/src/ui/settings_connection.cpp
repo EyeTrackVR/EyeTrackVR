@@ -70,7 +70,6 @@ void SettingsAdvancedPage::connection(cui_ctx* ctx) {
         ui::spacer(ctx);
         if (receiver) port("gui_osc_receiver_port", "osc_advanced.receiver_port", port_width);
     }
-    if (receive && query) settings::hint(ctx, tr("preferences.fallback"));
 }
 
 }  // namespace etvr

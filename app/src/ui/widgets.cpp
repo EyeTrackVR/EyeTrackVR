@@ -70,8 +70,8 @@ void draw_tip(cui_ctx* ctx, Tip& tip) {
 
 }  // namespace
 
-Frame::Frame(cui_ctx* ctx, bool light) : ctx_(ctx) {
-    theme::apply(ctx, light);
+Frame::Frame(cui_ctx* ctx, const theme::Style& style) : ctx_(ctx) {
+    theme::apply(ctx, style);
     fonts::load(ctx, i18n::active_language());
     Tip& tip = tip_state(ctx);
     tip.text = nullptr;

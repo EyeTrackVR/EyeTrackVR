@@ -197,7 +197,7 @@ float widest(cui_ctx* ctx, std::initializer_list<ui::Text> labels) {
 ui::Scope page(cui_ctx* ctx, const char* id) {
     const bool small = short_window(ctx);
     return ui::page(ctx, id, {.pad = small ? 10.0f : 16.0f, .side = small ? 14.0f : 8.0f,
-                              .gap = small ? 9.0f : 18.0f, .max_width = 1000});
+                              .gap = small ? 7.0f : 18.0f, .max_width = 1000});
 }
 
 ui::Scope section(cui_ctx* ctx, ui::Text title, float gap) {
@@ -215,24 +215,19 @@ ui::Scope option(cui_ctx* ctx, ui::Text title, ui::Text tip, bool inline_label) 
 void hint(cui_ctx* ctx, ui::Text text) { ui::muted(ctx, text, {.size = 13, .width = CUI_FILL}); }
 
 // The entire header is one Tab stop, including its chevron.
-bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text detail, bool active) {
-    const bool closed = !detail.empty();
+bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text tooltip, bool active) {
     const cui_id id = cui_make_id(ctx, key);
     const auto stack = ui::stack(ctx, {.width = CUI_FILL, .border_color = CUI_COLOR_ACCENT,
                                        .border = cui_focus_visible(ctx, id) ? 1.0f : 0.0f, .radius = 4});
     {
-        const auto row = ui::row(ctx, {.width = CUI_FILL, .min_height = closed ? 30.0f : 26.0f, .gap = 14});
-        ui::icon(ctx, icon, closed ? 21 : 17, CUI_COLOR_ACCENT);
-        {
-            const auto name = ui::column(ctx, {.width = CUI_FILL, .gap = 4});
-            ui::text(ctx, title, {.size = closed ? 15.0f : 14.0f,
-                                           .color = active ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND, .bold = true});
-            if (closed) hint(ctx, detail);
-        }
+        const auto row = ui::row(ctx, {.width = CUI_FILL, .min_height = 26, .gap = 14});
+        ui::icon(ctx, icon, 18, CUI_COLOR_ACCENT);
+        ui::text(ctx, title, {.size = 14, .color = active ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND, .bold = true, .nowrap = true, .width = CUI_FILL});
         ui::icon(ctx, active ? CUI_ICON_CHEVRON_DOWN : CUI_ICON_CHEVRON_RIGHT, 16);
     }
     const cui_canvas_opts opts{.focusable = true};
     const auto hit = cui_canvas_ex(ctx, key, CUI_FILL, CUI_FILL, nullptr, nullptr, 0, &opts);
+    ui::tooltip(ctx, tooltip);
     if (hit.hovered) cui_set_cursor(ctx, CUI_CURSOR_HAND);
     return hit.clicked;
 }

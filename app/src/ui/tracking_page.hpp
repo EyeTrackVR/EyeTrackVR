@@ -13,6 +13,7 @@
 
 namespace etvr {
 
+class FacePanel;
 class SettingsAdvancedPage;
 
 // Its setup button shows the page "wizard". Whoever changes the page applies the source fields then (TrackingController)
@@ -20,14 +21,16 @@ class TrackingPage final : public Page {
 public:
     static constexpr float kRefreshHz = 30;
 
-    // tracking and actions must outlive this. setup_paused: the wizard waits to be continued, so its button says that and stands out
+    // tracking, actions and face must outlive this. setup_paused: the wizard waits to be continued, so its button says that and
+    // stands out. face: null while face tracking is off
     TrackingPage(AppContext app, TrackingController& tracking, CalibrationActions& actions, SettingsAdvancedPage& advanced,
-                 std::function<bool()> setup_paused = {});
+                 std::function<bool()> setup_paused = {}, FacePanel* face = nullptr);
     ~TrackingPage() override;
 
     const std::string& title() const override;
     PageStyle style() const override;
     void frame(cui_ctx* ctx) override;
+    void on_hide() override;
 
 private:
     struct Life;  // what a scan's result may still touch: it ends with the page
@@ -36,6 +39,7 @@ private:
     void source_field(cui_ctx* ctx, EyeId eye, const char* label_key, const char* tooltip_key, bool enabled);
     void source_buttons(cui_ctx* ctx);
     void action_buttons(cui_ctx* ctx);
+    void connect();
     void eyes(cui_ctx* ctx, float width, float height);
     void scan();
 
@@ -44,6 +48,7 @@ private:
     CalibrationActions& actions_;
     SettingsAdvancedPage& advanced_;
     std::function<bool()> setup_paused_;
+    FacePanel* const face_;
     std::array<EyePanel, 2> panels_;  // left, right: as on the screen
     bool live_ = true;                // the window has the keyboard. Without it the pictures stand still
     std::function<void()> action_;    // what a button does: at the end of the frame, since it may throw or change the page's state

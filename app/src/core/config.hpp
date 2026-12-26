@@ -208,8 +208,10 @@ struct Settings {
     bool gui_setup_wizard_done = false;
     // UI language, as a locale code matching a file in the lang/ folder (e.g. "en", "es")
     std::string gui_language = "en";
-    // Light theme instead of the default dark one (ui_theme); applied at startup
+    // Light theme instead of the default dark one (ui_theme)
     bool gui_light_mode = false;
+    // The user's own colours, "#rrggbb", or "" for the theme's (ui/theme.hpp). The Python app does not know them
+    std::string gui_color_background, gui_color_text, gui_color_accent;
 };
 
 // Older settings can have several trackers on, or none. NEXT wins either way.

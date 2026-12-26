@@ -12,6 +12,4 @@ float output_visualizer_height(float width);
 // the full size; the marks shrink with it
 void output_visualizer(cui_ctx* ctx, const char* id, const EyeInfo* info, float width);
 
-void output_legend(cui_ctx* ctx, bool brows);
-
 }  // namespace etvr::ui

@@ -67,9 +67,19 @@ void render(const std::string& prefix, const test::ShotOptions& options) {
         CHECK(area.y + area.h <= footer.y);
         shot.keep(prefix + name);
     };
+    constexpr std::array kHeaders{"tracking group", "camera group", "eyelids group", "connection group", "foveation group", "app group"};
+    std::array<cui_rect, kHeaders.size()> closed{};
     const auto group = [&](Group which, const char* file) {
         advanced.open(which);
         save(file, which == Group::None ? "app group" : "expanded");
+        // Opening a group moves only what is below it
+        for (size_t i = 0; i < kHeaders.size(); i++) {
+            CAPTURE(kHeaders[i]);
+            const cui_rect now = rect(kHeaders[i]);
+            if (which == Group::None) closed[i] = now;
+            else if (i < static_cast<size_t>(which)) CHECK(now.y == closed[i].y);
+            CHECK(now.h == closed[i].h);
+        }
     };
 
     tracking.set_sources("left.mp4", "right.mp4");
@@ -94,6 +104,17 @@ void render(const std::string& prefix, const test::ShotOptions& options) {
     save("1-tracking", "###refine");
     shell.show("settings");
     save("2-settings", "###check now");
+    const auto colors = [&](const char* background, const char* text, const char* accent) {
+        config.update({{"gui_color_background", background}, {"gui_color_text", text}, {"gui_color_accent", accent}});
+    };
+    colors("#10243a", "#e8f1ff", "#ffb454");
+    save("17-colors", "###reset colors");
+    shell.show("tracking");
+    save("18-colors-tracking", "###refine");
+    colors("#fff3e6", "", "");  // light by itself
+    shell.show("settings");
+    save("19-light-color", "###reset colors");
+    colors("", "", "");
     shell.show("algo");
     save("3-algorithms", "###preview");
     group(Group::None, "4-advanced");

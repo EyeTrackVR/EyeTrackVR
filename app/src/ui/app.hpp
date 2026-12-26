@@ -23,6 +23,7 @@
 
 namespace etvr {
 
+class FacePanel;
 class FaceRuntime;
 
 // The seams for tests; the defaults are the real things
@@ -88,6 +89,7 @@ private:
     CalibrationActions actions_;
     OscManager osc_;
     std::unique_ptr<FaceRuntime> face_;
+    std::unique_ptr<FacePanel> face_panel_;
     ChangesWorker osc_changes_{"OSC", [this](const Json& changes) { osc_.update(changes); }};  // that may take a second
     DfrController dfr_;
     std::unique_ptr<contrib::DataCollection> recorder_;

@@ -22,6 +22,7 @@ public:
 
 private:
     void general(cui_ctx* ctx);
+    void colors(cui_ctx* ctx);
     void output(cui_ctx* ctx);
     void updates(cui_ctx* ctx);
 

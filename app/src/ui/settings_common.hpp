@@ -95,7 +95,7 @@ ui::Scope page(cui_ctx* ctx, const char* id);
 ui::Scope section(cui_ctx* ctx, ui::Text title, float gap = 16);
 ui::Scope option(cui_ctx* ctx, ui::Text title, ui::Text tip, bool inline_label = false);
 void hint(cui_ctx* ctx, ui::Text text);
-bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text detail, bool active);
+bool group_header(cui_ctx* ctx, const char* key, const char* icon, ui::Text title, ui::Text tooltip, bool active);
 
 struct StepperOpts {
     float step = 1;

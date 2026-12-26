@@ -23,7 +23,7 @@ public:
 
 private:
     void next_options(cui_ctx* ctx);
-    void preview_section(cui_ctx* ctx, bool next);
+    void preview_section(cui_ctx* ctx);
 
     TrackingController& tracking_;
     OverlayRuns& runs_;
