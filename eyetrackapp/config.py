@@ -442,7 +442,7 @@ class EyeTrackSettingsConfig(BaseModel):
     calib_mode: str = "classic"
     gui_use_overlay_cal: bool = True
 
-    # Setup mode picked on the Tracking tab
+    # Setup mode: "etvr", "bigscreen" (one picture with both eyes), "psvr_two" (PSVR2, a camera per eye) or "frame"
     gui_setup_mode: str = "etvr"
     # The first-run setup wizard (setup_wizard.py) was finished or skipped
     gui_setup_wizard_done: bool = False

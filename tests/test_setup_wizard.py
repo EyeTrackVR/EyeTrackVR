@@ -426,6 +426,15 @@ def test_adapter_routes_through_the_main_window(monkeypatch):
     adapter.set_mode("psvr")
     assert config.left_eye.rotation_angle == 0 and left_eye.rotation_var.get() == 0
 
+    # Two PSVR2 cameras keep their turn when the headset step is passed again; one camera sits upright
+    adapter.apply_sources("COM3", "COM4")
+    assert app.mode_var.get() == psvr2_toolkit.TWO_CAMERAS and adapter.get_mode() == "psvr"
+    adapter.set_rotation("left", 90)
+    adapter.set_mode("psvr")
+    assert adapter.camera_per_eye() and adapter.get_rotation("left") == 90
+    adapter.apply_sources("COM3", "COM3")
+    assert app.mode_var.get() == "bigscreen" and adapter.get_rotation("left") == 0
+
     adapter.mark_done()
     assert config.settings.gui_setup_wizard_done is True
     assert ("apply_camera_inputs", "psvr2://", "psvr2://") not in app.calls
@@ -521,6 +530,12 @@ class FakeAdapter:
     def set_mode(self, mode):
         self.calls.append(("set_mode", mode))
         self.mode = mode
+        self.two = self.two and mode == "psvr"
+
+    two = False  # a PSVR2 with a camera per eye
+
+    def camera_per_eye(self):
+        return self.two
 
     def scan(self, on_update):
         self.scans.append(on_update)
@@ -531,6 +546,7 @@ class FakeAdapter:
     def apply_sources(self, left, right):
         self.calls.append(("apply_sources", left, right))
         self.sources = [left or None, right or None]
+        self.two = self.mode == "psvr" and left != right
         for side, value in zip(sw.SIDES, self.sources):
             self.states[side] = "connecting" if value else "none"
 
@@ -813,7 +829,7 @@ def test_bigscreen_uses_one_camera_for_both_eyes(tk_root):
     w.close()
 
 
-def test_psvr_uses_one_camera_like_the_bigscreen(tk_root):
+def test_psvr_can_use_one_camera(tk_root):
     fake = FakeAdapter()
     w = sw.SetupWizard(tk_root, fake)
     w.next()  # language
@@ -821,7 +837,7 @@ def test_psvr_uses_one_camera_like_the_bigscreen(tk_root):
     w.next()
     assert fake.calls[-1] == ("set_mode", "psvr")
     assert w.step == sw.STEP_CAMERAS
-    assert not _shown(w.right_combo)
+    assert _shown(w.right_combo) and not _shown(w.swap_btn)
     assert _text(w.left_label) == sw.tr("wizard.cameras_one")
     fake.scans[0]({"USB Camera": "uvc:USB Camera@a"}, True)
     assert w.left_var.get() == "USB Camera"  # the only camera: a guess
@@ -832,6 +848,43 @@ def test_psvr_uses_one_camera_like_the_bigscreen(tk_root):
     summary = _text(w.done_summary)
     assert sw.tr("wizard.done_headset", headset=sw.tr("wizard.mode_psvr")) in summary
     assert sw.tr("wizard.done_camera", camera="USB Camera") in summary
+    w.close()
+
+
+def test_psvr_can_use_a_camera_per_eye(tk_root):
+    fake, w = _psvr_cameras(tk_root)
+    fake.scans[0]({"Cam 1": "uvc:Cam 1@a", "Cam 2": "uvc:Cam 2@b"}, True)
+    w.left_var.set("Cam 1")
+    assert not _shown(w.swap_btn)
+    w.right_var.set("Cam 2")
+    assert _shown(w.swap_btn) and _text(w.left_label) == sw.tr("wizard.cameras_left")
+    w.next()
+    assert fake.calls[-1] == ("apply_sources", "uvc:Cam 1@a", "uvc:Cam 2@b")
+    # Each camera can sit at its own angle
+    assert w.step == sw.STEP_ROTATE
+    assert _shown(w.rotate_cols["left"]) and _shown(w.rotate_cols["right"])
+    w.next()  # rotation
+    w.next()  # foveated rendering
+    summary = _text(w.done_summary)
+    assert sw.tr("wizard.done_left", camera="Cam 1") in summary
+    assert sw.tr("wizard.done_right", camera="Cam 2") in summary
+    w.close()
+
+
+def test_psvr_with_two_cameras_reopens_with_both(tk_root, on_windows):
+    fake = FakeAdapter(mode="psvr", sources=(LEFT_URL, RIGHT_URL))
+    fake.two = True
+    w = sw.SetupWizard(tk_root, fake)
+    w.next()  # language
+    w.next()
+    fake.scans[0](PSVR2_SCAN, True)
+    assert w.selected_sources() == (LEFT_URL, RIGHT_URL)
+    # The Toolkit's picture holds both eyes
+    w.left_var.set(psvr2_toolkit.LABEL)
+    assert w.right_var.get() == "" and _disabled(w.right_combo)
+    assert w.selected_sources() == (psvr2_toolkit.SOURCE,) * 2
+    w.left_var.set(LEFT_URL)
+    assert not _disabled(w.right_combo)
     w.close()
 
 

@@ -84,7 +84,7 @@ from utils import login_autostart, tray_icon
 import background_mode
 
 
-APP_VERSION = "EyeTrackApp 3.1.1"
+APP_VERSION = "EyeTrackApp 3.1.2 BETA 1"
 setup_logging(APP_VERSION)
 logger = logging.getLogger(__name__)
 winmm = None
@@ -404,7 +404,8 @@ def main():
             self.current_page = "tracking"
             initial_mode = getattr(config.settings, "gui_setup_mode", "etvr") or "etvr"
             on_frame = is_steam_frame()
-            if initial_mode not in ("etvr", "bigscreen", "frame") or (initial_mode == "frame" and not on_frame):
+            known_modes = ("etvr", "bigscreen", psvr2_toolkit.TWO_CAMERAS, "frame")
+            if initial_mode not in known_modes or (initial_mode == "frame" and not on_frame):
                 initial_mode = "etvr"
             # Running on a Steam Frame with nothing configured yet
             if (
@@ -1004,12 +1005,7 @@ def main():
                 self.right_camera_entry.state(["disabled"])
                 self.left_camera_label.configure(text=tr("tracking.frame_left_source"))
                 self.right_camera_label.configure(text=tr("tracking.frame_right_source"))
-            elif is_bigscreen:
-                self.left_camera_entry.state(["!disabled"])
-                self.right_camera_entry.state(["disabled"])
-                self.left_camera_label.configure(text=tr("tracking.source_uvc_index"))
-                self.right_camera_label.configure(text=tr("tracking.right_same_source"))
-            else:
+            elif not is_bigscreen:
                 self.left_camera_entry.state(["!disabled"])
                 self.right_camera_entry.state(["!disabled"])
                 self.left_camera_label.configure(text=tr("tracking.left_eye_btn"))
@@ -1018,9 +1014,11 @@ def main():
             if getattr(config.settings, "gui_setup_mode", None) != mode:
                 config.settings.gui_setup_mode = mode
                 config.save()
+            self._sync_shared_fields()
 
             # Auto-pick the matching model variant for the setup mode, unless the user has manually chosen one
-            if not getattr(config.settings, "gui_model_variant_user_set", False):
+            two_cameras = mode == psvr2_toolkit.TWO_CAMERAS  # already the PSVR model
+            if not two_cameras and not getattr(config.settings, "gui_model_variant_user_set", False):
                 default_variant = "BSB" if is_bigscreen else "ETVR"
                 if getattr(config.settings, "gui_model_variant", None) != default_variant:
                     config.update({"gui_model_variant": default_variant}, save=True)
@@ -1028,6 +1026,48 @@ def main():
             # Switching into or out of Frame mode rewrote the sources
             if sources_changed and self._mode_ui_ready:
                 self.apply_camera_inputs()
+
+        def _sync_shared_fields(self):
+            # The source fields where one camera can show both eyes. The right one is off in Bigscreen mode, and on
+            # for a PSVR2 (one camera or two) unless it uses the Toolkit's picture, which always holds both eyes
+            two = self.mode_var.get() == psvr2_toolkit.TWO_CAMERAS
+            if not two and self.mode_var.get() != "bigscreen":
+                return
+            if not psvr2_toolkit.is_psvr2_mode(config.settings):
+                self.left_camera_entry.state(["!disabled"])
+                self.right_camera_entry.state(["disabled"])
+                self.left_camera_label.configure(text=tr("tracking.source_uvc_index"))
+                self.right_camera_label.configure(text=tr("tracking.right_same_source"))
+                return
+            toolkit = psvr2_toolkit.is_psvr2_source(self._normalize_camera_input(self.left_camera_var.get()))
+            self.left_camera_entry.state(["!disabled"])
+            self.right_camera_entry.state(["disabled" if toolkit else "!disabled"])
+            self.left_camera_label.configure(text=tr("tracking.left_eye_btn" if two else "tracking.source_uvc_index"))
+            self.right_camera_label.configure(
+                text=tr("tracking.right_same_source" if toolkit else "tracking.right_own_camera")
+            )
+
+        def _apply_psvr2_layout(self, left_source, right_source):
+            # One camera or two, from the sources picked: (left source, right source)
+            shared = config.left_eye.capture_source if self.mode_var.get() == "bigscreen" else None
+            left_source, right_source, mode = psvr2_toolkit.camera_layout(left_source, right_source, shared)
+            for var, source in ((self.left_camera_var, left_source), (self.right_camera_var, right_source)):
+                # Keep a friendly dropdown label that already means this source
+                if self._normalize_camera_input(var.get()) != source:
+                    var.set("" if source is None else str(source))
+            if mode != self.mode_var.get():
+                if mode == psvr2_toolkit.TWO_CAMERAS:
+                    # Drop the automatic crop to one half of a shared picture
+                    for eye_config in (config.left_eye, config.right_eye):
+                        if eye_config.bigscreen_auto_crop_frame is not None:
+                            for field in ("roi_window_x", "roi_window_y", "roi_window_w", "roi_window_h"):
+                                setattr(eye_config, field, type(eye_config).model_fields[field].default)
+                            eye_config.bigscreen_auto_crop_frame = None
+                self.mode_var.set(mode)
+                self.on_mode_change()
+            else:
+                self._sync_shared_fields()
+            return left_source, right_source
 
         def _refresh_source_choices(self):
             # Fill both camera dropdowns, also each time one opens: the PSVR2's cameras are only offered in PSVR2 mode
@@ -1173,9 +1213,14 @@ def main():
                 config.eye_display_id,
             )
             left_source = self._normalize_camera_input(self.left_camera_var.get())
-            if self.mode_var.get() == "bigscreen":
+            if psvr2_toolkit.is_psvr2_mode(config.settings):
+                left_source, right_source = self._apply_psvr2_layout(
+                    left_source, self._normalize_camera_input(self.right_camera_var.get())
+                )
+            elif self.mode_var.get() == "bigscreen":
                 right_source = left_source
                 self.right_camera_var.set("" if left_source is None else str(left_source))
+                self._sync_shared_fields()
             else:
                 right_source = self._normalize_camera_input(self.right_camera_var.get())
             config.left_eye.capture_source = left_source

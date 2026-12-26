@@ -60,10 +60,34 @@ def is_psvr2_source(source) -> bool:
 _PLACEHOLDER = re.compile(r"(?:https?://)?(?:etvr[\w-]*\.local|127\.0\.0\.1|localhost)/?", re.IGNORECASE)
 
 
+# The setup mode (gui_setup_mode) of a PSVR2 with one camera per eye: each picture is one eye, nothing is split
+TWO_CAMERAS = "psvr_two"
+
+
 def is_psvr2_mode(settings) -> bool:
-    # The setup wizard's PSVR2 choice: Bigscreen mode with the PSVR model
+    # The setup wizard's PSVR2 choice: a camera per eye, or Bigscreen mode (one camera) with the PSVR model
+    mode = getattr(settings, "gui_setup_mode", None)
     variant = str(getattr(settings, "gui_model_variant", "") or "").upper()
-    return getattr(settings, "gui_setup_mode", None) == "bigscreen" and variant.startswith("PSVR")
+    return mode == TWO_CAMERAS or (mode == "bigscreen" and variant.startswith("PSVR"))
+
+
+def _same(a, b) -> bool:
+    return str("" if a is None else a) == str("" if b is None else b)
+
+
+def camera_layout(left, right, shared=None) -> tuple:
+    # (left source, right source, setup mode) for the sources picked for a PSVR2
+    # shared: the source both eyes use now; a right field still showing it was not picked for the right eye
+    if shared not in (None, "") and _same(right, shared):
+        right = left
+    if left in (None, ""):
+        left = right
+    elif right in (None, ""):
+        right = left
+    # The Toolkit's picture always holds both eyes
+    if is_psvr2_source(left) or is_psvr2_source(right):
+        left = right = SOURCE
+    return left, right, "bigscreen" if _same(left, right) else TWO_CAMERAS
 
 
 def replaceable(source) -> bool:
@@ -83,8 +107,13 @@ def dropdown_labels(settings) -> list[str]:
 
 
 def wants_autofill(config) -> bool:
-    # Bigscreen mode runs on the left source alone
-    return supported() and is_psvr2_mode(config.settings) and replaceable(config.left_eye.capture_source)
+    # With one camera, the left source alone counts; two cameras were picked by the user
+    return (
+        supported()
+        and is_psvr2_mode(config.settings)
+        and config.settings.gui_setup_mode != TWO_CAMERAS
+        and replaceable(config.left_eye.capture_source)
+    )
 
 
 def fix_saved_source(config) -> bool:

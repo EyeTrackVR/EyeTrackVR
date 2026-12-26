@@ -43,6 +43,8 @@ right_source_tip = "Where the right eye camera comes from. Same options as the l
 source_uvc_index = "Source (UVC Index):"
 # Label for the right field in Bigscreen mode (mirrors the left source)
 right_same_source = "Right (same source):"
+# Label for the right field in PSVR2 mode, which can have one camera or two
+right_own_camera = "Right eye (if it has its own camera)"
 # Labels for the source fields in Steam Frame mode (fixed, not editable)
 frame_left_source = "Left (Steam Frame eye camera):"
 frame_right_source = "Right (Steam Frame eye camera):"
@@ -868,13 +870,13 @@ mode_bigscreen = "Bigscreen Beyond"
 mode_psvr = "PSVR2 / Other Commercial"
 mode_etvr_desc = "One or two EyeTrackVR-style cameras (Wi-Fi, USB or serial). Use this if you have one camera per eye, or one eye only."
 mode_bigscreen_desc = "Uses the Bigscreen Beyond 2E camera."
-mode_psvr_desc = "A PSVR2 or another commercial headset whose eye camera shows both eyes in one picture."
+mode_psvr_desc = "A PSVR2 or another commercial headset, with one camera for both eyes or one camera per eye."
 mode_frame_desc = "The Steam Frame's built-in eye cameras. Nothing to plug in."
 cameras_title = "Connect your cameras"
 cameras_intro_etvr = "Choose the camera for each eye."
 cameras_intro_bigscreen = "Choose your headset's eye camera."
 # {source}: the PSVR2 entry in the camera list
-cameras_intro_psvr2 = "For a PSVR2, keep \"{source}\": it needs the PSVR2 Toolkit 1.0.0 or newer and a jailbroken headset. For another headset, choose its eye camera."
+cameras_intro_psvr2 = "For a PSVR2, keep \"{source}\": it needs the PSVR2 Toolkit 1.0.0 or newer and a jailbroken headset. For another headset, choose its eye camera. If each eye has its own camera, choose both."
 cameras_intro_frame = "Your Steam Frame's own eye cameras are used. There is nothing to connect: press Next."
 cameras_searching = "Searching for cameras..."
 cameras_found = "Cameras found: {count}"

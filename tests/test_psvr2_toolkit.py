@@ -468,3 +468,36 @@ def test_the_source_survives_saving_loading_and_typing():
 def test_bug_reports_show_the_source_but_no_user_folder():
     line = f"using {pt.SOURCE} from C:\\Users\\Some One\\AppData\\psvr2tk_capi_path.txt"
     assert redact(line) == f"using {pt.SOURCE} from <HOME>\\AppData\\psvr2tk_capi_path.txt"
+
+
+@pytest.mark.parametrize(
+    ("picked", "shared", "expected"),
+    [
+        (("A", "B"), None, ("A", "B", pt.TWO_CAMERAS)),
+        (("A", "A"), None, ("A", "A", "bigscreen")),
+        (("A", None), None, ("A", "A", "bigscreen")),
+        ((None, "B"), None, ("B", "B", "bigscreen")),
+        ((None, None), None, (None, None, "bigscreen")),
+        ((0, 1), None, (0, 1, pt.TWO_CAMERAS)),  # UVC index 0 is a real source
+        # From one shared camera: a new left source moves both eyes, a new right one makes two cameras
+        (("B", "A"), "A", ("B", "B", "bigscreen")),
+        (("A", "B"), "A", ("A", "B", pt.TWO_CAMERAS)),
+        ((None, "A"), "A", (None, None, "bigscreen")),
+        ((1, 0), 0, (1, 1, "bigscreen")),
+        # The Toolkit's picture holds both eyes
+        ((pt.SOURCE, "B"), None, (pt.SOURCE, pt.SOURCE, "bigscreen")),
+        (("A", pt.SOURCE), None, (pt.SOURCE, pt.SOURCE, "bigscreen")),
+        (("A", pt.SOURCE), pt.SOURCE, ("A", "A", "bigscreen")),
+    ],
+)
+def test_one_camera_or_two(picked, shared, expected):
+    assert pt.camera_layout(*picked, shared) == expected
+
+
+def test_two_cameras_are_kept_and_not_split():
+    config = saved("http://ETVR-Left.local/", mode=pt.TWO_CAMERAS)
+    config.right_eye.capture_source = "http://ETVR-Right.local/"
+    assert pt.is_psvr2_mode(config.settings)
+    assert not pt.wants_autofill(config) and not pt.fix_saved_source(config)
+    picture = np.zeros((200, 200, 3), np.uint8)
+    assert eye_frame(picture, pt.TWO_CAMERAS, True, 0).shape == picture.shape

@@ -150,7 +150,10 @@ def proposed_assignment(mode: str, sources: list[Source]) -> Assignment:
         toolkit = next((s.value for s in sources if s.kind == "psvr2"), None)
         if toolkit is not None:
             return Assignment(toolkit, toolkit, True)
-        mode = app_mode(mode)  # another headset: one picture with both eyes
+        lefts, rights = ([s for s in sources if side_hint(s) == side] for side in SIDES)
+        if len(lefts) == 1 and len(rights) == 1:
+            return Assignment(lefts[0].value, rights[0].value, True)  # a camera per eye
+        mode = app_mode(mode)  # one picture with both eyes
     if not sources:
         return Assignment(None, None, False)
     if mode == "bigscreen":
@@ -304,22 +307,23 @@ class AppAdapter:
     def get_mode(self) -> str:
         mode = self.app.mode_var.get()
         variant = str(getattr(self.settings, "gui_model_variant", "") or "").upper()
-        if mode == "bigscreen" and variant.startswith("PSVR"):
+        if self.camera_per_eye() or (mode == "bigscreen" and variant.startswith("PSVR")):
             return "psvr"
         return mode
 
+    def camera_per_eye(self) -> bool:
+        # A PSVR2 set up with two cameras
+        return self.app.mode_var.get() == psvr2_toolkit.TWO_CAMERAS
+
     def set_mode(self, mode: str) -> None:
         target = app_mode(mode)
+        if mode == "psvr" and self.camera_per_eye():
+            target = psvr2_toolkit.TWO_CAMERAS  # until apply_sources says otherwise
         if self.app.mode_var.get() != target:
             self.app.mode_var.set(target)
             self.app.on_mode_change()
         if target == "bigscreen":
-            # Bigscreen/PSVR2 cameras sit fixed upright in the headset
-            for side in ("left", "right"):
-                if self.get_rotation(side) != 0:
-                    self.set_rotation(side, 0)
-                if self.get_mirror(side):
-                    self.set_mirror(side, False)
+            self._set_upright()
         variant = HEADSET_MODEL_VARIANT.get(mode)
         if variant is None:
             return
@@ -330,6 +334,14 @@ class AppAdapter:
             self.config.update({"gui_model_variant": variant}, save=True)
         else:
             self.config.save()
+
+    def _set_upright(self) -> None:
+        # One camera for both eyes sits fixed upright in the headset
+        for side in SIDES:
+            if self.get_rotation(side) != 0:
+                self.set_rotation(side, 0)
+            if self.get_mirror(side):
+                self.set_mirror(side, False)
 
     def scan(self, on_update) -> None:
         self.app.scan_sources(on_update=on_update)
@@ -343,6 +355,14 @@ class AppAdapter:
         for var, value in ((self.app.left_camera_var, left), (self.app.right_camera_var, right)):
             text = "" if not _is_set(value) else str(value)
             var.set(labels.get(text, text))
+        if self.get_mode() == "psvr":
+            # Both sources were picked here, so they say whether there is one camera or two
+            mode = psvr2_toolkit.camera_layout(left, right)[2]
+            if self.app.mode_var.get() != mode:
+                self.app.mode_var.set(mode)
+                self.app.on_mode_change()
+                if mode == "bigscreen":
+                    self._set_upright()
         self.app.apply_camera_inputs()
 
     def eye_config(self, side: str):
@@ -1164,7 +1184,9 @@ class SetupWizard:
             return default
 
     def _bigscreen_mode(self) -> bool:
-        # Bigscreen mode (a Bigscreen Beyond, or a PSVR2 running in it)
+        # Bigscreen mode (a Bigscreen Beyond, or a PSVR2 with one camera)
+        if self._adapter_flag("camera_per_eye", False):
+            return False
         try:
             return app_mode(self.adapter.get_mode()) == "bigscreen"
         except Exception:
@@ -1217,6 +1239,7 @@ class SetupWizard:
             self.back_btn.state(["!disabled"] if self.step > STEP_LANGUAGE else ["disabled"])
             text = tr("wizard.finish_btn") if self.step == STEP_DONE else tr("wizard.next_btn")
             self.next_btn.configure(text=text)
+            self._sync_psvr_fields()
             ok = self.step != STEP_CAMERAS or self._can_apply_cameras()
             self.next_btn.state(["!disabled"] if ok else ["disabled"])
         except tk.TclError:
@@ -1412,13 +1435,15 @@ class SetupWizard:
         self.cam_manual.pack(anchor="w", pady=(6, 0))
         bigscreen = mode == "bigscreen"
         self.left_label.configure(text=tr("wizard.cameras_one") if bigscreen else tr("wizard.cameras_left"))
-        if bigscreen:
+        if bigscreen and headset != "psvr":
             self.right_label.grid_remove()
             self.right_combo.grid_remove()
             self.swap_btn.grid_remove()
         else:
             self.right_label.grid()
+            self.right_label.configure(text=tr("wizard.cameras_right"))
             self.right_combo.grid()
+            self.right_combo.state(["!disabled"])
             self.swap_btn.grid()
         if self._scanned_headset != headset:
             self._scanned_headset = headset
@@ -1429,7 +1454,9 @@ class SetupWizard:
             self._scanning = False
             left, right = self._saved_sources()
             self.left_var.set(self._label_for(left))
-            self.right_var.set("" if bigscreen else self._label_for(right))
+            if bigscreen and (headset != "psvr" or left == right):
+                right = None  # the one camera
+            self.right_var.set(self._label_for(right))
             self.rescan()
         else:
             self._refresh_cam_status()
@@ -1439,6 +1466,8 @@ class SetupWizard:
         psvr2 = self._headset() == "psvr"
 
         def usable(value):
+            if psvr2 and self._adapter_flag("camera_per_eye", False):
+                return True  # two cameras picked for this headset
             if psvr2 and psvr2_toolkit.supported():
                 return not psvr2_toolkit.replaceable(value)
             return not psvr2_toolkit.is_psvr2_source(value)
@@ -1470,9 +1499,29 @@ class SetupWizard:
             assignment = proposed_assignment("frame", [])
             return assignment.left, assignment.right
         left = self.value_for(self.left_var.get())
+        if self._headset() == "psvr":
+            return psvr2_toolkit.camera_layout(left, self.value_for(self.right_var.get()))[:2]
         if mode == "bigscreen":
             return left, left
         return left, self.value_for(self.right_var.get())
+
+    def _sync_psvr_fields(self) -> None:
+        # A PSVR2 has one camera for both eyes or one per eye; the Toolkit's picture always holds both
+        if self.step != STEP_CAMERAS or self._headset() != "psvr":
+            return
+        toolkit = psvr2_toolkit.is_psvr2_source(self.value_for(self.left_var.get()))
+        if toolkit and self.right_var.get():
+            self.right_var.set("")  # comes back here
+            return
+        left, right = self.selected_sources()
+        two = left != right
+        self.left_label.configure(text=tr("wizard.cameras_left") if two else tr("wizard.cameras_one"))
+        self.right_label.configure(text=tr("tracking.right_own_camera"))
+        self.right_combo.state(["disabled" if toolkit else "!disabled"])
+        if two:
+            self.swap_btn.grid()
+        else:
+            self.swap_btn.grid_remove()
 
     def _can_apply_cameras(self) -> bool:
         if self._mode() == "frame":
@@ -1540,7 +1589,8 @@ class SetupWizard:
             self._guessed = False
             return
         left = self._label_for(assignment.left)
-        right = "" if self._mode() == "bigscreen" else self._label_for(assignment.right)
+        one = self._mode() == "bigscreen" and assignment.left == assignment.right
+        right = "" if one else self._label_for(assignment.right)
         self.left_var.set(left)
         self.right_var.set(right)
         self._autofilled = (left, right)
@@ -1650,7 +1700,8 @@ class SetupWizard:
             from PIL import Image, ImageTk
 
             degrees, view = self.adapter.get_rotation(side), self.adapter.get_view(side)
-            rgb = preview_image(image, self._mode(), side, degrees, self._preview_box, view)
+            mode = "etvr" if self._adapter_flag("camera_per_eye", False) else self._mode()
+            rgb = preview_image(image, mode, side, degrees, self._preview_box, view)
             photo = ImageTk.PhotoImage(Image.fromarray(rgb), master=label)
         except Exception:
             logger.debug("Could not show the %s camera picture", side, exc_info=True)
@@ -1672,7 +1723,7 @@ class SetupWizard:
             return self._label_for(value) or not_used
 
         lines = [tr("wizard.done_headset", headset=_mode_texts(self._headset())[0])]
-        if mode == "bigscreen":
+        if mode == "bigscreen" and not self._adapter_flag("camera_per_eye", False):
             lines.append(tr("wizard.done_camera", camera=name(left)))
         elif mode != "frame":
             lines.append(tr("wizard.done_left", camera=name(left)))
