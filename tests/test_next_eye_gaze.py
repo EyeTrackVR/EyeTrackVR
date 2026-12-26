@@ -224,3 +224,11 @@ def test_squint_hold_does_not_prefer_a_direction():
     down.apply(-0.5, 0.75, 0.0)
     assert up.apply(0.0, 0.0, 0.01) == pytest.approx(0.5, abs=0.01)
     assert down.apply(0.0, 0.0, 0.01) == pytest.approx(-0.5, abs=0.01)
+
+
+def test_per_eye_gaze_preserves_linear_values_beyond_unit_range():
+    tracker = PerEyeGaze()
+    out = tracker.update([1.35, -1.25, 1.4, -1.2], True, True, 0.8, 0.8, STEP_S)
+    np.testing.assert_allclose(out, [1.35, -1.25, 1.4, -1.2], atol=1e-6)
+    clipped = tracker.update([3.5, -3.5, 3.5, -3.5], True, True, 0.8, 0.8, 2 * STEP_S)
+    np.testing.assert_allclose(clipped, [2.5, -2.5, 2.5, -2.5], atol=1e-6)

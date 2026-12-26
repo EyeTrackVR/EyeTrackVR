@@ -1024,3 +1024,125 @@ def test_every_prompt_key_exists_in_english():
         assert _lookup(english, step.text_key)
     for key in ("refine.intro", "refine.applied", "refine.not_applied", "refine.failed", "refine.no_model"):
         assert _lookup(english, key)
+
+
+def test_linear_tap_ridge_handles_out_of_unit_gaze_and_round_trips_v4():
+    rng = np.random.default_rng(31)
+    C, H, W = 12, 3, 3
+    d_tap = 2 * C * H * W
+    dots = _SMARTCAL_DOTS * 1.25
+    mix_tap = rng.normal(size=(3, d_tap))
+    dot_frames, targets = {}, {}
+    for idx, (tx, ty) in enumerate(dots):
+        frames = []
+        for _ in range(8):
+            s = rng.normal()
+            g = np.array([tx + 0.25 * s, ty - 0.2 * s], dtype=np.float64)
+            tap_flat = np.r_[tx, ty, s] @ mix_tap + 0.02 * rng.normal(size=d_tap)
+            tap = tap_flat.reshape(2, C, H, W).astype(np.float16)
+            vec = np.r_[0.5, 0.8, 0.0, 0.5, 0.8, 0.0, g, g, g]
+            frames.append(nr.PassRecord(0.0, vec, rng.normal(size=(2, 8)), True, True, None, tap))
+        dot_frames[idx] = frames
+        targets[idx] = np.array([tx, ty], dtype=np.float64)
+
+    state, reports = nr.fit_gaze_refinement(
+        dot_frames, targets, ("fused",), "m_lin.onnx", 8, (C, H, W), linear=True
+    )
+    assert state is not None and state.linear is True
+    assert reports["fused"].kind == "tap_l1" and "fused" in state.tap_slots and "fused" not in state.slots
+    payload = state.to_payload()
+    loaded = nr.GazeRefinement.from_payload(payload)
+    assert loaded.linear is True and "fused" in loaded.tap_slots
+
+    # Must evaluate cleanly on |g| > 1.0 even with feat=None
+    test_t = np.array([1.2, -1.15])
+    s = 1.1
+    g_raw = test_t + np.array([0.25 * s, -0.2 * s])
+    tap_test = (np.r_[test_t, s] @ mix_tap).reshape(2, C, H, W).astype(np.float32)
+    vec = np.r_[0.5, 0.8, 0.0, 0.5, 0.8, 0.0, g_raw, g_raw, g_raw]
+    out = loaded.apply(vec, None, True, True, tap_test)
+    assert np.linalg.norm(out[6:8] - test_t) < 0.25 * np.linalg.norm(g_raw - test_t)
+    assert out[6] > 1.05 and out[7] < -1.05
+
+
+def test_invert_mapping_with_linear_limit_solves_beyond_unit_range():
+    p_clipped = nr.invert_mapping(lambda x, y: (0.5 * x, 0.5 * y), (0.65, -0.6), (1.0, -1.0))
+    assert p_clipped is None
+    p_linear = nr.invert_mapping(
+        lambda x, y: (0.5 * x, 0.5 * y), (0.65, -0.6), (1.0, -1.0), limit=nr.LINEAR_GAZE_LIMIT
+    )
+    assert p_linear is not None
+    np.testing.assert_allclose(p_linear, [1.3, -1.2], atol=1e-4)
+
+
+def test_fit_session_gaze_refinement_skips_dropped_dots_and_trims_mad_outliers():
+    settings, baseconfig, eps = _calibration()
+    rng, mix = np.random.default_rng(41), np.random.default_rng(42).normal(size=(3, _SESSION_D))
+    passes, events, layout = _session_capture(eps, settings, rng, mix)
+    # Inject wild outlier frame into dot 1 and mark dot 8 as dropped by SmartCal
+    bad_frame = dataclasses.replace(passes[10], vec=passes[10].vec.copy())
+    bad_frame.vec[6:12] = [0.95, -0.95, 0.95, -0.95, 0.95, -0.95]
+    passes.append(bad_frame)
+    eps[0]._next_smartcal_dropped = {8}
+    refinement = nr.NextRefinement("m.onnx", _SESSION_D // 2, linear=True)
+    state = fit_session_gaze_refinement(refinement, eps, settings, baseconfig, passes, events, None, layout)
+    assert state is not None and state.linear is True
+
+
+def test_runner_skips_feat_and_tap_fetches_when_refinement_is_idle():
+    fetched = []
+
+    class _TrackingSession:
+        def __init__(self, outputs):
+            self.outputs = outputs
+            self.by_name = {name: np.asarray(value, dtype=np.float32) for name, _, value in outputs}
+
+        def get_outputs(self):
+            return [SimpleNamespace(name=name, shape=shape) for name, shape, _ in self.outputs]
+
+        def run(self, names, _inputs):
+            fetched.append(names)
+            if names is None:
+                return [self.by_name[n] for n, _, _ in self.outputs]
+            return [self.by_name[n] for n in names]
+
+    session = _TrackingSession(
+        [
+            ("output", ["b", 12], np.zeros((1, 12))),
+            ("pupil", ["b", 2], np.ones((1, 2))),
+            ("feat", ["b", 2, 6], np.ones((1, 2, 6))),
+            ("tap", ["b", 2, 4, 2, 2], np.ones((1, 2, 4, 2, 2))),
+        ]
+    )
+    runner = NEXT_Stereo_cls.__new__(NEXT_Stereo_cls)
+    runner.ort_session = session
+    runner.input_name = "input"
+    runner.input_dtype = np.float32
+    runner.uses_directml = False
+    runner.pupil_index, runner.feat_index, runner.tap_index = 1, 2, 3
+    runner._output_names = ["output", "pupil", "feat", "tap"]
+    runner.refinement = nr.NextRefinement("m.onnx", 6, (4, 2, 2), linear=True)
+
+    x = np.zeros((1, 6, 4, 4), dtype=np.float32)
+    # Idle: neither feat nor tap fetched
+    runner.forward(x)
+    assert fetched[-1] == ["output", "pupil"]
+    assert runner.last_raw_feat is None and runner.last_raw_tap is None
+
+    # Active tap_slots only: tap fetched, feat skipped
+    tap_adapter = nr.ResidualAdapter(
+        b=np.zeros(2), U=np.zeros((2 * 4 * 2 * 2, 2)), mu=np.zeros(2 * 4 * 2 * 2), sd=np.ones(2 * 4 * 2 * 2)
+    )
+    runner.refinement.gaze = nr.GazeRefinement(
+        model=nr.model_key("m.onnx"), feat_dim=6, tap_shape=(4, 2, 2), tap_slots={"fused": tap_adapter}, linear=True
+    )
+    runner.forward(x)
+    assert fetched[-1] == ["output", "pupil", "tap"]
+    assert runner.last_raw_feat is None and runner.last_raw_tap is not None
+
+    # Recording: both feat and tap fetched
+    runner.refinement.start_recording()
+    runner.forward(x)
+    assert fetched[-1] == ["output", "pupil", "feat", "tap"]
+    assert runner.last_raw_feat is not None and runner.last_raw_tap is not None
+    runner.refinement.stop_recording()

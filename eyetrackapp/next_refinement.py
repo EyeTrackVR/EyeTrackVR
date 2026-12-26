@@ -21,14 +21,18 @@ logger = logging.getLogger(__name__)
 
 FORMAT = 2
 Z_CLIP = 0.999
+LINEAR_GAZE_LIMIT = 2.5
 MAX_GAZE_DZ = 0.6
 HOLD_MARGIN = 0.1
 LOGIT_EPS = 1e-3
 RIDGE_ALPHAS = tuple(10.0**k for k in np.arange(-3.0, 2.01, 0.5))
+TAP_RIDGE_ALPHAS = tuple(10.0**k for k in np.arange(-3.0, 3.01, 0.5))
 KEEP_IF_BELOW = 0.95
 MIN_TARGETS = 5
 MIN_FRAMES_PER_TARGET = 3
 GAZE_MIN_LID = 0.3
+DOT_MAD_MULT = 2.5
+DOT_MAD_FLOOR = 0.04
 
 LID_NEUTRAL = 0.75
 BROW_NEUTRAL = 0.5
@@ -207,8 +211,14 @@ def _loto_errors(groups, fit_predict, R):
     return float(np.mean(errs))
 
 
-def _fit_l1(z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None) -> ResidualAdapter:
-    mu, sd = _standardize(f[rows])
+def _fit_l1(
+    z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None, scale: bool = True
+) -> ResidualAdapter:
+    if scale:
+        mu, sd = _standardize(f[rows])
+    else:
+        mu = f[rows].mean(0)
+        sd = np.ones(f.shape[1], dtype=np.float64)
     Ft = (f[rows] - mu) / sd
     lam = alpha * float((Ft**2).sum(1).mean() or 1.0)
     B, U = ridge_solve(np.c_[z[rows], np.ones(int(np.sum(rows)))], Ft, R[rows], lam)
@@ -232,9 +242,12 @@ def _per_group_median(values, groups):
 
 
 class _L1Kernel:
-    def __init__(self, z, R, f):
-        mu, sd = _standardize(f)
-        Fs = (f - mu) / sd
+    def __init__(self, z, R, f, scale: bool = True):
+        if scale:
+            mu, sd = _standardize(f)
+            Fs = (f - mu) / sd
+        else:
+            Fs = f - f.mean(0)
         self.K = Fs @ Fs.T
         self.X0 = np.c_[z, np.ones(len(z))]
         self.R = R
@@ -274,7 +287,16 @@ class _L1Kernel:
         return np.clip(self.X0[ap] @ B + self.K[np.ix_(ap, tr)] @ v, -max_delta, max_delta)
 
 
-def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
+def fit_gaze_adapter(
+    z,
+    z_target,
+    groups,
+    f,
+    max_delta: float = MAX_GAZE_DZ,
+    alphas=RIDGE_ALPHAS,
+    scale: bool = True,
+    kind: str = "l1",
+):
     z = np.asarray(z, dtype=np.float64)
     R = np.asarray(z_target, dtype=np.float64) - z
     f = np.asarray(f, dtype=np.float64)
@@ -287,10 +309,10 @@ def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
         return None, report
 
     report.loto_none = _loto_errors(groups, lambda tr, te: np.zeros_like(R[te]), R)
-    kernel = _L1Kernel(z, R, f)
+    kernel = _L1Kernel(z, R, f, scale=scale)
     every = np.ones(len(z), dtype=bool)
     best = (math.inf, None)
-    for alpha in RIDGE_ALPHAS:
+    for alpha in alphas:
         held = kernel.loo(every, groups, alpha, max_delta)
         err = float(np.mean([np.abs(held[groups == g] - R[groups == g]).mean() for g in np.unique(groups)]))
         if err < best[0]:
@@ -298,8 +320,16 @@ def fit_gaze_adapter(z, z_target, groups, f, max_delta: float = MAX_GAZE_DZ):
     report.loto_l1, report.alpha = best
     if not best[0] <= KEEP_IF_BELOW * report.loto_none:
         return None, report
-    report.kind = "l1"
-    return _fit_l1(z, R, f, every, best[1], max_delta, groups), report
+    report.kind = kind
+    return _fit_l1(z, R, f, every, best[1], max_delta, groups, scale=scale), report
+
+
+def fit_tap_adapter(z, z_target, groups, taps, max_delta: float = MAX_GAZE_DZ):
+    taps = np.asarray(taps, dtype=np.float64)
+    flat = taps.reshape(len(taps), -1)
+    return fit_gaze_adapter(
+        z, z_target, groups, flat, max_delta=max_delta, alphas=TAP_RIDGE_ALPHAS, scale=False, kind="tap_l1"
+    )
 
 
 TAP_RANK = 12
@@ -530,7 +560,8 @@ def fit_spatial(z, z_target, groups, f, taps, l1_alpha):
 
 _MAGIC = b"NXR"
 _PAYLOAD_VERSION = 3
-_PAYLOAD_VERSIONS = (2, 3)
+_PAYLOAD_VERSION_V4 = 4
+_PAYLOAD_VERSIONS = (2, 3, 4)
 _HEADER = struct.Struct("<3sB8sHHHHB")
 _SLOT = struct.Struct("<BBB")
 
@@ -580,16 +611,21 @@ class GazeRefinement:
     tap_shape: tuple | None = None
     slots: dict = field(default_factory=dict)
     spatial: dict = field(default_factory=dict)
+    tap_slots: dict = field(default_factory=dict)
+    linear: bool = False
 
     def apply(self, vec, feat, valid_l: bool, valid_r: bool, tap=None) -> np.ndarray:
         out = np.array(vec, dtype=np.float64)
-        if out.shape[0] < 8 or feat is None:
+        if out.shape[0] < 8 or (feat is None and tap is None):
             return out
-        feat = np.asarray(feat, dtype=np.float64)
-        fl, fr = feat[0], feat[1]
+        if feat is not None:
+            feat = np.asarray(feat, dtype=np.float64)
+            fl, fr = feat[0], feat[1]
+        else:
+            fl, fr = None, None
         taps = {"fused": tap, "mono_l": None if tap is None else tap[0:1], "mono_r": None if tap is None else tap[1:2]}
         if valid_l and valid_r:
-            fused = ("fused", np.concatenate((fl, fr)))
+            fused = ("fused", None if fl is None or fr is None else np.concatenate((fl, fr)))
         elif valid_l:
             fused = ("mono_l", fl)
         elif valid_r:
@@ -604,28 +640,38 @@ class GazeRefinement:
             ]
         for cols, slot, f in jobs:
             l1 = self.slots.get(slot) if slot is not None else None
+            tap_l1 = self.tap_slots.get(slot) if slot is not None else None
             l3 = self.spatial.get(slot) if slot is not None else None
-            if l1 is None and l3 is None:
+            if l1 is None and tap_l1 is None and l3 is None:
                 continue
-            z = pre_tanh(out[cols])
+            z = np.asarray(out[cols], dtype=np.float64) if self.linear else pre_tanh(out[cols])
             refined = z
             d = None if l1 is None else l1.delta(z, f)
             if d is not None:
-                refined = z + d
+                refined = refined + d
+            if tap_l1 is not None and taps[slot] is not None:
+                d = tap_l1.delta(refined, np.asarray(taps[slot], dtype=np.float64).reshape(-1))
+                if d is not None:
+                    refined = refined + d
             d = None if l3 is None else l3.delta(taps[slot], refined)
             if d is not None:
                 refined = refined + d
             step = np.clip(refined - z, -MAX_GAZE_DZ, MAX_GAZE_DZ)
-            out[cols] = np.tanh(np.clip(z + step, -pre_tanh(Z_CLIP), pre_tanh(Z_CLIP)))
+            if self.linear:
+                out[cols] = np.clip(z + step, -LINEAR_GAZE_LIMIT, LINEAR_GAZE_LIMIT)
+            else:
+                out[cols] = np.tanh(np.clip(z + step, -pre_tanh(Z_CLIP), pre_tanh(Z_CLIP)))
         return out
 
     def to_payload(self) -> str:
         c, h, w = self.tap_shape or (0, 0, 0)
-        names = [k for k in GAZE_SLOTS if k in self.slots or k in self.spatial]
+        names = [k for k in GAZE_SLOTS if k in self.slots or k in self.spatial or k in self.tap_slots]
+        use_v4 = bool(self.linear or self.tap_slots)
+        version = _PAYLOAD_VERSION_V4 if use_v4 else _PAYLOAD_VERSION
         parts = [
             _HEADER.pack(
                 _MAGIC,
-                _PAYLOAD_VERSION,
+                version,
                 bytes.fromhex(self.model or "0" * 16),
                 int(self.feat_dim or 0),
                 c,
@@ -634,13 +680,12 @@ class GazeRefinement:
                 len(names),
             )
         ]
+        if use_v4:
+            parts.append(struct.pack("<B", int(bool(self.linear))))
         for name in names:
-            l1, l3 = self.slots.get(name), self.spatial.get(name)
-            parts.append(
-                _SLOT.pack(
-                    GAZE_SLOTS.index(name), (l1 is not None) | ((l3 is not None) << 1), 0 if l3 is None else l3.grid
-                )
-            )
+            l1, l3, tap_l1 = self.slots.get(name), self.spatial.get(name), self.tap_slots.get(name)
+            slot_flags = (l1 is not None) | ((l3 is not None) << 1) | ((tap_l1 is not None) << 2)
+            parts.append(_SLOT.pack(GAZE_SLOTS.index(name), slot_flags, 0 if l3 is None else l3.grid))
             if l1 is not None:
                 for a in (
                     l1.A,
@@ -656,6 +701,18 @@ class GazeRefinement:
             if l3 is not None:
                 for a in (*l3.arrays(), _range_out(l3.d_range)):
                     _put(parts, a)
+            if tap_l1 is not None:
+                for a in (
+                    tap_l1.A,
+                    tap_l1.b,
+                    tap_l1.U,
+                    tap_l1.mu,
+                    tap_l1.sd,
+                    [tap_l1.max_delta],
+                    _range_out(tap_l1.x_range),
+                    _range_out(tap_l1.f_range),
+                ):
+                    _put(parts, a)
         body = b"".join(parts)
         return base64.b64encode(body + struct.pack("<I", zlib.crc32(body))).decode("ascii")
 
@@ -669,8 +726,15 @@ class GazeRefinement:
         if magic != _MAGIC or version not in _PAYLOAD_VERSIONS:
             raise ValueError("unknown gaze refinement format")
         ranges = version >= 3
-        state = cls(model=key.hex(), feat_dim=feat_dim or None, tap_shape=(c, h, w) if c else None)
         at = _HEADER.size
+        linear = False
+        if version >= _PAYLOAD_VERSION_V4:
+            if at + 1 > len(buf):
+                raise ValueError("damaged gaze refinement")
+            (model_flags,) = struct.unpack_from("<B", buf, at)
+            at += 1
+            linear = bool(model_flags & 1)
+        state = cls(model=key.hex(), feat_dim=feat_dim or None, tap_shape=(c, h, w) if c else None, linear=linear)
         for _ in range(count):
             index, flags, grid = _SLOT.unpack_from(buf, at)
             at += _SLOT.size
@@ -692,6 +756,16 @@ class GazeRefinement:
                     arrays.append(a)
                 d_range = _range_in(arrays[8].astype(np.float64)) if ranges else None
                 state.spatial[name] = SpatialAdapter(*arrays[:8], grid=grid, d_range=d_range)
+            if flags & 4:
+                arrays = []
+                for _ in range(8):
+                    a, at = _take(buf, at)
+                    arrays.append(a.astype(np.float64))
+                A, b, U, mu, sd, max_delta = arrays[:6]
+                x_range, f_range = (_range_in(a) for a in arrays[6:])
+                state.tap_slots[name] = ResidualAdapter(
+                    b=b, U=U, mu=mu, sd=sd, A=A, max_delta=float(max_delta[0]), x_range=x_range, f_range=f_range
+                )
         if at != len(buf):
             raise ValueError("damaged gaze refinement")
         return state
@@ -838,8 +912,8 @@ def capture_windows(events) -> dict:
     return windows
 
 
-def invert_mapping(to_tangents, target, start, iterations: int = 30, tol: float = 1e-5):
-    p = np.clip(np.asarray(start, dtype=np.float64), -0.98, 0.98)
+def invert_mapping(to_tangents, target, start, iterations: int = 30, tol: float = 1e-5, limit: float = 0.98):
+    p = np.clip(np.asarray(start, dtype=np.float64), -limit, limit)
     t = np.asarray(target, dtype=np.float64)
     h = 1e-4
     for _ in range(iterations):
@@ -858,30 +932,58 @@ def invert_mapping(to_tangents, target, start, iterations: int = 30, tol: float 
             step = np.linalg.solve(J + 1e-9 * np.eye(2), r)
         except np.linalg.LinAlgError:
             return None
-        p = np.clip(p - np.clip(step, -0.25, 0.25), -0.98, 0.98)
+        p = np.clip(p - np.clip(step, -0.25, 0.25), -limit, limit)
     f0 = np.asarray(to_tangents(*p), dtype=np.float64)
     return p if float(np.abs(f0 - t).max()) < 1e-3 else None
 
 
-def _slot_data(frames, slot):
+def trim_dot_frames(frames: list, cols: slice, eyes: tuple) -> list:
+    if len(frames) <= MIN_FRAMES_PER_TARGET:
+        return frames
+    open_idx, vals = [], []
+    for i, fr in enumerate(frames):
+        if fr.vec.shape[0] >= cols.stop and all((fr.valid_l, fr.valid_r)[e] and fr.lid(e) >= GAZE_MIN_LID for e in eyes):
+            v = np.asarray(fr.vec[cols], dtype=np.float64)
+            if np.all(np.isfinite(v)):
+                open_idx.append(i)
+                vals.append(v)
+    if len(vals) <= MIN_FRAMES_PER_TARGET:
+        return frames
+    arr = np.asarray(vals, dtype=np.float64)
+    med = np.median(arr, axis=0)
+    dist = np.hypot(arr[:, 0] - med[0], arr[:, 1] - med[1])
+    mad = float(np.median(dist))
+    thresh = max(DOT_MAD_FLOOR, DOT_MAD_MULT * 1.4826 * mad)
+    kept_open = [open_idx[i] for i in range(len(open_idx)) if dist[i] <= thresh]
+    if len(kept_open) < MIN_FRAMES_PER_TARGET:
+        order = np.argsort(dist)[:MIN_FRAMES_PER_TARGET]
+        kept_open = [open_idx[int(i)] for i in order]
+    keep_set = set(kept_open)
+    drop_set = set(open_idx) - keep_set
+    return [fr for i, fr in enumerate(frames) if i not in drop_set]
+
+
+def _slot_data(frames, slot, linear: bool = False):
     cols = _SLOT_COLUMNS[slot]
     eyes = (0, 1) if slot == "fused" else ((0,) if slot == "mono_l" else (1,))
     keep, Z, Fs, Ts = [], [], [], []
     for fr in frames:
-        ok = fr.vec.shape[0] >= cols.stop and fr.feat is not None
+        ok = fr.vec.shape[0] >= cols.stop and (fr.feat is not None or fr.tap is not None)
         ok = ok and all((fr.valid_l, fr.valid_r)[e] and fr.lid(e) >= GAZE_MIN_LID for e in eyes)
         keep.append(ok)
         if ok:
-            Z.append(pre_tanh(fr.vec[cols]))
-            Fs.append(np.concatenate([fr.feat[e] for e in eyes]))
+            Z.append(np.asarray(fr.vec[cols], dtype=np.float64) if linear else pre_tanh(fr.vec[cols]))
+            Fs.append(None if fr.feat is None else np.concatenate([fr.feat[e] for e in eyes]))
             Ts.append(None if fr.tap is None else fr.tap[list(eyes)])
-    d = Fs[0].shape[0] if Fs else 0
+    has_feat = bool(Fs) and all(f is not None for f in Fs)
+    d = Fs[0].shape[0] if has_feat else 0
+    feat_arr = np.asarray(Fs, dtype=np.float64).reshape(-1, d) if has_feat else np.zeros((len(Z), 0), dtype=np.float64)
     taps = None
     if Ts and all(t is not None for t in Ts) and len({t.shape for t in Ts}) == 1:
         taps = np.stack(Ts).astype(np.float32)
     return (
         np.asarray(Z, dtype=np.float64).reshape(-1, 2),
-        np.asarray(Fs, dtype=np.float64).reshape(-1, d),
+        feat_arr,
         taps,
         np.asarray(keep, dtype=bool),
     )
@@ -906,9 +1008,14 @@ def fit_gaze_slot(z, z_target, groups, f, taps=None):
     return l1, None, report
 
 
-def fit_gaze_refinement(dot_frames: dict, dot_targets: dict, slots, model=None, feat_dim=None, tap_shape=None):
+def fit_gaze_refinement(
+    dot_frames: dict, dot_targets: dict, slots, model=None, feat_dim=None, tap_shape=None, linear: bool = False
+):
     refinement = GazeRefinement(
-        model=model_key(model), feat_dim=feat_dim, tap_shape=None if tap_shape is None else tuple(tap_shape)
+        model=model_key(model),
+        feat_dim=feat_dim,
+        tap_shape=None if tap_shape is None else tuple(tap_shape),
+        linear=bool(linear),
     )
     reports = {}
     places = {}
@@ -921,11 +1028,12 @@ def fit_gaze_refinement(dot_frames: dict, dot_targets: dict, slots, model=None, 
             target = dot_targets.get(dot)
             if target is None:
                 continue
-            z, f, taps, _ = _slot_data(frames, slot)
+            z, f, taps, _ = _slot_data(frames, slot, linear=linear)
             if len(z) < MIN_FRAMES_PER_TARGET:
                 continue
             Z.append(z)
-            T.append(np.repeat(pre_tanh(target)[None], len(z), 0))
+            t_vec = np.asarray(target, dtype=np.float64) if linear else pre_tanh(target)
+            T.append(np.repeat(t_vec[None], len(z), 0))
             G.append(np.full(len(z), places[tuple(np.round(np.asarray(target, dtype=np.float64), 6))]))
             F.append(f)
             TP.append(taps)
@@ -935,13 +1043,34 @@ def fit_gaze_refinement(dot_frames: dict, dot_targets: dict, slots, model=None, 
         taps = None
         if tap_shape is not None and all(t is not None and t.shape[2:] == tuple(tap_shape) for t in TP):
             taps = np.concatenate(TP)
-        l1, l3, report = fit_gaze_slot(np.concatenate(Z), np.concatenate(T), np.concatenate(G), np.concatenate(F), taps)
-        reports[slot] = report
-        if l1 is not None:
-            refinement.slots[slot] = l1
-        if l3 is not None:
-            refinement.spatial[slot] = l3
-    if not refinement.slots and not refinement.spatial:
+        z_all, t_all, g_all, f_all = np.concatenate(Z), np.concatenate(T), np.concatenate(G), np.concatenate(F)
+        if linear:
+            tap_l1, tap_report = (None, None)
+            if taps is not None:
+                tap_l1, tap_report = fit_tap_adapter(z_all, t_all, g_all, taps)
+            l1, l3, report = fit_gaze_slot(z_all, t_all, g_all, f_all, taps)
+            best_feat_err = math.inf
+            if l3 is not None and report.cv_l3 is not None:
+                best_feat_err = report.cv_l3
+            elif l1 is not None and report.loto_l1 is not None:
+                best_feat_err = report.loto_l1
+            if tap_l1 is not None and tap_report.loto_l1 is not None and tap_report.loto_l1 <= best_feat_err:
+                reports[slot] = tap_report
+                refinement.tap_slots[slot] = tap_l1
+            else:
+                reports[slot] = report
+                if l1 is not None:
+                    refinement.slots[slot] = l1
+                if l3 is not None:
+                    refinement.spatial[slot] = l3
+        else:
+            l1, l3, report = fit_gaze_slot(z_all, t_all, g_all, f_all, taps)
+            reports[slot] = report
+            if l1 is not None:
+                refinement.slots[slot] = l1
+            if l3 is not None:
+                refinement.spatial[slot] = l3
+    if not refinement.slots and not refinement.spatial and not refinement.tap_slots:
         return None, reports
     return GazeRefinement.from_payload(refinement.to_payload()), reports
 
@@ -1021,10 +1150,11 @@ def fit_expression_refinement(step_frames: dict, model=None, feat_dim=None):
 
 
 class NextRefinement:
-    def __init__(self, model: str | None = None, feat_dim: int | None = None, tap_shape=None):
+    def __init__(self, model: str | None = None, feat_dim: int | None = None, tap_shape=None, linear: bool = False):
         self.model = model
         self.feat_dim = feat_dim
         self.tap_shape = None if tap_shape is None else tuple(tap_shape)
+        self.linear = bool(linear)
         self._model_key = model_key(model)
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
@@ -1035,6 +1165,25 @@ class NextRefinement:
         self.suspend_expression = False
         self._sources = (object(), object())
         self._recording: list | None = None
+
+    @property
+    def needs_feat(self) -> bool:
+        if self._recording is not None:
+            return True
+        gaze_state, gaze_ok = self._gaze_entry
+        return bool(gaze_ok and not self.suspend_gaze and gaze_state is not None and gaze_state.slots)
+
+    @property
+    def needs_tap(self) -> bool:
+        if self._recording is not None:
+            return True
+        gaze_state, gaze_ok = self._gaze_entry
+        return bool(
+            gaze_ok
+            and not self.suspend_gaze
+            and gaze_state is not None
+            and (gaze_state.spatial or gaze_state.tap_slots)
+        )
 
     @property
     def gaze(self) -> "GazeRefinement | None":
@@ -1077,7 +1226,7 @@ class NextRefinement:
     def matches(self, state) -> bool:
         if isinstance(state, GazeRefinement):
             same = state.model == self._model_key and (state.feat_dim or None) == (self.feat_dim or None)
-            same = same and (not state.spatial or state.tap_shape == self.tap_shape)
+            same = same and (not (state.spatial or state.tap_slots) or state.tap_shape == self.tap_shape)
         else:
             same = state.model == self.model
         if not same:
@@ -1125,7 +1274,10 @@ class NextRefinement:
         raw = np.asarray(raw, dtype=np.float32)
         gaze_state, gaze_ok = self._gaze_entry
         expr_state, expr_ok = self._expr_entry
-        gaze_on = gaze_ok and not self.suspend_gaze and feat is not None
+        has_gaze_inputs = feat is not None or (
+            tap is not None and gaze_state is not None and bool(gaze_state.tap_slots or gaze_state.spatial)
+        )
+        gaze_on = gaze_ok and not self.suspend_gaze and has_gaze_inputs
         expr_on = expr_ok and not self.suspend_expression
         if self._recording is None and not (gaze_on or expr_on):
             return raw, pupil
@@ -1154,7 +1306,9 @@ class NextRefinement:
                         None if tap is None else np.asarray(tap, dtype=np.float16),
                     )
                 )
-        gaze_on = gaze_on and feat is not None
+        gaze_on = gaze_on and (
+            feat is not None or (tap is not None and bool(gaze_state.tap_slots or gaze_state.spatial))
+        )
         if not (gaze_on or expr_on):
             return raw, pupil
         out = vec.copy()
@@ -1169,7 +1323,8 @@ class NextRefinement:
                 if pupil_arr is not None:
                     pupil_arr[eye] = eye_state.apply_pupil(pupil_arr[eye], present, float(vec[b + 1]))
         if gaze_on:
-            spatial_tap = None if tap is None or not gaze_state.spatial else np.asarray(tap, dtype=np.float32)
+            needs_tap = bool(gaze_state.spatial or gaze_state.tap_slots)
+            spatial_tap = None if tap is None or not needs_tap else np.asarray(tap, dtype=np.float32)
             out[6:] = gaze_state.apply(out, feat, valid_l, valid_r, spatial_tap)[6:]
         out[ys] *= gaze_y_sign
         result_pupil = pupil if pupil_arr is None else pupil_arr.astype(np.float32)

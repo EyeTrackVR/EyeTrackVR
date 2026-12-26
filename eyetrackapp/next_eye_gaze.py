@@ -97,5 +97,5 @@ class PerEyeGaze:
         offset = self.offset if self.offset is not None else np.zeros(2)
         out_l = rel_l * left + (1.0 - rel_l) * (right + offset)
         out_r = rel_r * right + (1.0 - rel_r) * (left - offset)
-        self.last = np.clip(np.concatenate((out_l, out_r)), -1.0, 1.0).astype(np.float32)
+        self.last = np.clip(np.concatenate((out_l, out_r)), -2.5, 2.5).astype(np.float32)
         return self.last.copy()

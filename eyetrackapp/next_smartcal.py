@@ -21,7 +21,15 @@ from calibration_state import (
 from eye import EyeId
 from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode_from_settings
 from next_model import model_gaze_range_deg
-from next_refinement import GAZE_MIN_LID, capture_windows, fit_gaze_refinement, frames_between, invert_mapping
+from next_refinement import (
+    GAZE_MIN_LID,
+    LINEAR_GAZE_LIMIT,
+    capture_windows,
+    fit_gaze_refinement,
+    frames_between,
+    invert_mapping,
+    trim_dot_frames,
+)
 from utils.async_call import Async
 from gaze_capture import GazeTrace, open_lid
 from utils.overlay_launch import (
@@ -1090,6 +1098,8 @@ def _fit_next_smartcal(
                 _apply_fit(ep, targets, *fit, tangents, settings, basic, SMARTCAL_APPLIED_BASIC)
                 basic.unrested = [dot for dot in basic.unrested if dot in fit[2]]
                 result, applied = basic, True
+        for dst in targets:
+            dst._next_smartcal_dropped = {int(d) for d, _ in result.dropped} if applied else set()
         if results is not None:
             results.append(result)
         if not applied:
@@ -1135,14 +1145,19 @@ def fit_session_gaze_refinement(refinement, eye_processors, settings, baseconfig
         return None
     tangents = next_smartcal_dot_tangents(gaze_range, layout)
     sources, slots, cols = _refinement_sources(eye_processors, settings)
+    dropped_dots = set()
+    for ep in sources:
+        dropped_dots.update(getattr(ep, "_next_smartcal_dropped", None) or ())
+    eyes = (0, 1) if cols.start == 6 else ((0,) if cols.start == 8 else (1,))
     dot_frames = {
-        dot: [fr for start, end in spans for fr in frames_between(passes, start, end)]
+        dot: trim_dot_frames([fr for start, end in spans for fr in frames_between(passes, start, end)], cols, eyes)
         for dot, spans in capture_windows(events).items()
-        if isinstance(dot, int) and 0 <= dot < len(tangents)
+        if isinstance(dot, int) and 0 <= dot < len(tangents) and dot not in dropped_dots
     }
+    linear = bool(getattr(refinement, "linear", False))
+    inv_limit = LINEAR_GAZE_LIMIT if linear else 0.98
     targets = {}
     for dot, frames in dot_frames.items():
-        eyes = (0, 1) if cols.start == 6 else ((0,) if cols.start == 8 else (1,))
         open_frames = [
             fr.vec[cols]
             for fr in frames
@@ -1152,17 +1167,25 @@ def fit_session_gaze_refinement(refinement, eye_processors, settings, baseconfig
             continue
         start = np.median(np.asarray(open_frames, dtype=np.float64), axis=0)
         found = [
-            invert_mapping(lambda x, y, ep=ep: current_gaze_tangents(ep, x, y, settings), tangents[dot], start)
+            invert_mapping(
+                lambda x, y, ep=ep: current_gaze_tangents(ep, x, y, settings), tangents[dot], start, limit=inv_limit
+            )
             for ep in sources
         ]
         found = [p for p in found if p is not None]
         if found:
             targets[dot] = np.mean(found, axis=0)
     state, reports = (None, {})
-    if refinement.feat_dim and targets:
+    if (refinement.feat_dim or getattr(refinement, "tap_shape", None)) and targets:
         started = time.perf_counter()
         state, reports = fit_gaze_refinement(
-            dot_frames, targets, slots, refinement.model, refinement.feat_dim, getattr(refinement, "tap_shape", None)
+            dot_frames,
+            targets,
+            slots,
+            refinement.model,
+            refinement.feat_dim,
+            getattr(refinement, "tap_shape", None),
+            linear=linear,
         )
         logger.info("NEXT gaze refinement: fitted in %.2f s.", time.perf_counter() - started)
     for slot, report in reports.items():

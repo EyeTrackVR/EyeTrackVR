@@ -129,7 +129,9 @@ class NEXT_Stereo_cls:
         self.feat_dim = feat_dim(ort_session)
         self.tap_index = tap_output_index(ort_session)
         self.tap_shape = tap_shape(ort_session)
+        self._output_names = [o.name for o in ort_session.get_outputs()]
         self.gaze_space = meta.get("gaze_space", "norm")
+        self.gaze_act = meta.get("gaze_act") or ("linear" if self.gaze_space == "norm" and self.supports_single_eye else "tanh")
         self.gaze_y_sign = SHARED_GAZE_Y_SIGN
 
         black = np.zeros((3, self.input_size, self.input_size), dtype=np.float32)
@@ -214,15 +216,42 @@ class NEXT_Stereo_cls:
 
     def forward(self, x: np.ndarray) -> np.ndarray:
         x = x.astype(self.input_dtype, copy=False)
+        refinement = getattr(self, "refinement", None)
+        out_names = getattr(self, "_output_names", None)
+        pupil_idx = getattr(self, "pupil_index", None)
+        feat_idx = getattr(self, "feat_index", None)
+        tap_idx = getattr(self, "tap_index", None)
+        fetch = None
+        if refinement is not None and out_names:
+            fetch = [out_names[0]]
+            if pupil_idx is not None and pupil_idx < len(out_names):
+                fetch.append(out_names[pupil_idx])
+            if feat_idx is not None and feat_idx < len(out_names) and refinement.needs_feat:
+                fetch.append(out_names[feat_idx])
+            if tap_idx is not None and tap_idx < len(out_names) and refinement.needs_tap:
+                fetch.append(out_names[tap_idx])
         if self.uses_directml:
             with DML_INFERENCE_LOCK:
-                result = self.ort_session.run(None, {self.input_name: x})
+                result = self.ort_session.run(fetch, {self.input_name: x})
         else:
-            result = self.ort_session.run(None, {self.input_name: x})
-        index = getattr(self, "pupil_index", None)
-        self.last_raw_pupil = result[index][0].astype(np.float32) if index is not None and index < len(result) else None
-        self.last_raw_feat = output_feat(result, getattr(self, "feat_index", None))
-        self.last_raw_tap = output_feat(result, getattr(self, "tap_index", None))
+            result = self.ort_session.run(fetch, {self.input_name: x})
+        if fetch is None:
+            self.last_raw_pupil = (
+                result[pupil_idx][0].astype(np.float32) if pupil_idx is not None and pupil_idx < len(result) else None
+            )
+            self.last_raw_feat = output_feat(result, feat_idx)
+            self.last_raw_tap = output_feat(result, tap_idx)
+            return result[0][0].astype(np.float32)
+        by_name = dict(zip(fetch, result))
+        self.last_raw_pupil = (
+            by_name[out_names[pupil_idx]][0].astype(np.float32)
+            if pupil_idx is not None and out_names[pupil_idx] in by_name
+            else None
+        )
+        raw_feat = by_name.get(out_names[feat_idx]) if feat_idx is not None else None
+        raw_tap = by_name.get(out_names[tap_idx]) if tap_idx is not None else None
+        self.last_raw_feat = None if raw_feat is None else np.asarray(raw_feat[0], dtype=np.float32)
+        self.last_raw_tap = None if raw_tap is None else np.asarray(raw_tap[0], dtype=np.float32)
         return result[0][0].astype(np.float32)
 
     def postprocess(self, raw: np.ndarray, valid: dict, base_cutoff: float, base_beta: float) -> np.ndarray:
@@ -335,7 +364,12 @@ class StereoNextCoordinator:
     def __init__(self, model_path: str, use_gpu: bool = False):
         self.runner = NEXT_Stereo_cls(model_path, use_gpu)
         self.supports_single_eye = self.runner.supports_single_eye
-        self.refinement = NextRefinement(os.path.basename(str(model_path)), self.runner.feat_dim, self.runner.tap_shape)
+        self.refinement = NextRefinement(
+            os.path.basename(str(model_path)),
+            self.runner.feat_dim,
+            self.runner.tap_shape,
+            linear=(getattr(self.runner, "gaze_act", "tanh") == "linear"),
+        )
         self.runner.refinement = self.refinement
         self._state_lock = threading.Lock()
         self._submitted = threading.Condition(self._state_lock)
