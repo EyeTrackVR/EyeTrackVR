@@ -5,6 +5,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <mutex>
 #include <string_view>
 
 #include <nlohmann/json.hpp>
@@ -43,12 +44,19 @@ struct FilledHome : HomeDir {
 
 // Collects the log while it lives
 struct LogText {
+    mutable std::mutex mutex;
     std::string text;
     LogText() {
-        log::set_sink([this](log::Level, std::string_view, std::string_view message) { text += std::string(message) + "\n"; });
+        log::set_sink([this](log::Level, std::string_view, std::string_view message) {
+            const std::lock_guard lock(mutex);
+            text += std::string(message) + "\n";
+        });
     }
     ~LogText() { log::set_sink(nullptr); }
-    bool has(std::string_view part) const { return text.find(part) != std::string::npos; }
+    bool has(std::string_view part) const {
+        const std::lock_guard lock(mutex);
+        return text.find(part) != std::string::npos;
+    }
 };
 
 std::vector<fs::path> cached(const HomeDir& home, std::string_view name) {
@@ -136,6 +144,7 @@ TEST_CASE("a model that fails on Core ML without ONNX Runtime goes on with the C
     const FilledHome home;
     const std::vector<float> expected = landmarks(*pfld(true));
     if (fs::file_size(cached(home, "ready").at(0)) == 0) return;  // no Neural Engine here
+    const LogText log;
     const auto session = pfld(true);
     const std::vector<float> small(56 * 56);
     std::vector<Tensor> outputs;
@@ -145,8 +154,10 @@ TEST_CASE("a model that fails on Core ML without ONNX Runtime goes on with the C
         const auto ready = cached(home, "ready");
         return !ready.empty() && fs::file_size(ready[0]) > 0;
     };
-    for (const double end = now_s() + 20; !proven() && now_s() < end;) sleep_s(0.01);
-    CHECK(proven());
+    // Without a Neural Engine the CPU can win this time
+    const auto decided = [&] { return proven() || log.has(kSlower); };
+    for (const double end = now_s() + 20; !decided() && now_s() < end;) sleep_s(0.01);
+    CHECK(decided());
     check_near(landmarks(*session), expected, 0.01);
 }
 

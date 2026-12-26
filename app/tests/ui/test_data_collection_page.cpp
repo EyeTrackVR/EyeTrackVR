@@ -256,8 +256,11 @@ TEST_CASE("contribute: an upload can be paused and resumed, and ends with a rece
     REQUIRE(screen.wait([&] { return screen.was_shown("###resume"); }));
     CHECK(service.submissions.begin()->second.status == "uploading");
     screen.shot.keep("contribute-upload-paused");
+    const float beside_resume = screen.find({"data", "record"}, "###new").x;
     screen.step("###resume");
     REQUIRE(screen.wait([&] { return service.count("POST", "/complete") == 1; }));
+    // The page is done once the button is back, now without Resume before it
+    REQUIRE(screen.wait([&] { return screen.find({"data", "record"}, "###new").x < beside_resume; }));
     screen.run(30);
     CHECK(service.submissions.begin()->second.status == "pending");
     screen.shot.keep("contribute-upload-complete");

@@ -108,10 +108,11 @@ struct Wizard {
         shot.frames(draw, 3);
     }
 
-    // Draws until done() holds; background results arrive meanwhile
+    // Draws until done() holds; background results arrive meanwhile. CUI knows a removed button for some 100 frames more, which
+    // takes a slow machine seconds
     template <class Done>
     bool wait(Done done) {
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!done()) {
             if (std::chrono::steady_clock::now() > end) return false;
             shot.frames(draw);
