@@ -78,7 +78,7 @@ def test_setup_auto_variants_exclude_psvr():
     assert 'default_variant = "PSVR"' not in source
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "122626"), ("BSB", "122626"), ("PSVR", "122526")])
+@pytest.mark.parametrize("base, date", [("ETVR", "122626"), ("BSB", "122626"), ("PSVR", "122626")])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
     for variant, name in (
         (base, f"NEXT_{base}_{date}.onnx"),
@@ -89,7 +89,7 @@ def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
         expected = f"assets/models/{name}"
         assert model_file_for_variant(variant) == expected
         assert stereo_model_file(variant) == expected
-    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_122526.onnx"
+    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_122626.onnx"
 
 
 def test_a_calibration_is_named_after_the_model_file():
