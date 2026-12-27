@@ -338,6 +338,8 @@ Config config_from_json(Json data, std::vector<std::string>* dropped) {
             if (const Json* camera = section("face_camera")) read_fields(*camera, *face, face_fields, "face_camera.", dropped);
             config.face_camera = std::move(face);
         }
+        // The Python app writes its own default, the GPU. Only this app's files say what the user chose
+        if (!j->contains("gui_tracking_device")) s.gui_use_gpu = false;
         // A saved output predating pyVRCFT still has precedence over the new default.
         if (!j->contains("gui_pyvrcft") && (s.gui_osc_vrcft_v1 || s.gui_osc_vrcft_v2 || s.gui_vrc_native)) s.gui_pyvrcft = false;
         // Eye data goes where gui_use_module says, which older releases saved apart from the output

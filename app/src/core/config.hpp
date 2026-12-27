@@ -187,15 +187,12 @@ struct Settings {
     int gui_babble_port = 8888;
     // Offer that when the Babble app runs without VRCFaceTracking; No turns it off
     bool gui_babble_offer = true;
-    bool gui_use_gpu = true;  // for tracking; off: the CPU, whatever the next one says
+    // For tracking; off: the CPU, whatever the next one says. Off by default, for the least memory
+    bool gui_use_gpu = false;
     std::string gui_tracking_device = "auto";  // see trackers/tracking_device.hpp. The Python app does not know it
-    // Draw the window on the GPU, applied at startup. The Python app does not know it. Off on macOS, where it takes 270 MB
-    // more memory and saves no CPU time
-#ifdef __APPLE__
+    // Draw the window on the GPU, applied at startup. The Python app does not know it. Off by default, for the least memory:
+    // on macOS it takes 270 MB more
     bool gui_gpu_drawing = false;
-#else
-    bool gui_gpu_drawing = true;
-#endif
     bool gui_openvr_autostart = false;
     // Run in background: start minimized at sign-in, minimize to the tray
     bool gui_background_mode = false;

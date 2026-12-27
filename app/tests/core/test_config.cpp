@@ -6,7 +6,6 @@
 
 #include "core/config.hpp"
 #include "doctest.h"
-#include "platform/os.hpp"
 
 using namespace etvr;
 namespace fs = std::filesystem;
@@ -40,11 +39,13 @@ TEST_CASE("settings survive a save and a load") {
     CHECK(has_source(again.get()->left_eye.capture_source));
 }
 
-TEST_CASE("the GPU is used without asking, except to draw the window on a Mac") {
-    const Settings settings;
-    CHECK(settings.gui_use_gpu);
-    CHECK(settings.gui_tracking_device == "auto");
-    CHECK(settings.gui_gpu_drawing == !os::kIsMac);
+TEST_CASE("the GPU is used only when the user chose it in this app") {
+    CHECK_FALSE(Settings{}.gui_use_gpu);
+    CHECK_FALSE(Settings{}.gui_gpu_drawing);
+    Json data = {{"settings", {{"gui_use_gpu", true}}}};  // as the Python app saves it
+    CHECK_FALSE(config_from_json(data).settings.gui_use_gpu);
+    data["settings"]["gui_tracking_device"] = "auto";
+    CHECK(config_from_json(data).settings.gui_use_gpu);
 }
 
 TEST_CASE("the face camera needs an explicit opt-in and has no eye calibration") {

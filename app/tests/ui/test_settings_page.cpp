@@ -332,6 +332,7 @@ TEST_CASE("OpenVINO is downloaded before it is chosen, and a failed download cha
         if (fails) throw std::runtime_error("no network");
     };
     Fixture f({}, true, deps);
+    f.screen.config.update({{"gui_use_gpu", true}});
     f.open(Group::Tracking);
     f.screen.shot.keep("settings-advanced-device");
     const auto choose = [&] {
