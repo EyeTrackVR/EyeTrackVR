@@ -337,3 +337,15 @@ def test_shared_pass_carries_pupil_to_each_eye():
     assert _served_pupil(served, EyeId.LEFT) == 0.2
     assert _served_pupil(served, EyeId.RIGHT) == 0.7
     assert _served_pupil(SharedPass(0, np.zeros(8, dtype=np.float32), True, 0.0), EyeId.LEFT) is None
+
+
+def test_coordinator_refinement_normalizes_fp16_model_name():
+    lite = stereo_model_file("ETVR LITE")
+    normal = stereo_model_file("ETVR")
+    assert lite and normal
+    coord_lite = StereoNextCoordinator(lite)
+    coord_normal = StereoNextCoordinator(normal)
+    assert coord_lite.refinement.model == coord_normal.refinement.model
+    assert coord_lite.refinement._model_key == coord_normal.refinement._model_key
+    assert not coord_lite.refinement.model.endswith(".fp16.onnx")
+

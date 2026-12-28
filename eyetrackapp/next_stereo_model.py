@@ -13,13 +13,13 @@ import cv2
 import onnxruntime
 
 from eye import EyeId
-from frame_eye import is_steam_frame
 from next_model import (
     NEXT_FILTER_STEP_S,
     PUPIL_LID_HOLD,
     SHARED_GAZE_Y_SIGN,
     PupilFilter,
     TimedMedian,
+    calibration_model_name,
     feat_dim,
     feat_output_index,
     output_feat,
@@ -64,7 +64,7 @@ def _smoother_scale(base_cutoff: float) -> float:
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 
-_SYNC_WINDOW_S = 0.035
+_SYNC_WINDOW_S = 0.060
 _STALE_AFTER_S = 0.25
 _STABLE_MOTION = 0.012
 _MOTION_SIZE = 48
@@ -97,10 +97,10 @@ class NEXT_Stereo_cls:
         onnxruntime.disable_telemetry_events()
         options = onnxruntime.SessionOptions()
         options.inter_op_num_threads = 1
-        options.intra_op_num_threads = 2 if is_steam_frame() else 1
+        options.intra_op_num_threads = 2
         options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
-        options.enable_mem_pattern = False
+        options.enable_mem_pattern = not self.use_gpu
 
         ort_session, self.uses_directml = create_inference_session(
             resource_path(model_path),
@@ -365,7 +365,7 @@ class StereoNextCoordinator:
         self.runner = NEXT_Stereo_cls(model_path, use_gpu)
         self.supports_single_eye = self.runner.supports_single_eye
         self.refinement = NextRefinement(
-            os.path.basename(str(model_path)),
+            calibration_model_name(str(model_path)) or os.path.basename(str(model_path)),
             self.runner.feat_dim,
             self.runner.tap_shape,
             linear=(getattr(self.runner, "gaze_act", "tanh") == "linear"),

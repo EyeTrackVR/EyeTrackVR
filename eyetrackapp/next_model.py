@@ -204,10 +204,10 @@ class NEXT_cls:
         onnxruntime.disable_telemetry_events()
         options = onnxruntime.SessionOptions()
         options.inter_op_num_threads = 1
-        options.intra_op_num_threads = 1
+        options.intra_op_num_threads = 2
         options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
-        options.enable_mem_pattern = False
+        options.enable_mem_pattern = not self.use_gpu
 
         ort_session, self.uses_directml = create_inference_session(
             resource_path(self.model_path),
