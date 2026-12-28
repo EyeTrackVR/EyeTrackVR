@@ -78,31 +78,33 @@ def test_setup_auto_variants_exclude_psvr():
     assert 'default_variant = "PSVR"' not in source
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "122626"), ("BSB", "122626"), ("PSVR", "122626")])
+@pytest.mark.parametrize("base, date", [("ETVR", "122826"), ("BSB", "122826"), ("PSVR", "122826")])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
     for variant, name in (
         (base, f"NEXT_{base}_{date}.onnx"),
-        (base + " LITE", f"NEXT_{base}_{date}.fp16.onnx"),
+        (base + " LITE", f"NEXT_LITE_{base}_{date}.onnx"),
         (base + " LARGE", f"NEXT_LARGE_{base}_{date}.onnx"),
     ):
         assert variant in MODEL_VARIANTS
         expected = f"assets/models/{name}"
         assert model_file_for_variant(variant) == expected
         assert stereo_model_file(variant) == expected
-    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_122626.onnx"
+    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_122826.onnx"
 
 
 def test_a_calibration_is_named_after_the_model_file():
     names = {
         size: calibration_model_name(model_file_for_variant(compose_variant("ETVR", size))) for size in MODEL_SIZES
     }
-    assert names["NORMAL"] == "NEXT_ETVR_122626.onnx" == names["LITE"]
-    assert len(set(names.values())) == 3
-    assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_122626.onnx") == "NEXT_XL_BSB_122626.onnx"
+    assert names["NORMAL"] == "NEXT_ETVR_122826.onnx"
+    assert names["LITE"] == "NEXT_LITE_ETVR_122826.onnx"
+    assert len(set(names.values())) == 4
+    assert calibration_model_name("assets/models/NEXT_ETVR_122826.fp16.onnx") == "NEXT_ETVR_122826.onnx"
+    assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_122826.onnx") == "NEXT_XL_BSB_122826.onnx"
     assert calibration_model_name(None) is None and calibration_model_name("") is None
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "122626"), ("BSB", "122626")])
+@pytest.mark.parametrize("base, date", [("ETVR", "122826"), ("BSB", "122826")])
 def test_xl_uses_the_xl_export(base, date):
     assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_{date}.onnx"
 
@@ -127,7 +129,11 @@ def test_missing_large_export_falls_back_to_normal(monkeypatch, base, size):
 
 @pytest.mark.parametrize("base", ["ETVR", "BSB", "PSVR"])
 def test_hybrid_lite_falls_back_to_full_precision(monkeypatch, base):
-    monkeypatch.setattr(next_model.os.path, "exists", lambda path: not path.endswith(".fp16.onnx"))
+    monkeypatch.setattr(
+        next_model.os.path,
+        "exists",
+        lambda path: "_LITE_" not in path and not path.endswith(".fp16.onnx"),
+    )
     expected = model_file_for_variant(base)
     assert model_file_for_variant(base + " LITE") == expected
     assert stereo_model_file(base + " LITE") == expected
