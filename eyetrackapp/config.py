@@ -40,6 +40,23 @@ DEFAULT_LID_WIDEN_THRESHOLD = 0.9
 CURRENT_CONFIG_VERSION: int = 9
 
 
+def leap_lid_thresholds_for_eye(settings: "EyeTrackSettingsConfig", eye_id: EyeId) -> tuple[float, float]:
+    if eye_id == EyeId.LEFT:
+        return (
+            float(getattr(settings, "leap_lid_close_threshold_left", DEFAULT_LID_CLOSE_THRESHOLD)),
+            float(getattr(settings, "leap_lid_widen_threshold_left", DEFAULT_LID_WIDEN_THRESHOLD)),
+        )
+    return (
+        float(getattr(settings, "leap_lid_close_threshold_right", DEFAULT_LID_CLOSE_THRESHOLD)),
+        float(getattr(settings, "leap_lid_widen_threshold_right", DEFAULT_LID_WIDEN_THRESHOLD)),
+    )
+
+
+def next_eyelid_tuning_active(settings: "EyeTrackSettingsConfig", eye_id: EyeId) -> bool:
+    close_t, widen_t = leap_lid_thresholds_for_eye(settings, eye_id)
+    return abs(close_t - DEFAULT_LID_CLOSE_THRESHOLD) > 1e-9 or abs(widen_t - DEFAULT_LID_WIDEN_THRESHOLD) > 1e-9
+
+
 def _migrate_config_dict(data: dict) -> dict:
     # Apply forward migrations to a raw config dict so it conforms to the current schema's semantic expectations
     if not isinstance(data, dict):

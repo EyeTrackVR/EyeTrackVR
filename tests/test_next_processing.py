@@ -389,6 +389,20 @@ def test_next_lid_brow_calibration_anchors_the_captured_neutral():
     assert round(processor.next_eyebrow, 3) == 0.0
 
 
+@pytest.mark.parametrize("rest", [0.05, 0.08, 0.5, 0.92, 0.95])
+def test_smart_calib_and_refinement_limit_brow_noise_near_the_ends(rest):
+    from next_processing import NextExpressionTransform
+    from next_refinement import EyeExpressionRefinement
+
+    smart = NextExpressionTransform(brow_neutral=rest)
+    refined = EyeExpressionRefinement(brow_neutral=rest)
+    assert smart.brow(rest) == pytest.approx(0.5)
+    for value in (0.0, rest - 0.01, rest + 0.01, 1.0):
+        brow = smart.brow(value)
+        assert abs(brow - 0.5) <= 2.0 * abs(value - rest) + 1e-9
+        assert refined.apply(value, 0.7, 0.0, (0, 0))[0] == pytest.approx(brow)
+
+
 def test_next_lid_brow_calibration_is_skipped_when_disabled():
     processor = next_processor(gui_NEXT_calib_lids_brows=False)
     processor._next_smartcal_lid_neutral = 0.5

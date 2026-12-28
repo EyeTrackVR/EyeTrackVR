@@ -301,9 +301,16 @@ def test_a_run_that_set_no_gaze_calibration_says_so_without_the_success_sound(fa
     eye._gaze_at = lambda at: (0.0, 0.0) if eye._looks else None
     eye.processor._gaze_at = eye._gaze_at
 
-    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock()).wait(timeout=30)
+    refine = Mock()
+    monkeypatch.setattr(next_smartcal, "fit_session_gaze_refinement", refine)
+    settings = SimpleNamespace(gui_NEXT_gaze_mode="fused", gui_NEXT_calib_lids_brows=True, next_refine_gaze="previous")
+    base = Mock()
+    next_smartcal.next_smartcal_overlay([eye.processor], settings, base).wait(timeout=30)
 
     assert eye.processor._next_smartcal_w is None
+    refine.assert_not_called()
+    base.save.assert_not_called()
+    assert settings.next_refine_gaze == "previous"
     assert announced == [("Calibration failed", False)]
 
 

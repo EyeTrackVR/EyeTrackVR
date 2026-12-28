@@ -47,7 +47,7 @@ class GoldenTest {
                 SmartCal.Fit(it.getJSONArray("w").doubles(), it.getJSONArray("b").doubles())
             }
             val (result, fit) = SmartCal.fitEye(samples, unrested, current, case.array("range"), layout)
-            val (lid, brow) = SmartCal.fitNeutrals(samples)
+            val (lid, brow) = SmartCal.fitNeutrals(samples, result, unrested, layout)
 
             val want = case.getJSONObject("expect")
             check("$name: outcome", result.outcome == want.getString("outcome")) { "${result.outcome}/${result.reason}" }
@@ -185,7 +185,10 @@ class GoldenTest {
                 .map { SmartCal.Fit(it.getJSONArray("w").doubles(), it.getJSONArray("b").doubles()) }
             val frames = HashMap<Int, List<GazeRefine.Record>>()
             val held = case.getJSONObject("frames")
-            for (dot in held.keys()) frames[dot.toInt()] = held.getJSONArray(dot).let { rows -> List(rows.length()) { record(rows.getJSONArray(it)) } }
+            for (dot in held.keys()) {
+                val rows = held.getJSONArray(dot)
+                frames[dot.toInt()] = GazeRefine.trimDotFrames(List(rows.length()) { record(rows.getJSONArray(it)) })
+            }
             val want = case.getJSONObject("expect")
 
             val targets = GazeRefine.targets(frames, SmartCal.dotTangents(null), sources)

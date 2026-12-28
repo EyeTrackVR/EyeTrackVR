@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from calibration_state import RECENTER_MAX_WAIT_S, recenter_done, recenter_lock, var
-from config import DEFAULT_LID_CLOSE_THRESHOLD, DEFAULT_LID_WIDEN_THRESHOLD, EyeTrackSettingsConfig
+from config import leap_lid_thresholds_for_eye, next_eyelid_tuning_active
 from eye import EyeId, EyeInfoOrigin
 from next_eye_coupling import brow_sync_range, lid_sync_range
 from next_eye_gaze import (
@@ -64,23 +64,6 @@ def remap_leap_lid_openness(raw: float, close_t: float, wide_t: float) -> float:
         return 0.0
     t = (r - ct) / span_mid
     return float(t * 0.75)
-
-
-def leap_lid_thresholds_for_eye(settings: "EyeTrackSettingsConfig", eye_id: EyeId) -> tuple[float, float]:
-    if eye_id == EyeId.LEFT:
-        return (
-            float(settings.leap_lid_close_threshold_left),
-            float(settings.leap_lid_widen_threshold_left),
-        )
-    return (
-        float(settings.leap_lid_close_threshold_right),
-        float(settings.leap_lid_widen_threshold_right),
-    )
-
-
-def next_eyelid_tuning_active(settings: "EyeTrackSettingsConfig", eye_id: EyeId) -> bool:
-    close_t, widen_t = leap_lid_thresholds_for_eye(settings, eye_id)
-    return abs(close_t - DEFAULT_LID_CLOSE_THRESHOLD) > 1e-9 or abs(widen_t - DEFAULT_LID_WIDEN_THRESHOLD) > 1e-9
 
 
 @dataclass(frozen=True)

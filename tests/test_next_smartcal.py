@@ -21,6 +21,7 @@ from next_smartcal import (
     _drop_inconsistent_dots,
     _heldout_errors_deg,
     _fit_next_smartcal,
+    _centre_neutrals,
     _SMARTCAL_MAX_GAIN,
     bind_smartcal_to_model,
     calibration_range_args,
@@ -378,17 +379,94 @@ def test_a_low_resting_lid_is_not_taken_for_blinks():
     assert _fit_next_smartcal([ep], Mock(), SETTINGS, layout=FINETUNE_DOTS)
 
 
-def test_saving_only_lids_and_brows_does_not_count_as_a_gaze_fit():
+def test_rejected_gaze_fit_cannot_replace_a_working_expression_calibration():
     tangents = next_smartcal_dot_tangents(layout=FINETUNE_DOTS)
     exact = {dot: _model(*tangents[dot]) for dot in range(len(FINETUNE_DOTS))}
     ep = _fit(exact)
     w = list(ep._next_smartcal_w)
+    ep.config.next_smartcal_lid_neutral = ep._next_smartcal_lid_neutral = 0.71
+    ep.config.next_smartcal_brow_neutral = ep._next_smartcal_brow_neutral = 0.33
     ep._next_smartcal_samples = {dot: [(x, y, 0.6, 0.4)] * 12 for dot, (x, y) in list(exact.items())[:3]}
     settings = SimpleNamespace(**{**vars(SETTINGS), "gui_NEXT_calib_lids_brows": True})
     results = []
-    assert _fit_next_smartcal([ep], Mock(), settings, layout=FINETUNE_DOTS, results=results)
-    assert ep._next_smartcal_lid_neutral == pytest.approx(0.6) and ep._next_smartcal_w == w
+    base = Mock()
+    assert not _fit_next_smartcal([ep], base, settings, layout=FINETUNE_DOTS, results=results)
+    base.save.assert_not_called()
+    assert ep.config.next_smartcal_lid_neutral == ep._next_smartcal_lid_neutral == 0.71
+    assert ep.config.next_smartcal_brow_neutral == ep._next_smartcal_brow_neutral == 0.33
+    assert ep._next_smartcal_w == w
     assert results[0].outcome == SMARTCAL_REJECTED and not gaze_fit_applied(results)
+
+
+def _expression_run(eye=EyeId.LEFT):
+    # Most gaze targets narrow the lids. Only the two looks straight ahead
+    # reflect an ordinary open eye, and their durations differ.
+    ep = _processor({}, eye)
+    for dot, target in enumerate(next_smartcal_dot_tangents()):
+        x, y = _model(*target)
+        ep._next_smartcal_samples[dot] = [(x, y, 0.45, 0.8)] * 20
+        if dot == 0:
+            ep._next_smartcal_samples[dot] = [(x, y, 0.65, 0.32)] * 10 + [(x, y, 0.02, 0.8)] * 3
+        if dot == 17:
+            ep._next_smartcal_samples[dot] = [(x, y, 0.69, 0.36)] * 26
+    return ep
+
+
+def test_smart_calib_preserves_squints_when_off_centre_looks_narrow_the_lids():
+    from next_processing import NextExpressionTransform
+    from osc.vrchat_osc_sender import native_eyes_closed
+
+    ep = _expression_run()
+    settings = SimpleNamespace(**{**vars(SETTINGS), "gui_NEXT_calib_lids_brows": True})
+    assert _fit_next_smartcal([ep], Mock(), settings)
+    assert ep._next_smartcal_lid_neutral == pytest.approx(0.67)
+    assert ep.config.next_smartcal_brow_neutral == pytest.approx(0.34)
+    transform = NextExpressionTransform(lid_neutral=ep.config.next_smartcal_lid_neutral)
+    amount = [native_eyes_closed(transform.openness(lid, 0.0)[1]) for lid in (0.67, 0.54, 0.52, 0.44, 0.0)]
+    assert amount[0] == pytest.approx(0.0) and amount[-1] == 1.0
+    assert min(np.diff(amount)) > 0.0
+
+
+@pytest.mark.parametrize("unusable", ["blink", "missing", "unrested", "dropped", "nonfinite"])
+def test_centre_samples_must_be_reliable_at_both_ends(unusable):
+    ep = _expression_run()
+    rows = ep._next_smartcal_samples
+    if unusable == "blink":
+        rows[0] += [(0, 0, 0.0, 0.1)] * 12
+    elif unusable == "missing":
+        del rows[17]
+    elif unusable == "unrested":
+        ep._next_smartcal_unrested = [17]
+    elif unusable == "dropped":
+        ep._next_smartcal_dropped = {0}
+    else:
+        rows[0] = [(0, 0, float("nan"), 0.4)] * 30
+    assert _centre_neutrals(ep, NEXT_SMARTCAL_DOTS) == (None, None)
+
+
+def test_lid_and_brow_confidence_are_independent():
+    ep = _expression_run()
+    ep._next_smartcal_samples[17] = [(0, 0, 0.35, 0.34)] * 12
+    lid, brow = _centre_neutrals(ep, NEXT_SMARTCAL_DOTS)
+    assert lid is None and brow == pytest.approx(0.33)
+    ep._next_smartcal_samples[17] = [(0, 0, 0.65, b) for b in (0.12, 0.52) * 6]
+    lid, brow = _centre_neutrals(ep, NEXT_SMARTCAL_DOTS)
+    assert lid == pytest.approx(0.65) and brow is None
+
+
+def test_gaze_calibration_preserves_manual_lid_scale_and_never_relearns_refined_values():
+    left, right = _expression_run(), _expression_run(EyeId.RIGHT)
+    left._next_smartcal_lid_neutral = left.config.next_smartcal_lid_neutral = 0.7
+    right._next_refinement = SimpleNamespace(expression_active=lambda index: index == 1)
+    settings = SimpleNamespace(
+        **{**vars(SETTINGS), "gui_NEXT_calib_lids_brows": True}, leap_lid_close_threshold_left=0.3
+    )
+    assert _fit_next_smartcal([left, right], Mock(), settings)
+    assert left._next_smartcal_w and right._next_smartcal_w
+    assert left._next_smartcal_lid_neutral == left.config.next_smartcal_lid_neutral == 0.7
+    assert left._next_smartcal_brow_neutral == pytest.approx(0.34)
+    assert not hasattr(right.config, "next_smartcal_lid_neutral")
+    assert not hasattr(right.config, "next_smartcal_brow_neutral")
 
 
 def test_a_worse_current_calibration_is_replaced():

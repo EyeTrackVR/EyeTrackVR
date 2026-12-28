@@ -5,6 +5,7 @@
 
 ## Unreleased
 
+- NEXT Smart Calib now checks that the first and last looks straight ahead agree before changing your resting eyelid or brow levels. Looking down during the other dots no longer sets your normal open-eye level. A rejected run keeps your previous calibration, and manual eyelid tuning keeps its existing scale. Brow calibration now limits how much it can amplify small movements near the ends of the range.
 - In Algo Settings, use **NEXT output** to choose which expressions reach your avatar. Choose **Eyelid + Gaze** to keep blinks and eye movement without sending brows or squeeze. Pupil size follows gaze. The preview, calibration and foveated rendering keep using the full tracking data.
 - pyVRCFT sends VRCFT v1 eye parameters to the configured OSC destination while VRChat is unavailable. This works with listeners such as ChilloutVR and Resonite mods that accept those parameters. The legacy set has no eyebrow channel. VRChat discovery backs off quietly and switches to avatar-specific output when connected.
 - **Recenter Eyes** shows a center dot for NEXT when overlay calibration is enabled. On Linux, NEXT reuses the calibration overlay for results when running through Monado or xrizer.

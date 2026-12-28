@@ -21,6 +21,8 @@ object GazeRefine {
     const val MIN_TARGETS = 5
     const val MIN_FRAMES_PER_TARGET = 3
     const val MIN_LID = 0.3
+    private const val DOT_MAD_FLOOR = 0.04
+    private const val DOT_MAD_MULT = 2.5
 
     const val MAX_FRAMES_PER_DOT = 24
 
@@ -305,6 +307,23 @@ object GazeRefine {
         }
         val f0 = toTangents(p[0], p[1])
         return if (max(abs(f0[0] - target[0]), abs(f0[1] - target[1])) < 1e-3) p else null
+    }
+
+    // Match next_refinement.trim_dot_frames before computing the targets and fitting
+    // any of the three slots. Single-eye frames remain available to their own slot.
+    fun trimDotFrames(frames: List<Record>): List<Record> {
+        if (frames.size <= MIN_FRAMES_PER_TARGET) return frames
+        val open = frames.filter {
+            it.vec.size >= 8 && it.validL && it.validR && it.lid(0) >= MIN_LID && it.lid(1) >= MIN_LID &&
+                it.vec[6].isFinite() && it.vec[7].isFinite()
+        }
+        if (open.size <= MIN_FRAMES_PER_TARGET) return frames
+        val x = SmartCal.median(open.map { it.vec[6] })
+        val y = SmartCal.median(open.map { it.vec[7] })
+        val distances = open.map { hypot(it.vec[6] - x, it.vec[7] - y) }
+        val limit = max(DOT_MAD_FLOOR, DOT_MAD_MULT * 1.4826 * SmartCal.median(distances))
+        val rejected = open.indices.filter { distances[it] > limit }.mapTo(HashSet()) { open[it] }
+        return frames.filterNot { it in rejected }
     }
 
     fun targets(

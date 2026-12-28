@@ -138,7 +138,7 @@ class SmartCalRun(
                         report = headsetReport(results)
                         overlay.sendText(OverlayClient.CMD_TEXT, report)
                         val began = System.nanoTime()
-                        fitRefinement(range!!)
+                        if (results.any { it != null && it.outcome != SmartCal.REJECTED }) fitRefinement(range!!, results)
                         overlay.pause(maxOf(MIN_SUMMARY_S, SUMMARY_S - (System.nanoTime() - began) / 1e9), keepGoing)
                     }
                 } catch (e: OverlayStopped) {
@@ -222,8 +222,8 @@ class SmartCalRun(
             if (samples[side].values.all { it.isEmpty() }) continue
             val (result, fit) = SmartCal.fitEye(samples[side], unrested, calibration.fit(side), range)
             results[side] = result
-            val (lid, brow) = SmartCal.fitNeutrals(samples[side])
-            calibration.save(side, fit, lid, brow)
+            val (lid, brow) = SmartCal.fitNeutrals(samples[side], result, unrested)
+            if (fit != null) calibration.save(side, fit, lid, brow)
             Log.i(
                 TAG,
                 "Eye ${SIDE_NAMES[side]}: ${result.outcome} ${result.reason ?: ""} " +
@@ -233,14 +233,17 @@ class SmartCalRun(
         }
     }
 
-    private fun fitRefinement(range: DoubleArray) {
+    private fun fitRefinement(range: DoubleArray, results: Array<SmartCal.Result?>) {
         val began = System.nanoTime()
         try {
             val sources = (0..1).mapNotNull { calibration.fit(it) }
-            val targets = GazeRefine.targets(dotPasses, SmartCal.dotTangents(range), sources)
-            val featDim = dotPasses.values.firstNotNullOfOrNull { it.firstOrNull() }?.let { it.feat.size / 2 } ?: 0
+            val dropped = results.filterNotNull().filter { it.outcome != SmartCal.REJECTED }
+                .flatMap { result -> result.dropped.map { it.first } }.toSet()
+            val frames = dotPasses.filterKeys { it !in dropped }.mapValues { GazeRefine.trimDotFrames(it.value) }
+            val targets = GazeRefine.targets(frames, SmartCal.dotTangents(range), sources)
+            val featDim = frames.values.firstNotNullOfOrNull { it.firstOrNull() }?.let { it.feat.size / 2 } ?: 0
             val (state, reports) =
-                if (featDim > 0 && targets.isNotEmpty()) GazeRefine.fit(dotPasses, targets, NEXT_MODEL, featDim)
+                if (featDim > 0 && targets.isNotEmpty()) GazeRefine.fit(frames, targets, NEXT_MODEL, featDim)
                 else Pair(null, emptyList())
             calibration.saveRefinement(state)
             refinement = reports

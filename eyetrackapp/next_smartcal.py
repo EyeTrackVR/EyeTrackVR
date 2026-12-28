@@ -20,13 +20,18 @@ from calibration_state import (
     overlay_keep_going,
     report_overlay_failure,
 )
+from config import next_eyelid_tuning_active
 from eye import EyeId
 from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode_from_settings
 from next_model import model_gaze_range_deg
 from next_refinement import (
+    BROW_NEUTRAL,
+    BROW_NEUTRAL_MAX,
+    BROW_NEUTRAL_MIN,
     GAZE_MIN_LID,
     LID_MIN_SPAN,
     LINEAR_GAZE_LIMIT,
+    anchor_brow,
     capture_windows,
     fit_gaze_refinement,
     frames_between,
@@ -202,16 +207,18 @@ _SMARTCAL_SANITY_CURVE_RADII = (0.5, 0.75, 1.0)
 _SMARTCAL_SANITY_CURVE_SLACK = 0.15
 
 NEXT_SMARTCAL_LID_TARGET = 0.75
-NEXT_SMARTCAL_BROW_TARGET = 0.5
+NEXT_SMARTCAL_BROW_TARGET = BROW_NEUTRAL
 _SMARTCAL_LID_NEUTRAL_MAX = 0.98
-_SMARTCAL_BROW_NEUTRAL_MIN = 0.05
-_SMARTCAL_BROW_NEUTRAL_MAX = 0.95
-_SMARTCAL_MIN_NEUTRAL_SAMPLES = 30
+# On the model's 0..1 scale, limit variation within a hold and drift between holds.
+_NEUTRAL_MAX_MAD = 0.04
+_NEUTRAL_MAX_CHANGE = 0.10
 
 
 def next_smartcal_neutral_apply(value: float, neutral, target: float) -> float:
     if neutral is None:
         return value
+    if target == NEXT_SMARTCAL_BROW_TARGET:
+        return anchor_brow(value, neutral)
     n = float(neutral)
     if not (0.0 < n < 1.0):
         return value
@@ -221,61 +228,59 @@ def next_smartcal_neutral_apply(value: float, neutral, target: float) -> float:
     return target + (1.0 - target) * ((v - n) / (1.0 - n))
 
 
-def _fit_next_smartcal_neutrals(eye_processors: list) -> bool:
-    saved_any = False
-    for ep in eye_processors:
-        eye = getattr(ep, "eye_id", "?")
-        pooled = [s for pts in (getattr(ep, "_next_smartcal_samples", {}) or {}).values() for s in pts if len(s) >= 4]
-        if len(pooled) < _SMARTCAL_MIN_NEUTRAL_SAMPLES:
-            logger.warning(
-                "NEXT smart cal (eye %s): only %d lid/brow samples (<%d); keeping previous lid/brow calibration.",
-                eye,
-                len(pooled),
-                _SMARTCAL_MIN_NEUTRAL_SAMPLES,
-            )
-            continue
-        arr = np.asarray(pooled, dtype=np.float64)
-        lid = float(np.median(arr[:, 2]))
-        brow = float(np.median(arr[:, 3]))
-        logger.info(
-            "NEXT smart cal (eye %s): neutral lid %.3f -> %.2f, brow %.3f -> %.2f (%d samples)",
-            eye,
-            lid,
-            NEXT_SMARTCAL_LID_TARGET,
-            brow,
-            NEXT_SMARTCAL_BROW_TARGET,
-            len(pooled),
-        )
-        if not LID_MIN_SPAN <= lid <= _SMARTCAL_LID_NEUTRAL_MAX:
-            logger.warning(
-                "NEXT smart cal (eye %s): neutral eyelid %.3f is outside "
-                "[%.2f, %.2f] - were the eyes open and relaxed? Keeping the "
-                "previous lid calibration.",
-                eye,
-                lid,
-                LID_MIN_SPAN,
-                _SMARTCAL_LID_NEUTRAL_MAX,
-            )
-        else:
-            _claim_for_model(ep)
-            ep.config.next_smartcal_lid_neutral = lid
-            ep._next_smartcal_lid_neutral = lid
-            saved_any = True
-        if not _SMARTCAL_BROW_NEUTRAL_MIN <= brow <= _SMARTCAL_BROW_NEUTRAL_MAX:
-            logger.warning(
-                "NEXT smart cal (eye %s): neutral eyebrow %.3f is outside "
-                "[%.2f, %.2f]. Keeping the previous brow calibration.",
-                eye,
-                brow,
-                _SMARTCAL_BROW_NEUTRAL_MIN,
-                _SMARTCAL_BROW_NEUTRAL_MAX,
-            )
-        else:
-            _claim_for_model(ep)
-            ep.config.next_smartcal_brow_neutral = brow
-            ep._next_smartcal_brow_neutral = brow
-            saved_any = True
-    return saved_any
+def _centre_neutrals(ep, layout) -> tuple[float | None, float | None]:
+    # Compare the first and last centre holds. Looking down, for example,
+    # naturally narrows the lids and must not define an open eye.
+    centres = _centre_dots(layout)
+    skipped = set(getattr(ep, "_next_smartcal_unrested", ()) or ())
+    skipped.update(getattr(ep, "_next_smartcal_dropped", ()) or ())
+    if len(centres) < 2 or skipped.intersection(centres):
+        return None, None
+    samples = ep._next_smartcal_samples
+    min_lid = open_lid(s[2] for pts in samples.values() for s in pts if len(s) >= 3 and math.isfinite(s[2]))
+    holds = []
+    for dot in centres:
+        rows = samples.get(dot, ())
+        steady = [s[2:4] for s in rows if len(s) >= 4 and min_lid <= s[2] <= 1 and math.isfinite(s[3])]
+        if len(steady) < _SMARTCAL_MIN_SAMPLES_PER_DOT or len(steady) * 2 <= len(rows):
+            return None, None
+        holds.append(np.asarray(steady, dtype=np.float64))
+
+    def resting(column, low, high):
+        levels = []
+        for hold in holds:
+            values = hold[:, column]
+            level = float(np.median(values))
+            if not low <= level <= high or np.median(np.abs(values - level)) > _NEUTRAL_MAX_MAD:
+                return None
+            levels.append(level)
+        if max(levels) - min(levels) > _NEUTRAL_MAX_CHANGE:
+            return None
+        return float(np.median(levels))
+
+    return resting(0, LID_MIN_SPAN, _SMARTCAL_LID_NEUTRAL_MAX), resting(1, BROW_NEUTRAL_MIN, BROW_NEUTRAL_MAX)
+
+
+def _fit_next_smartcal_neutrals(ep, layout, settings) -> None:
+    eye = getattr(ep, "eye_id", None)
+    refinement = getattr(ep, "_next_refinement", None)
+    if refinement is not None and refinement.expression_active(0 if eye == EyeId.LEFT else 1):
+        # The trace already includes the expression fit. Don't save it a second time.
+        return
+    lid, brow = _centre_neutrals(ep, layout)
+    # Manual thresholds are relative to the user's existing lid scale.
+    if next_eyelid_tuning_active(settings, eye):
+        lid = None
+    if lid is not None:
+        ep.config.next_smartcal_lid_neutral = ep._next_smartcal_lid_neutral = lid
+    if brow is not None:
+        ep.config.next_smartcal_brow_neutral = ep._next_smartcal_brow_neutral = brow
+    logger.info(
+        "NEXT smart cal (eye %s): resting lid %s, brow %s from centre holds.",
+        eye,
+        "unchanged" if lid is None else f"{lid:.3f}",
+        "unchanged" if brow is None else f"{brow:.3f}",
+    )
 
 
 def _smartcal_warp_scalar(v: float, warp) -> float:
@@ -1107,6 +1112,9 @@ def _fit_next_smartcal(
         if not applied:
             continue
         saved_any = True
+        if getattr(settings, "gui_NEXT_calib_lids_brows", True):
+            for dst in targets:
+                _fit_next_smartcal_neutrals(dst, layout, settings)
         w, b = ep._next_smartcal_w, ep._next_smartcal_b
         for other in eye_processors if shared_fit else ():
             other_medians = _dot_medians(other, len(layout))
@@ -1122,9 +1130,6 @@ def _fit_next_smartcal(
                 float(np.mean(off[:, 0])),
                 float(np.mean(off[:, 1])),
             )
-
-    if getattr(settings, "gui_NEXT_calib_lids_brows", True):
-        saved_any = _fit_next_smartcal_neutrals(eye_processors) or saved_any
 
     if saved_any:
         baseconfig.save()
@@ -1381,18 +1386,18 @@ def next_smartcal_overlay(
                 logger.info("NEXT smart cal: reusing the interactive overlay for results; skipping the OpenVR toast.")
             if not overlay_keep_going():
                 return
-            _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results)
-            try:
-                fit_session_gaze_refinement(
-                    refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout
-                )
-            except Exception:
-                logger.exception("NEXT gaze refinement: fit failed; continuing without it")
-                settings.next_refine_gaze = None
+            if _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results):
                 try:
-                    baseconfig.save()
+                    fit_session_gaze_refinement(
+                        refinement, eye_processors, settings, baseconfig, passes, events, gaze_range, layout
+                    )
                 except Exception:
-                    logger.exception("NEXT gaze refinement: could not save the cleared refinement")
+                    logger.exception("NEXT gaze refinement: fit failed; continuing without it")
+                    settings.next_refine_gaze = None
+                    try:
+                        baseconfig.save()
+                    except Exception:
+                        logger.exception("NEXT gaze refinement: could not save the cleared refinement")
             finished = True
             if refinement is not None:
                 refinement.suspend_gaze = False

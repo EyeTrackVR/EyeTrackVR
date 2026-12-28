@@ -54,7 +54,9 @@ object SmartCal {
     private const val LID_NEUTRAL_MAX = 0.98
     private const val BROW_NEUTRAL_MIN = 0.05
     private const val BROW_NEUTRAL_MAX = 0.95
-    private const val MIN_NEUTRAL_SAMPLES = 30
+    private const val NEUTRAL_MAX_MAD = 0.04
+    private const val NEUTRAL_MAX_CHANGE = 0.10
+    private const val MAX_BROW_GAIN = 2.0
     private const val BASIC_MIN_DOTS = 4
     private const val BASIC_SCALE_MARGIN = 0.9
     private const val BASIC_SIGNAL_RATIO = 0.7
@@ -136,18 +138,39 @@ object SmartCal {
     fun neutralApply(value: Double, neutral: Double?, target: Double): Double {
         if (neutral == null || !(0.0 < neutral && neutral < 1.0)) return value
         val v = max(0.0, min(1.0, value))
+        if (target == BROW_TARGET) {
+            val gain = if (v <= neutral) target / neutral else (1.0 - target) / (1.0 - neutral)
+            return target + (v - neutral) * min(gain, MAX_BROW_GAIN)
+        }
         return if (v <= neutral) target * (v / neutral) else target + (1.0 - target) * ((v - neutral) / (1.0 - neutral))
     }
 
-    fun fitNeutrals(samples: Map<Int, List<DoubleArray>>): Pair<Double?, Double?> {
-        val pooled = samples.values.flatten().filter { it.size >= 4 }
-        if (pooled.size < MIN_NEUTRAL_SAMPLES) return Pair(null, null)
-        val lid = median(pooled.map { it[2] })
-        val brow = median(pooled.map { it[3] })
-        return Pair(
-            lid.takeIf { it in LID_NEUTRAL_MIN..LID_NEUTRAL_MAX },
-            brow.takeIf { it in BROW_NEUTRAL_MIN..BROW_NEUTRAL_MAX },
-        )
+    // As on the desktop, use only two matching, steady looks straight ahead.
+    fun fitNeutrals(
+        samples: Map<Int, List<DoubleArray>>, result: Result, unrested: List<Int>, layout: List<DoubleArray> = DOTS,
+    ): Pair<Double?, Double?> {
+        val centres = centreDots(layout)
+        if (result.outcome == REJECTED || centres.size < 2 ||
+            centres.any { it in unrested } || result.dropped.any { it.first in centres }
+        ) return Pair(null, null)
+        val minLid = GazeCapture.openLid(samples.values.flatten().filter { it.size >= 3 && it[2].isFinite() }.map { it[2] })
+        val holds = centres.map { dot ->
+            val rows = samples[dot].orEmpty()
+            val steady = rows.filter { it.size >= 4 && it[2] in minLid..1.0 && it[3].isFinite() }
+            if (steady.size < MIN_SAMPLES_PER_DOT || steady.size * 2 <= rows.size) return Pair(null, null)
+            steady
+        }
+        fun resting(column: Int, low: Double, high: Double): Double? {
+            val levels = holds.map { hold ->
+                val values = hold.map { it[column] }
+                val level = median(values)
+                if (level !in low..high || median(values.map { abs(it - level) }) > NEUTRAL_MAX_MAD) return null
+                level
+            }
+            if (levels.max() - levels.min() > NEUTRAL_MAX_CHANGE) return null
+            return median(levels)
+        }
+        return Pair(resting(2, LID_NEUTRAL_MIN, LID_NEUTRAL_MAX), resting(3, BROW_NEUTRAL_MIN, BROW_NEUTRAL_MAX))
     }
 
     private fun saturation(w: DoubleArray): DoubleArray = if (w.size > 7) d(w[6], w[7]) else d(0.0, 0.0)

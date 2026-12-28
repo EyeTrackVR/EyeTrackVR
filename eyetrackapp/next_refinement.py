@@ -36,6 +36,7 @@ DOT_MAD_FLOOR = 0.04
 
 LID_NEUTRAL = 0.75
 BROW_NEUTRAL = 0.5
+MAX_BROW_GAIN = 2.0
 LID_MIN_SPAN = 0.15  # shared with Smart Calib, whose closed end is zero
 LID_SURFACE_EPS = 0.03
 CLOSED_MAX = 0.35
@@ -782,13 +783,14 @@ def fit_open_lid(lid, gaze, ridge: float = 0.05) -> np.ndarray:
     return np.linalg.solve(X.T @ X + pen + 1e-9 * np.eye(6), X.T @ np.asarray(lid, dtype=np.float64))
 
 
-def anchor_neutral(value: float, neutral, target: float) -> float:
+def anchor_brow(value: float, neutral: float | None) -> float:
     if neutral is None or not 0.0 < float(neutral) < 1.0:
         return float(value)
     n, v = float(neutral), min(1.0, max(0.0, float(value)))
-    if v <= n:
-        return target * (v / n)
-    return target + (1.0 - target) * ((v - n) / (1.0 - n))
+    # A brow resting at 0.05 has almost no travel below neutral. Stretching
+    # that sliver to half the range would amplify camera noise tenfold.
+    gain = BROW_NEUTRAL / n if v <= n else (1.0 - BROW_NEUTRAL) / (1.0 - n)
+    return BROW_NEUTRAL + (v - n) * min(gain, MAX_BROW_GAIN)
 
 
 @dataclass
@@ -826,7 +828,7 @@ class EyeExpressionRefinement:
 
     def apply(self, brow, lid, squeeze, gaze):
         brow, lid, squeeze = float(brow), float(lid), float(squeeze)
-        brow = anchor_neutral(brow, self.brow_neutral, BROW_NEUTRAL)
+        brow = anchor_brow(brow, self.brow_neutral)
         if self.surface is not None:
             lid = self.surface.apply(lid, gaze)
         return brow, lid, squeeze
