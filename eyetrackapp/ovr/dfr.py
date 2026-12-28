@@ -63,6 +63,8 @@ if sys.platform == "win32":
     _kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
     _kernel32.WaitForSingleObject.restype = wintypes.DWORD
     _kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
     _kernel32.CloseHandle.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -297,7 +299,7 @@ def install_system_files(tool_dir: str) -> bool:
     return system_files_installed(tool_dir)
 
 
-def run_elevated(parameters: str, timeout_ms: int = 60_000) -> bool:
+def run_elevated(parameters: str, timeout_ms: int = 60_000) -> int | None:
     # Run cmd.exe with these arguments elevated (one UAC prompt), hidden, and wait
     SEE_MASK_NOCLOSEPROCESS = 0x40
     info = _SHELLEXECUTEINFOW()
@@ -308,10 +310,20 @@ def run_elevated(parameters: str, timeout_ms: int = 60_000) -> bool:
     info.lpParameters = parameters
     info.nShow = 0  # SW_HIDE
     if not _shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
-        return False  # declined at the UAC prompt, or could not start
-    _kernel32.WaitForSingleObject(info.hProcess, timeout_ms)
-    _kernel32.CloseHandle(info.hProcess)
-    return True
+        logger.warning("DFR: could not start elevated setup (Windows error %s)", ctypes.get_last_error())
+        return None
+    try:
+        wait = _kernel32.WaitForSingleObject(info.hProcess, timeout_ms)
+        if wait != 0:
+            logger.warning("DFR: installer wait failed or timed out (status %s)", wait)
+            return -1
+        code = wintypes.DWORD()
+        if not _kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)):
+            logger.warning("DFR: cannot read installer exit code (Windows error %s)", ctypes.get_last_error())
+            return -1
+        return code.value
+    finally:
+        _kernel32.CloseHandle(info.hProcess)
 
 
 def anti_cheat_reason(key: str, exe: str) -> str:

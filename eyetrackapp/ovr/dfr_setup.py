@@ -24,6 +24,10 @@ BAD_DOWNLOAD = "bad_download"  # wrong checksum, or not the expected archive
 WRITE_FAILED = "write_failed"
 STEAMVR_RUNNING = "steamvr_running"  # replacing System32 copies needs it closed
 SYSTEM_FILES_FAILED = "system_files_failed"  # UAC declined, or the copy failed
+ELEVATION_FAILED = "elevation_failed"
+INSTALL_TIMEOUT = "install_timeout"
+QUAD_INSTALL_FAILED = "quad_install_failed"
+QUAD_LAYER_FAILED = "quad_layer_failed"
 
 
 class SetupError(Exception):
@@ -100,14 +104,24 @@ def install_elevated(tool_dir: str | None, msi: Path | None, disabled: str = "")
             commands.append(quad_views.install_command(msi))
         except ValueError as e:
             logger.warning("DFR: cannot install Quad-Views-Foveated (%s)", e)
+            raise SetupError(QUAD_INSTALL_FAILED) from e
     if disabled:
         try:
             commands.append(quad_views.enable_command(disabled))
         except ValueError as e:
             logger.warning("DFR: cannot switch Quad-Views-Foveated on (%s)", e)
+            raise SetupError(QUAD_LAYER_FAILED) from e
     if commands:
         # The MSI can take a while; the copies alone take a moment
-        dfr.run_elevated(dfr.cmd_arguments(*commands), timeout_ms=180_000 if msi is not None else 60_000)
+        code = dfr.run_elevated(dfr.cmd_arguments(*commands), timeout_ms=180_000 if msi is not None else 60_000)
+        if code is None:
+            raise SetupError(ELEVATION_FAILED)
+        if code < 0:
+            raise SetupError(INSTALL_TIMEOUT)
+        # The last command is the MSI or layer enable step. 1641 and 3010 mean success with restart.
+        if msi is not None and code not in (0, 1641, 3010):
+            logger.warning("DFR: Quad-Views-Foveated MSI exited with code %d", code)
+            raise SetupError(QUAD_INSTALL_FAILED, str(code))
     return tool_dir is None or dfr.system_files_installed(tool_dir)
 
 
@@ -124,6 +138,7 @@ def run(
     quad_views_disabled=quad_views.disabled_manifest,
     download_quad_views=quad_views.download,
     steamvr_installed=foveation_support.steamvr_installed,
+    quad_warning=lambda reason: None,
 ) -> str:
     # Everything between "nothing installed" and "ready"
     pimax = bool(steamvr_installed())
@@ -132,6 +147,7 @@ def run(
         progress("download")
         tool_dir = str(download())
     msi = None
+    warning = None
     disabled = "" if quad_views_installed() else quad_views_disabled()
     if disabled:
         logger.info("DFR: Quad-Views-Foveated is installed but its OpenXR layer is off; switching it on")
@@ -141,20 +157,30 @@ def run(
             msi = download_quad_views()
         except Exception as e:
             logger.warning("DFR: Quad-Views-Foveated could not be downloaded (%s)", e)
+            warning = BAD_DOWNLOAD if isinstance(e, ValueError) else DOWNLOAD_FAILED
             if not pimax:
-                raise SetupError(BAD_DOWNLOAD if isinstance(e, ValueError) else DOWNLOAD_FAILED, str(e)) from e
+                raise SetupError(warning, str(e)) from e
     need_system_files = pimax and not installed(tool_dir)
     if need_system_files and present() and steamvr_running():
         raise SetupError(STEAMVR_RUNNING)
     if need_system_files or msi is not None or disabled:
         progress("system_files")
-        if not install(tool_dir if need_system_files else None, msi, disabled) and need_system_files:
-            raise SetupError(SYSTEM_FILES_FAILED)
+        try:
+            if not install(tool_dir if need_system_files else None, msi, disabled) and need_system_files:
+                raise SetupError(SYSTEM_FILES_FAILED)
+        except SetupError as error:
+            if not pimax or not installed(tool_dir):
+                raise
+            warning = error.reason
     if msi is not None or disabled:
         added = quad_views_installed()
         logger.info("DFR: Quad-Views-Foveated %s", "ready" if added else "not set up")
-        if not pimax and not added:
-            raise SetupError(SYSTEM_FILES_FAILED)  # the Windows prompt was declined, or the MSI failed
+        if not added:
+            warning = warning or QUAD_LAYER_FAILED
+    if warning:
+        if not pimax:
+            raise SetupError(warning)
+        quad_warning(warning)  # PimaxMagic4All still works
     return tool_dir
 
 

@@ -108,6 +108,10 @@ def _built_keys():
         dfr_setup.WRITE_FAILED,
         dfr_setup.STEAMVR_RUNNING,
         dfr_setup.SYSTEM_FILES_FAILED,
+        dfr_setup.ELEVATION_FAILED,
+        dfr_setup.INSTALL_TIMEOUT,
+        dfr_setup.QUAD_INSTALL_FAILED,
+        dfr_setup.QUAD_LAYER_FAILED,
     ]
     leaves = list(general_settings_module._LEAF.values())
     templates = {

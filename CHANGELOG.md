@@ -3,6 +3,17 @@
 [![semantic versioning](https://img.shields.io/badge/semantic%20versioning-2.0.0-green.svg)](https://semver.org)
 > All notable changes to this project will be documented in this file
 
+## Unreleased
+
+- In Algo Settings, use **NEXT output** to choose which expressions reach your avatar. Choose **Eyelid + Gaze** to keep blinks and eye movement without sending brows or squeeze. Pupil size follows gaze. The preview, calibration and foveated rendering keep using the full tracking data.
+- pyVRCFT sends VRCFT v1 eye parameters to the configured OSC destination while VRChat is unavailable. This works with listeners such as ChilloutVR and Resonite mods that accept those parameters. The legacy set has no eyebrow channel. VRChat discovery backs off quietly and switches to avatar-specific output when connected.
+- **Recenter Eyes** shows a center dot for NEXT when overlay calibration is enabled. On Linux, NEXT reuses the calibration overlay for results when running through Monado or xrizer.
+- **Refine Expressions** ignores a resting capture that leaves too little room between closed and open. This keeps a bad calibration from turning gradual squints into abrupt blinks. Previously saved fits get the same check on load.
+- Correct horizontal gaze for classic trackers such as LEAP and AHRAC using PSVR2 Toolkit. If you enabled horizontal flips to work around reversed gaze, turn those flips off.
+- On Windows, keep tracking timing active when the preview loses focus. The log now records tracking rates after focus changes and thread stacks during long interface stalls. Avatar loading no longer logs each ignored OSC parameter.
+- When a second USB camera repeatedly fails to start, EyeTrackVR tries lower frame rates on that camera. Hover over the tracking FPS to check the USB format, resolution and frame rate.
+- Quad Views setup reports which step failed. Bug reports now require a description beyond the starter text.
+
 ## 2026-11-14
 
 - Replace the NEXT Hybrid models with new NEXT models, one family per headset with the same 12-output single/dual-eye contract. Model Size is now Lite, Normal, Large, XL: Normal (1.46M, default, about the size of the old Hybrid) and Lite (Normal at half precision), Large (3.85M) and XL (5.17M, ETVR and BSB; PSVR XL uses Large). On held-out people the Normal set cuts error against the Hybrid by 12% (ETVR), 8% (BSB) and 30% (PSVR); Large by 19%, 11% and 38%; XL by 23% (ETVR) and 20.5% (BSB). The tiny Nano to Small towers are removed, and saved sizes that no longer exist fall back to Normal. NEXT resizes eye frames with area averaging, matching how the models were trained.

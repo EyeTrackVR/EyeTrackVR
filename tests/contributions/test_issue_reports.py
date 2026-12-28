@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import tomllib
 import zipfile
 
 import pyrage
@@ -21,6 +22,19 @@ TERMS = {
     "dataset": {"version": "dataset-test", "text": "18+ dataset notice"},
     "issue": {"version": "issue-test", "text": "18+ issue notice"},
 }
+
+
+def test_every_localized_template_requires_an_answer():
+    window = ReportWindow.__new__(ReportWindow)
+    for path in (Path(__file__).resolve().parents[2] / "eyetrackapp/lang").glob("*.toml"):
+        if path.stem.startswith("_"):
+            continue
+        with path.open("rb") as file:
+            template = tomllib.load(file)["bug_report"]["description_template"]
+        window._description_template = template
+        assert not window._has_description(template.strip() + "\n "), path.stem
+        assert not window._has_description("\n".join(template.splitlines()[:-1])), path.stem
+        assert window._has_description(template + "カメラが停止"), path.stem
 
 
 @pytest.fixture
@@ -250,6 +264,14 @@ def test_report_window_retries_the_same_report_and_remakes_edited_ones(root, tmp
     ui = ReportWindow(root, details=lambda: "App: test", client=fake)
     ui.window.withdraw()
     drain(root, lambda: ui.config is not None and not ui.busy)
+    ui.agree.set(True)
+    ui.agree_transfer.set(True)
+    ui.description.insert("end", "  \n")
+    ui.update_buttons()
+    assert str(ui.send_button.cget("state")) == "disabled"
+    ui.send()
+    assert not ui.busy and not fake.prepared
+    ui.agree_transfer.set(False)
     ui.description.delete("1.0", "end")
     root.update()
     assert str(ui.send_button.cget("state")) == "disabled"

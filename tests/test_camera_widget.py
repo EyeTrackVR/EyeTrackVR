@@ -188,6 +188,8 @@ def _status_text(camera_state, usb_conflict, shared=False, psvr2_problem=""):
 
     w = CameraWidget.__new__(CameraWidget)
     cam = types.SimpleNamespace(camera_status=camera_state, usb_conflict=usb_conflict, psvr2_problem=psvr2_problem)
+    cam.usb_profile = "USB  640×480  MJPG  60 Hz"
+    w._fps_tip = types.SimpleNamespace(text="", update_text=lambda text: setattr(w._fps_tip, "text", text))
     idle = types.SimpleNamespace(camera_status=CameraState.CONNECTING, usb_conflict=False)
     w.camera = idle if shared else cam
     w.uses_shared_capture_event = shared
@@ -202,6 +204,8 @@ def _status_text(camera_state, usb_conflict, shared=False, psvr2_problem=""):
     w.mode_var = _ModeVar()
     with pytest.raises(_Shown) as shown:
         w.render_tick()
+    if camera_state == CameraState.CONNECTED:
+        assert w._fps_tip.text == cam.usb_profile
     return str(shown.value)
 
 

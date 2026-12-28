@@ -341,6 +341,18 @@ def test_a_runner_without_a_model_file_leaves_the_calibration_alone():
     assert p.in_effect() == FULL and p._next_model is None
 
 
+def test_output_selection_only_suppresses_the_outgoing_brow_message():
+    processor = next_processor(gui_NEXT_output_preset="eyelid")
+    processor._next_apply(0.25, 0.6, 0.75, 0.5, 0.2)
+    assert processor.osc_queue.empty()
+    assert (processor.out_x, processor.out_y) == (0.25, 0.6)
+    assert (processor.dfr_x, processor.dfr_y) == (0.25, 0.6)
+    assert (processor.next_eyebrow, processor.squeeze) == (0.75, 0.2)
+    processor.settings.gui_NEXT_output_preset = "eyebrow"
+    processor._next_apply(0.25, 0.6, 0.75, 0.5, 0.2)
+    assert processor.osc_queue.get_nowait().data == (processor.eye_id, 0.75)
+
+
 def test_next_postprocessing_only_flips_y_when_requested():
     processor = next_processor()
     processor._next_apply(0.25, 0.6, 0.5, 0.5, 0.0)

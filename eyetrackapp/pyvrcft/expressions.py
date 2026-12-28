@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 # The UnifiedExpressions enum (VRCFT's ~70 base shapes), same names
 UNIFIED_EXPRESSIONS = (
@@ -265,6 +266,8 @@ class UnifiedTrackingData:
         # None = don't send the corresponding *TrackingActive bool at all
         self.eye_tracking_active = None
         self.expression_tracking_active = None
+        # None enables all eye channels. A subset also masks the packed native face payload.
+        self.eye_channels: frozenset[str] | None = None
         # Optional true-FOV angular scale for the native /tracking/eye/ LeftRightPitchYaw endpoint
         self.gaze_yaw_max_deg = None
         self.gaze_pitch_up_deg = None
@@ -277,6 +280,25 @@ class UnifiedTrackingData:
         copy.eye = self.eye.snapshot()
         copy.head = replace(self.head)
         return copy
+
+    def mask_eye_channels(self) -> None:
+        # Work on the private send snapshot, before deriving packed lids, toggles and face bytes.
+        channels = self.eye_channels
+        if channels is None:
+            return
+        if "gaze" not in channels:
+            # Keep the tracker's running pupil range intact. A fresh range gives neutral dilation (0.5).
+            self.eye._range = _PupilRange()
+            for eye in (self.eye.left, self.eye.right):
+                eye.gaze = (0.0, 0.0)
+                eye.pupil_diameter_mm = 5.0
+        if "eyelid" not in channels:
+            for eye in (self.eye.left, self.eye.right):
+                eye.openness = eye.native_openness = 1.0
+        for key in tuple(self.shapes):
+            channel = eye_channel("v2/" + key)
+            if channel and channel not in channels:
+                del self.shapes[key]
 
 
 # -- Simple expressions (UnifiedSimplifier.ExpressionMap) --
@@ -633,6 +655,24 @@ _EYE_PARAM_PREFIXES = ("v2/Eye", "v2/Pupil", "v2/Brow", "v2/CheekSquint")
 def is_eye_param(name: str) -> bool:
     # False for the mouth, jaw, tongue, nose and head: a face tracker's
     return not name.startswith("v2/") or name.startswith(_EYE_PARAM_PREFIXES)
+
+
+@lru_cache(maxsize=512)
+def eye_channel(name: str) -> str | None:
+    # A packed LidExpandedSqueeze still carries the eyelid when its squeeze component is off.
+    if name == "/tracking/eye/LeftRightPitchYaw":
+        return "gaze"
+    if name == "/tracking/eye/EyesClosedAmount":
+        return "eyelid"
+    if name.startswith("v2/Brow"):
+        return "eyebrow"
+    if name.startswith("/") or not is_eye_param(name) or name.endswith("TrackingActive"):
+        return None
+    if "Lid" in name or "Wide" in name or name.startswith(("v2/EyeOpen", "v2/EyeClosed")):
+        return "eyelid"
+    if "Squint" in name or "Squeeze" in name:
+        return "squeeze"
+    return "gaze"
 
 
 # -- Native-endpoint relevance VRCFT only sends the native endpoints when the avatar has no FT eye params of the corresponding kind --

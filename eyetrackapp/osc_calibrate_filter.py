@@ -12,6 +12,7 @@ from utils.logging_utils import TrackingLogger
 import math
 from calibration_state import RECENTER_MAX_WAIT_S, recenter_armed, recenter_done, recenter_lock, var
 from overlay_calibration import _mark_next_classic_calibration_active, center_overlay_calibrate
+from psvr2_toolkit import is_psvr2_source
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,10 @@ class cal:
 
         # -- Normalization --
         dfr_x, dfr_y = self.cal.normalize((cx, cy), (self.config.calib_XOFF, self.config.calib_YOFF), clip=False)
+        # The Toolkit's shared image has increasing pupil X when looking right.
+        # Undo CalibrationEllipse's camera-facing X convention before manual flips.
+        if is_psvr2_source(self.config.capture_source):
+            dfr_x = -dfr_x
         out_x = min(max(dfr_x, -1.0), 1.0)
         out_y = min(max(dfr_y, -1.0), 1.0)
 

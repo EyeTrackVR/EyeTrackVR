@@ -106,6 +106,7 @@ class EyeProcessor(NextProcessingMixin):
         # Each entry: (sample_time, latency_ms_for_that_frame)
         self._tracking_latency_samples: deque = deque()
         self.output_fps: float = 0.0
+        self.output_count = 0
         self.output_latency_ms: float = 0.0
         self.threshold_image = None
         self.thresh = None
@@ -228,6 +229,7 @@ class EyeProcessor(NextProcessingMixin):
         return bool(s.gui_AHRAC or s.gui_DADDY or s.gui_LEAP or s.gui_RANSAC3D)
 
     def _record_tracking_metrics(self):
+        self.output_count += 1
         now = time.perf_counter()
         cutoff = now - self._metrics_window_s
 

@@ -651,7 +651,7 @@ def test_setup_runs_only_the_steps_that_are_missing(tool, tmp_path):
 
 
 def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_path):
-    calls, steps = [], []
+    calls, steps, warnings = [], [], []
     state = {"system": False, "qv": False}
 
     def install(tool_dir, msi, disabled=""):
@@ -673,6 +673,7 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
             quad_views_disabled=lambda: "",
             download_quad_views=download_quad_views,
             steamvr_installed=lambda: True,
+            quad_warning=warnings.append,
         )
 
     msi = tmp_path / "qv.msi"
@@ -695,6 +696,27 @@ def test_setup_installs_quad_views_with_the_system_files_in_one_step(tool, tmp_p
         raise OSError("offline")
 
     assert run(c, offline) == str(tool) and calls == [(str(tool), None)]
+    assert warnings == [dfr_setup.DOWNLOAD_FAILED]
+
+
+@pytest.mark.parametrize(
+    "exit_code, reason",
+    [
+        (None, dfr_setup.ELEVATION_FAILED),
+        (-1, dfr_setup.INSTALL_TIMEOUT),
+        (1603, dfr_setup.QUAD_INSTALL_FAILED),
+        (0, None),
+        (3010, None),
+    ],
+)
+def test_quad_views_elevated_setup_status(monkeypatch, tmp_path, exit_code, reason):
+    monkeypatch.setattr(dfr, "run_elevated", lambda parameters, timeout_ms: exit_code)
+    if reason is None:
+        assert dfr_setup.install_elevated(None, tmp_path / "qv.msi")
+    else:
+        with pytest.raises(dfr_setup.SetupError) as exc:
+            dfr_setup.install_elevated(None, tmp_path / "qv.msi")
+        assert exc.value.reason == reason
 
 
 def test_quad_views_detection_and_download(tmp_path, monkeypatch):
@@ -760,7 +782,7 @@ def test_the_elevated_step_enables_only_the_quad_views_layer(monkeypatch):
     assert quad_views.disabled_manifest({manifest: 0}, exists=there) == ""
     assert quad_views.disabled_manifest({manifest: 1}, exists=lambda path: False) == ""
     ran = []
-    monkeypatch.setattr(dfr, "run_elevated", lambda parameters, timeout_ms: ran.append(parameters))
+    monkeypatch.setattr(dfr, "run_elevated", lambda parameters, timeout_ms: ran.append(parameters) or 0)
     assert dfr_setup.install_elevated(None, None, manifest)
     key = r"HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit"
     assert ran == [f'/d /s /c "(reg.exe add "{key}" /v "{manifest}" /t REG_DWORD /d 0 /f /reg:64)"']
@@ -1180,7 +1202,7 @@ def test_setup_without_steamvr_installs_quad_views_only(tmp_path):
     state.update(qv=False, works=False)
     with pytest.raises(dfr_setup.SetupError) as error:
         run(c)
-    assert error.value.reason == dfr_setup.SYSTEM_FILES_FAILED  # the prompt was declined
+    assert error.value.reason == dfr_setup.QUAD_LAYER_FAILED  # installer finished but layer is absent
 
     def offline():
         raise OSError("offline")

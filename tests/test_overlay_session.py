@@ -120,6 +120,33 @@ def test_center_calibration_returns_when_the_overlay_quits(fake_overlay):
     assert processor.calibration_start_time is None
 
 
+def test_no_frames_after_the_dot_expires_the_request_and_closes_the_overlay(tmp_path, monkeypatch):
+    import calibration_state
+    from tests import interactive_overlay
+
+    commands = interactive_overlay.install(monkeypatch, tmp_path, "")()
+    target = calibration_state.RecenterTarget(SimpleNamespace(gui_recenter_eyes=True))
+    monkeypatch.setattr(calibration_state.var, "recenter_target", target)
+    monkeypatch.setattr(calibration, "RECENTER_REQUEST_S", 0.1)
+    calibration.next_recenter_overlay(target).wait(timeout=5)
+    assert target.shown_at is not None and not target.settings.gui_recenter_eyes
+    assert commands.read_text().splitlines() == ["110", "98", "111 0.0000 0.0000", "200"]
+    assert not calibration.var.overlay_active
+    _port_is_free()
+
+
+def test_a_ready_signal_alone_is_not_a_center_dot(fake_overlay, monkeypatch):
+    import calibration_state
+
+    fake_overlay(signals=[255, 10, 9])  # never acknowledges that the interactive dot is held (20)
+    target = calibration_state.RecenterTarget(SimpleNamespace(gui_recenter_eyes=True))
+    monkeypatch.setattr(calibration_state.var, "recenter_target", target)
+    calibration.next_recenter_overlay(target).wait(timeout=5)
+    assert target.shown_at is None and not target.settings.gui_recenter_eyes
+    assert not calibration.var.overlay_active
+    _port_is_free()
+
+
 def _ellipse_processor():
     return SimpleNamespace(
         cal=CalibrationEllipse(),
@@ -245,6 +272,7 @@ def test_a_mode_is_only_launched_when_the_overlay_binary_lists_it(monkeypatch, t
 
 
 def test_a_toast_shows_its_text_and_waits_for_the_overlay_to_close(fake_overlay, monkeypatch):
+    monkeypatch.setattr(overlay_launch, "can_launch_toast", lambda: True)
     monkeypatch.setattr(overlay_launch, "overlay_supports", lambda mode: mode == "toast")
     fake_overlay(signals=[255], linger=0.3)
     shown = []
@@ -256,6 +284,7 @@ def test_a_toast_shows_its_text_and_waits_for_the_overlay_to_close(fake_overlay,
 
 
 def test_a_notice_that_cannot_be_shown_still_plays_its_sound_and_is_no_error(fake_overlay, monkeypatch):
+    monkeypatch.setattr(overlay_launch, "can_launch_toast", lambda: True)
     monkeypatch.setattr(overlay_launch, "overlay_supports", lambda mode: mode == "toast")
     played = []
     monkeypatch.setattr(overlay_launch, "PlaySound", lambda path, _flags: played.append(path))
@@ -273,6 +302,63 @@ def test_a_notice_that_cannot_be_shown_still_plays_its_sound_and_is_no_error(fak
     fake_overlay(signals=[255], linger=0.2)
     overlay_launch.announce("Refinement Applied!")
     assert len(played) == 2
+
+
+@pytest.mark.parametrize(
+    "platform, vrserver, log, expected",
+    [
+        ("win32", False, "", True),
+        ("linux", True, "[INFO] OpenVR overlay backend ready", True),
+        ("linux", False, "[INFO] OpenVR overlay backend ready", False),  # an OpenVR compatibility layer
+        ("linux", False, "", False),
+        ("linux", True, "[INFO] OpenXR backend ready", False),
+        ("linux", True, "[INFO] OpenXR runtime: Monado", False),
+        ("linux", True, "XRizer", False),
+    ],
+)
+def test_only_steamvr_can_use_an_openvr_toast_on_linux(monkeypatch, platform, vrserver, log, expected):
+    service = SimpleNamespace(_linux_process_running=lambda name: name == "vrserver" and vrserver)
+    monkeypatch.setitem(sys.modules, "ovr.openvr_service", service)
+    monkeypatch.setattr(overlay_launch, "sys", SimpleNamespace(platform=platform))
+    assert overlay_launch.can_launch_toast(log) is expected
+
+
+def test_unconfirmed_steamvr_only_chimes_without_probing_the_binary(monkeypatch):
+    def unavailable(_name):
+        raise OSError("cannot inspect /proc")
+
+    played = []
+    monkeypatch.setattr(overlay_launch, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setitem(sys.modules, "ovr.openvr_service", SimpleNamespace(_linux_process_running=unavailable))
+    monkeypatch.setattr(overlay_launch, "overlay_supports", lambda mode: pytest.fail("unexpected binary probe"))
+    monkeypatch.setattr(overlay_launch, "PlaySound", lambda path, flags: played.append(path))
+    assert not overlay_launch.announce("Applied")
+    assert len(played) == 1
+
+
+def test_cancel_during_a_capability_check_never_opens_the_toast_or_chimes(monkeypatch):
+    running = [True]
+
+    def stop_during_probe(_mode):
+        running[0] = False
+        return True
+
+    monkeypatch.setattr(overlay_launch, "can_launch_toast", lambda: True)
+    monkeypatch.setattr(overlay_launch, "overlay_supports", stop_during_probe)
+    monkeypatch.setattr(overlay_launch, "overlay_command", lambda *_: pytest.fail("unexpected toast"))
+    monkeypatch.setattr(overlay_launch, "PlaySound", lambda *_: pytest.fail("unexpected chime"))
+    assert not overlay_launch.announce("Applied", keep_going=lambda: running[0])
+
+
+def test_missing_audio_does_not_interrupt_the_interactive_result(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(overlay_launch, "PlaySound", Mock(side_effect=RuntimeError("no audio device")))
+    session = Mock()
+    session.process.poll.return_value = None
+    assert overlay_launch.announce("Applied", overlay=session)
+    session.send_text.assert_called_once_with(overlay_launch.CMD_TEXT, "Applied")
+    session.pause.assert_called_once()
 
 
 def test_a_stop_is_only_taken_from_a_run_that_can_stop():
@@ -301,6 +387,7 @@ HUNG_OVERLAY = (
 
 
 def test_stop_live_overlays_kills_a_hung_overlay_within_its_budget(monkeypatch, tmp_path):
+    monkeypatch.setattr(overlay_launch, "_shutting_down", False)
     monkeypatch.setattr(logging_utils, "log_directory", lambda: tmp_path)
     monkeypatch.setattr(overlay_launch, "overlay_command", lambda *_a: [sys.executable, "-c", HUNG_OVERLAY])
     overlay = OverlaySession("preview").start()
@@ -317,6 +404,11 @@ def test_stop_live_overlays_kills_a_hung_overlay_within_its_budget(monkeypatch, 
     finally:
         overlay.close()
     assert overlay.process not in overlay_launch._live
+    with pytest.raises(OverlayExited, match="shutdown"):
+        OverlaySession("interactive").start()
+    monkeypatch.setattr(overlay_launch, "PlaySound", lambda *_: pytest.fail("unexpected chime"))
+    assert not overlay_launch.announce("Applied")
+    _port_is_free()
 
 
 @pytest.fixture

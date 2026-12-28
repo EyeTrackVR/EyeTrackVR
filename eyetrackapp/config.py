@@ -315,6 +315,7 @@ class EyeTrackSettingsConfig(BaseModel):
     # What the avatar's eyes get from the shared Hybrid model
     gui_NEXT_gaze_mode: str = "fused"
     gui_NEXT_dominant_eye: str = "left"
+    gui_NEXT_output_preset: str = "all"
     # Hold vertical gaze while the lids hide the pupil, for users whose gaze goes wrong when they squint
     gui_NEXT_squint_y_hold: bool = False
     # Headset (HMD) the models were trained for: ETVR / BSB / PSVR (shown as PSVR/TOBII)

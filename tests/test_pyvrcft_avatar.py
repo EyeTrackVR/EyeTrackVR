@@ -122,6 +122,17 @@ def test_oscquery_fetch_ignores_a_configured_proxy(monkeypatch):
     assert server.requests == ["/avatar", "/avatar"]
 
 
+def test_malformed_http_response_does_not_kill_discovery(monkeypatch):
+    from http.client import BadStatusLine
+
+    def malformed(*_):
+        raise BadStatusLine("wrong service")
+
+    monkeypatch.setattr(pyavatar, "_get_avatar_tree", malformed)
+    assert pyavatar.fetch_avatar_oscquery(LOCALHOST, 9100) is None
+    assert pyavatar.fetch_avatar_id_oscquery(LOCALHOST, 9100) is None
+
+
 def test_vrchat_not_listening_is_no_avatar():
     port = free_udp_port()  # nothing listens on this TCP port either, in practice
     # Short timeouts: Windows takes 2 s to refuse a loopback connection

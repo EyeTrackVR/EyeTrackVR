@@ -114,6 +114,21 @@ def test_flip_settings_mirror_this_eyes_output(eyetrack_settings_config):
     assert right_eye[:2] == pytest.approx((plain[0], -plain[1]))  # x flips per eye, y for both
 
 
+@pytest.mark.parametrize("eye", [calibration.EyeId.LEFT, calibration.EyeId.RIGHT])
+@pytest.mark.parametrize("manual", [True, False])
+def test_toolkit_pupil_moves_right_for_right_gaze(eyetrack_settings_config, eye, manual):
+    settings = eyetrack_settings_config
+    settings.gui_setup_mode = "bigscreen"
+    settings.gui_flip_x_axis_left = settings.gui_flip_x_axis_right = manual
+    toolkit = _processor(settings, eye, capture_source="psvr2://")
+    other = _processor(settings, eye, capture_source=0)
+    x, y, _ = calibration.cal.cal_osc(toolkit, 110.0, 95.0, 0.0)
+    normal = calibration.cal.cal_osc(other, 110.0, 95.0, 0.0)
+    assert (x > 0) == (not manual)
+    assert (x, y) == pytest.approx((-normal[0], normal[1]))
+    assert toolkit.dfr_x == -other.dfr_x
+
+
 # -- recenter --
 
 

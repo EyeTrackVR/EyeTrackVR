@@ -4,6 +4,7 @@ import json
 import math
 import random
 import socket
+import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -117,6 +118,14 @@ def _port_is_free(port):
 def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp_path, monkeypatch, announced):
     record = fake_overlay()
     eye = _Eye(monkeypatch)
+    monkeypatch.setattr(overlay_launch, "sys", SimpleNamespace(platform="win32"))
+    fit = next_smartcal._fit_next_smartcal
+
+    def fit_after_closing(*args):
+        _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
+        return fit(*args)
+
+    monkeypatch.setattr(next_smartcal, "_fit_next_smartcal", fit_after_closing)
 
     next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock(), NEXT_SMARTCAL_DOTS).wait(timeout=30)
 
@@ -161,6 +170,86 @@ def test_the_app_shows_every_dot_then_fits_reports_and_records(fake_overlay, tmp
     assert next_smartcal._fit_next_smartcal([replayed], Mock(), SETTINGS, tuple(recording["gaze_range"]), layout)
     # The recording rounds raw gaze to 5 decimals
     assert replayed._next_smartcal_w == pytest.approx(eye.processor._next_smartcal_w, abs=1e-4)
+
+
+@pytest.fixture
+def linux_result(monkeypatch, announced):
+    # A Linux OpenVR compatibility layer, no SteamVR server. Exercise the real
+    # announcement code against the same UDP process as the dot sequence.
+    monkeypatch.setattr(overlay_launch, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setitem(sys.modules, "ovr.openvr_service", SimpleNamespace(_linux_process_running=lambda _: False))
+    monkeypatch.setattr(next_smartcal, "announce", overlay_launch.announce)
+    monkeypatch.setattr(overlay_launch, "RESULT_HOLD_S", 0.05)
+    monkeypatch.setattr(overlay_launch, "show_toast", lambda *a, **kw: pytest.fail("second OpenVR session"))
+    chimes, notices = [], []
+    monkeypatch.setattr(overlay_launch, "PlaySound", lambda path, flags: chimes.append(path))
+    monkeypatch.setattr(next_smartcal, "notify_user", notices.append)
+    return chimes, notices
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_linux_shows_the_result_before_quitting_the_one_interactive_session(
+    fake_overlay, linux_result, monkeypatch, success
+):
+    record = fake_overlay()
+    eye = _Eye(monkeypatch)
+    if not success:
+        eye.processor._gaze_at = lambda at: (0.0, 0.0) if eye._looks else None
+    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock(), notify=True).wait(timeout=30)
+
+    chimes, notices = linux_result
+    assert [args[0] for args in fake_overlay.launched] == ["interactive"]
+    commands = record.read_text().splitlines()
+    assert sum(c.startswith("111 ") for c in commands) == len(NEXT_SMARTCAL_DOTS)
+    assert commands[-3:] == ["119", "50 Calibration set" if success else "50 Calibration failed", "200"]
+    assert len(chimes) == int(success) and not notices
+    assert (eye.processor._next_smartcal_w is not None) is success
+    assert not var.overlay_active
+    _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
+
+
+def test_linux_result_display_error_keeps_the_fit_chimes_and_reports_on_desktop(
+    fake_overlay, linux_result, monkeypatch
+):
+    record = fake_overlay()
+    eye = _Eye(monkeypatch)
+    send = OverlaySession.send_text
+
+    def lose_display(session, code, text):
+        if text == "Calibration set":
+            raise OSError("runtime stopped")
+        send(session, code, text)
+
+    monkeypatch.setattr(OverlaySession, "send_text", lose_display)
+    baseconfig = Mock()
+    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, baseconfig, notify=True).wait(timeout=30)
+
+    chimes, notices = linux_result
+    assert len(chimes) == 1 and notices == ["smartcal.applied"]
+    assert eye.processor._next_smartcal_w is not None and baseconfig.save.called
+    assert len(fake_overlay.launched) == 1 and record.read_text().splitlines()[-2:] == ["119", "200"]
+    assert not var.overlay_active
+
+
+def test_stopping_during_the_linux_result_card_closes_it_without_a_second_notice(
+    fake_overlay, linux_result, monkeypatch
+):
+    record = fake_overlay()
+    eye = _Eye(monkeypatch)
+    send = OverlaySession.send_text
+
+    def stop_on_result(session, code, text):
+        send(session, code, text)
+        if text == "Calibration set":
+            request_overlay_stop()
+
+    monkeypatch.setattr(OverlaySession, "send_text", stop_on_result)
+    next_smartcal.next_smartcal_overlay([eye.processor], SETTINGS, Mock(), notify=True).wait(timeout=30)
+
+    assert linux_result == ([], [])
+    assert record.read_text().splitlines()[-3:] == ["119", "50 Calibration set", "200"]
+    assert len(fake_overlay.launched) == 1 and not var.overlay_active
+    _port_is_free(overlay_launch.OVERLAY_SIGNAL_PORT)
 
 
 def test_a_dot_is_captured_once_the_gaze_rests_on_it(fake_overlay, monkeypatch):

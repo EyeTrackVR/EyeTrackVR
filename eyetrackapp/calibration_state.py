@@ -3,6 +3,7 @@
 # LICENSE: Babble Software Distribution License 1.0
 
 import threading
+import time
 
 
 class var:
@@ -37,6 +38,8 @@ class var:
     completed_3d_calib = 0
     # Counts recenter requests, so an eye can tell a new one from one it stopped seeing frames in the middle of
     recenter_id = 0
+    # One optional centre dot shared by both NEXT eye threads, from launch until capture.
+    recenter_target = None
     # (request, gaze): the model-space gaze that request made the centre, when both eyes read one shared NEXT pass
     recenter_gaze = None
 
@@ -44,6 +47,7 @@ class var:
 OVERLAY_RUN_SMARTCAL = "smartcal"
 OVERLAY_RUN_RANGE_CHECK = "range_check"
 OVERLAY_RUN_REFINE = "refine"
+OVERLAY_RUN_RECENTER = "recenter"
 
 
 _overlay_lock = threading.Lock()
@@ -84,17 +88,19 @@ recenter_armed: set = set()
 recenter_done: set = set()
 # An eye that finished waits this long, from its first frame, for the other
 RECENTER_MAX_WAIT_S = 1.0
-# A request is dropped after this, whatever the eyes did: without frames nothing else would clear it
+# Without frames the request expires. A NEXT target starts its own window once the dot is held.
 RECENTER_REQUEST_S = 1.5
 
 
 def request_recenter(settings) -> None:
     # Recenter both eyes once
     with recenter_lock:
-        if settings.gui_recenter_eyes:
+        # Both eyes can finish before the worker releases the overlay.
+        if settings.gui_recenter_eyes or var.overlay_run == OVERLAY_RUN_RECENTER:
             return
         recenter_armed.clear()
         recenter_done.clear()
+        var.recenter_target = None
         var.recenter_id += 1
         request = var.recenter_id
         settings.gui_recenter_eyes = True
@@ -105,8 +111,29 @@ def request_recenter(settings) -> None:
 
 def _expire_recenter(settings, request: int) -> None:
     with recenter_lock:
-        if var.recenter_id == request:
+        if var.recenter_id == request and var.recenter_target is None:
             settings.gui_recenter_eyes = False
+
+
+class RecenterTarget:
+    # The overlay worker owns the timeout until both eyes finish or the dot goes away.
+    def __init__(self, settings):
+        self.settings = settings
+        self.shown_at: float | None = None
+
+    def pending(self) -> bool:
+        with recenter_lock:
+            return var.recenter_target is self and self.settings.gui_recenter_eyes
+
+    def shown(self) -> None:
+        with recenter_lock:
+            self.shown_at = time.perf_counter()
+
+    def close(self) -> None:
+        with recenter_lock:
+            if var.recenter_target is self:
+                self.settings.gui_recenter_eyes = False
+                var.recenter_target = None
 
 
 def recenter_in_progress() -> bool:

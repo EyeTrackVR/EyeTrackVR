@@ -508,7 +508,8 @@ class AppAdapter:
         from ovr import dfr, dfr_setup
 
         try:
-            self._dfr_tool_dir = dfr_setup.run(dfr.dfr_controller, progress)
+            self.dfr_warnings = []
+            self._dfr_tool_dir = dfr_setup.run(dfr.dfr_controller, progress, quad_warning=self.dfr_warnings.append)
         except dfr_setup.SetupError as e:
             return e.reason
         except Exception:
@@ -1382,6 +1383,8 @@ class SetupWizard:
                 if error is None:
                     try:
                         self.adapter.finish_dfr_install()
+                        if warnings := getattr(self.adapter, "dfr_warnings", None):
+                            self._dfr_error = warnings[0]
                         self.adapter.apply_quad_views_settings(
                             lambda: ui_dialog.ask_yes_no(self.frame, tr("dfr.section"), tr("dfr.qvf_settings_replace"))
                         )

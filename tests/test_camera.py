@@ -600,6 +600,16 @@ def test_a_short_usb_failure_is_not_reported(monkeypatch):
     assert not any(bus.calls)
 
 
+def test_usb_retries_lower_rates_on_failing_camera_only(monkeypatch):
+    bus = _UsbBus(monkeypatch, opens=lambda _n: False)
+    sibling = bus.stream_sibling()
+    _run_usb(_camera(2), 12, monkeypatch)
+    retries = [dict(zip(p[::2], p[1::2], strict=True)) for p in bus.calls if p]
+    assert [p.get(cv2.CAP_PROP_FPS) for p in retries] == [None, 60, 30, 30, None]
+    assert [p.get(cv2.CAP_PROP_FOURCC) for p in retries] == [MJPG, MJPG, MJPG, None, MJPG]
+    assert sibling.cv2_camera is None and bus.sets == []
+
+
 @pytest.mark.parametrize("sibling_index, present", [(None, True), (2, True), (0, False)])
 def test_usb_failures_with_another_cause_are_not_reported(monkeypatch, sibling_index, present):
     # No other camera running, both eyes on the same device, or the camera is unplugged

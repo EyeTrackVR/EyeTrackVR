@@ -4,6 +4,7 @@
 import logging
 import struct
 import time
+from contextlib import ExitStack
 
 from calibration_state import (
     OVERLAY_RUN_REFINE,
@@ -24,7 +25,6 @@ from utils.misc_utils import PlaySound, SND_ASYNC, SND_FILENAME, resource_path
 from utils.overlay_launch import (
     CMD_DOT,
     CMD_END_PASS,
-    CMD_QUIT,
     CMD_START_PASS,
     CMD_TEXT,
     SIG_DOT_HELD,
@@ -34,6 +34,7 @@ from utils.overlay_launch import (
     OverlaySession,
     OverlayStopped,
     announce,
+    can_launch_toast,
 )
 
 logger = logging.getLogger(__name__)
@@ -150,9 +151,10 @@ def next_expression_refine_overlay(settings, baseconfig, *, notify: bool = False
         expression_steps(pupil=bool(getattr(settings, "gui_NEXT_refine_pupil", False)))
     )
     overlay = None
-    frames = None
     try:
-        with OverlaySession("interactive") as overlay:
+        with ExitStack() as session:
+            overlay = session.enter_context(OverlaySession("interactive"))
+            session.callback(overlay.quit_interactive)
             refinement.suspend_expression = True
             refinement.start_recording()
             try:
@@ -160,16 +162,28 @@ def next_expression_refine_overlay(settings, baseconfig, *, notify: bool = False
                 frames = refinement.stop_recording()
             except OverlayStopped:
                 logger.info("NEXT expression refinement stopped.")
-            overlay.send(CMD_QUIT)
-            overlay.finish()
-        if frames is not None:
+                return
+            if frames is None or not overlay_keep_going():
+                return
             from localization import tr
 
             refinement.suspend_expression = False
+            result_overlay = overlay
+            if can_launch_toast(overlay.log_text()):
+                session.close()
+                result_overlay = None
+            if not overlay_keep_going():
+                return
             state = fit_and_store(refinement, controller, frames, settings, baseconfig)
-            announce(tr("refine.applied" if state is not None else "refine.not_applied"), state is not None)
-            if state is None and notify:
-                notify_user("refine.failed")
+            applied = state is not None
+            shown = announce(
+                tr("refine.applied" if applied else "refine.not_applied"), applied, overlay_keep_going, result_overlay
+            )
+            if notify and overlay_keep_going():
+                if not applied:
+                    notify_user("refine.failed")
+                elif result_overlay is not None and not shown:
+                    notify_user("refine.applied")
     except TimeoutError:
         logger.warning("NEXT expression refinement timed out before completion.")
     except (OSError, struct.error) as e:

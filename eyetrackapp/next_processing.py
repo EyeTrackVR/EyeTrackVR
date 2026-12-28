@@ -34,6 +34,7 @@ from next_smartcal import (
 from next_stereo_model import coordinator_generation, get_stereo_coordinator
 from quest_link import is_quest_source
 from quest_next import remote_coordinator
+from next_output import output_channels
 from osc.osc_message import OSCMessage, OSCMessageType
 from utils.img_utils import eye_frame, quarter_turn
 from utils.next_view import next_view
@@ -313,19 +314,37 @@ class NextProcessingMixin:
     def _next_recenter(self, gaze, shared: bool = False) -> None:
         fit = self._next_recenter_mapping()
         if self.settings.gui_recenter_eyes:
-            now = time.perf_counter()
-            if self._next_recenter_armed_at is None or self._next_recenter_id != var.recenter_id:
-                self._next_recenter_armed_at = now
-                self._next_recenter_id = var.recenter_id
-                with recenter_lock:
+            with recenter_lock:
+                if not self.settings.gui_recenter_eyes:
+                    return  # the timer or the other eye finished while we waited
+                target = var.recenter_target
+                if target is None and getattr(self.settings, "gui_use_overlay_cal", False):
+                    from calibration_state import RecenterTarget
+                    from overlay_calibration import next_recenter_overlay
+
+                    # Reserve the one launch before either eye can answer the request.
+                    var.recenter_target = target = RecenterTarget(self.settings)
+                    try:
+                        next_recenter_overlay(target)
+                    except RuntimeError:
+                        # Thread creation failed, so no worker owns the timeout.
+                        var.recenter_target = None
+                        self.settings.gui_recenter_eyes = False
+                        logger.exception("NEXT recenter: could not start the overlay worker.")
+                        return
+                now = time.perf_counter()
+                if target is not None and (target.shown_at is None or now - target.shown_at < self._recenter_delay_s):
+                    return  # keep the old centre until the eyes have settled on the dot
+                if self._next_recenter_armed_at is None or self._next_recenter_id != var.recenter_id:
+                    self._next_recenter_armed_at = now if target is None else target.shown_at
+                    self._next_recenter_id = var.recenter_id
                     recenter_done.discard(self.eye_id)
-            held = now - self._next_recenter_armed_at
-            if self.eye_id not in recenter_done:
-                self._next_recenter_gaze, self._next_recenter_fit = gaze, fit
-            if held >= self._recenter_delay_s:
-                both = getattr(getattr(self, "baseconfig", None), "eye_display_id", None) == EyeId.BOTH
-                expected = {EyeId.LEFT, EyeId.RIGHT} if both else {self.eye_id}
-                with recenter_lock:
+                held = now - self._next_recenter_armed_at
+                if self.eye_id not in recenter_done:
+                    self._next_recenter_gaze, self._next_recenter_fit = gaze, fit
+                if held >= self._recenter_delay_s:
+                    both = getattr(getattr(self, "baseconfig", None), "eye_display_id", None) == EyeId.BOTH
+                    expected = {EyeId.LEFT, EyeId.RIGHT} if both else {self.eye_id}
                     if shared and self.eye_id not in recenter_done:
                         if var.recenter_gaze is None or var.recenter_gaze[0] != self._next_recenter_id:
                             var.recenter_gaze = (self._next_recenter_id, gaze)
@@ -490,10 +509,11 @@ class NextProcessingMixin:
         self.squeeze = squeeze
         self.next_eyebrow = eyebrow
         self.next_pupil = None if pupil is None else float(pupil)
-        self._enqueue_osc_message(
-            OSCMessage(
-                type=OSCMessageType.EYEBROW_INFO,
-                data=(self.eye_id, eyebrow),
+        if "eyebrow" in output_channels(self.settings):
+            self._enqueue_osc_message(
+                OSCMessage(
+                    type=OSCMessageType.EYEBROW_INFO,
+                    data=(self.eye_id, eyebrow),
+                )
             )
-        )
         self.current_algorithm = EyeInfoOrigin.NEXT

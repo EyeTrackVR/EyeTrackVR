@@ -1,4 +1,4 @@
-# Classic calibrations driven by the in-headset overlay
+# Classic calibrations and recentering driven by the in-headset overlay
 # Copyright (c) 2026 EyeTrackVR <3
 # LICENSE: Babble Software Distribution License 1.0
 
@@ -11,12 +11,32 @@ import time
 
 import numpy as np
 
-from calibration_state import begin_overlay_run, end_overlay_run, recenter_in_progress, report_overlay_failure, var
+from calibration_state import (
+    OVERLAY_RUN_RECENTER,
+    RECENTER_REQUEST_S,
+    RecenterTarget,
+    begin_overlay_run,
+    end_overlay_run,
+    overlay_keep_going,
+    recenter_in_progress,
+    report_overlay_failure,
+    var,
+)
 from next_smartcal import OVERLAY_GAZE_RANGE_DEFAULT, parse_overlay_gaze_range
 from utils import gaze_preview
 from utils.async_call import Async
 from utils.misc_utils import PlaySound, SND_ASYNC, SND_FILENAME, resource_path
-from utils.overlay_launch import OverlayExited, OverlaySession
+from utils.overlay_launch import (
+    CMD_DOT,
+    CMD_HIDE_TEXT,
+    CMD_START_PASS,
+    SIG_DOT_HELD,
+    SIG_PASS_RUNNING,
+    SIG_READY,
+    OverlayExited,
+    OverlaySession,
+    OverlayStopped,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +58,41 @@ def center_overlay_calibrate(self):
         if not recenter_in_progress():
             self.settings.gui_recenter_eyes = False
         self.calibration_start_time = None
+        end_overlay_run()
+
+
+@Async
+def next_recenter_overlay(target: RecenterTarget) -> None:
+    # Classic centre mode fades out as it signals. Interactive holds the dot
+    # until we ask it to quit, so both eyes can settle and sample it.
+    if not begin_overlay_run(OVERLAY_RUN_RECENTER):
+        logger.info("NEXT recenter skipped: the headset overlay is busy.")
+        target.close()
+        return
+
+    def keep_going():
+        return overlay_keep_going() and target.pending()
+
+    try:
+        with OverlaySession("interactive", timeout=10.0) as overlay:
+            try:
+                overlay.wait_for(SIG_READY, keep_going)
+                overlay.send(CMD_START_PASS)
+                overlay.send(CMD_HIDE_TEXT)
+                overlay.wait_for(SIG_PASS_RUNNING, keep_going)
+                overlay.send(CMD_DOT, 0.0, 0.0)
+                overlay.wait_for(SIG_DOT_HELD, keep_going)
+                target.shown()
+                overlay.pause(RECENTER_REQUEST_S, keep_going)
+            except OverlayStopped:
+                pass  # the eyes finished, or the app stopped the run
+            finally:
+                target.close()  # no late sample while the runtime fades out
+                overlay.quit_interactive()
+    except (OSError, struct.error) as e:
+        logger.warning("NEXT recenter failed (%s). Check the headset runtime and calibration-overlay.log.", e)
+    finally:
+        target.close()  # also cancel if the session could not start
         end_overlay_run()
 
 

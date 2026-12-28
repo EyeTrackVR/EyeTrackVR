@@ -110,6 +110,7 @@ def test_status_bools_are_sent_raw_to_matching_bool_params(client, avatars):
 
 def test_avatar_eye_params_switch_off_the_matching_native_endpoints(client, avatars):
     avatars["avtr_lids"] = _avatar("avtr_lids", EyeLidLeft=float, JawOpen=float)
+    client._dispatch("/avatar/change", ["avtr_plain"])
     client.update_tracking(_frame())
     first = wire(client)
     assert {"/tracking/eye/EyesClosedAmount", "/tracking/eye/LeftRightPitchYaw"} <= set(first)
@@ -466,13 +467,81 @@ def test_stop_returns_promptly_during_discovery_backoff(monkeypatch):
     assert time.monotonic() - started < 0.5
 
 
-def test_unknown_avatar_sends_only_native_eye_endpoints(client):
-    # What a user sees when VRChat's OSCQuery is never found and no /avatar/change arrives
+def test_no_vrchat_sends_legacy_v1_only(client):
+    data = _frame()
+    data.eye.left.gaze = (0.25, -0.5)
+    data.eye_tracking_active = True
+    data.expression_tracking_active = True
+    client.update_tracking(data)
+    sent = wire(client)
+    prefix = "/avatar/parameters/"
+    assert sent[prefix + "LeftEyeX"] == [0.25]
+    assert sent[prefix + "EyesY"] == [-0.25]
+    assert sent[prefix + "LeftEyeLidExpandedSqueeze"] == [pytest.approx(0.8)]
+    assert sent[prefix + "EyeTrackingActive"] == [True]
+    assert sent[prefix + "EyesSqueezeToggle"] == [False]
+    assert all(address.startswith(prefix) and "/" not in address[len(prefix) :] for address in sent)
+    assert prefix + "ExpressionTrackingActive" not in sent and prefix + "LipTrackingActive" not in sent
+    assert wire(client) == {}
+
+
+def test_discovery_switch_disconnect_and_reconnect_reroute_held_tracking(client, monkeypatch):
+    endpoint = (LOCALHOST, 9100)
+    data = _frame()
+    data.eye.left.gaze_x = 0.25
+    data.eye.left.openness = 0.0
+    client.update_tracking(data)
+    legacy = wire(client)
+    assert legacy["/avatar/parameters/LeftEyeX"] == [0.25]
+    responses = iter([None, AvatarInfo(), _avatar("avtr_found", EyeLeftX=float), _avatar("avtr_back", JawOpen=float)])
+    monkeypatch.setattr(pyclient, "fetch_avatar_oscquery", lambda *_: next(responses))
+    for _ in range(2):
+        # A stale advertisement or an unrelated HTTP response is insufficient.
+        client._oscquery_endpoint = endpoint
+        client._resolve_avatar()
+        assert client.avatar is None and client._oscquery_endpoint is None
+        assert wire(client) == {}
+    client._oscquery_endpoint = endpoint
+    client._resolve_avatar()
+    assert wire(client) == {FT + "EyeLeftX": [0.25], CLOSED: [0.5]}
+    client.notify_full_face_tracking(True)
+    client.update_tracking(data)
+    assert FACE in wire(client)
+    monkeypatch.setattr(pyclient, "fetch_avatar_id_oscquery", lambda *_: None)
+    client._poll_avatar_change(endpoint, "avtr_found", threading.Event())
+    assert client.avatar is None and client._oscquery_endpoint is None
+    assert wire(client) == legacy
+    client._oscquery_endpoint = endpoint
+    client._resolve_avatar()
+    assert set(wire(client)) == {FT + "JawOpen", CLOSED, "/tracking/eye/LeftRightPitchYaw"}
+
+
+def test_dead_service_advertisement_does_not_displace_forwarded_avatar(client, avatars, monkeypatch):
+    avatars["avtr_disk"] = _avatar("avtr_disk", EyeLeftX=float)
+    client._dispatch("/avatar/change", ["avtr_disk"])
+    monkeypatch.setattr(pyclient, "fetch_avatar_oscquery", lambda *_: None)
+    client._resolve_avatar(candidate=(LOCALHOST, 9100))
+    assert client._oscquery_endpoint is None
+    assert client.avatar is avatars["avtr_disk"]
     client.update_tracking(_frame())
-    assert set(wire(client)) == {CLOSED, "/tracking/eye/LeftRightPitchYaw"}
+    assert set(wire(client)) == {FT + "EyeLeftX", CLOSED}
 
 
-def test_vrchat_not_found_is_logged_once_per_start(monkeypatch, caplog):
+def test_unresolved_change_drops_previous_avatar_and_stays_quiet(client, monkeypatch, caplog):
+    monkeypatch.setattr(
+        pyclient, "load_avatar_config", lambda name: _avatar(name, JawOpen=float) if name == "a" else None
+    )
+    client._dispatch("/avatar/change", ["a"])
+    client.update_tracking(_frame())
+    assert FT + "JawOpen" in wire(client)
+    with caplog.at_level(logging.WARNING, logger="pyvrcft"):
+        for _ in range(4):
+            client._dispatch("/avatar/change", ["unknown"])
+    assert client.avatar is None and not caplog.records
+    assert "/avatar/parameters/EyesX" in wire(client)
+
+
+def test_vrchat_not_found_backs_off_quietly(monkeypatch, caplog):
     queries = []
 
     def not_found(timeout=3.0, **_):
@@ -486,15 +555,16 @@ def test_vrchat_not_found_is_logged_once_per_start(monkeypatch, caplog):
 
     def fake_wait(timeout=None):
         waits.append(timeout)
-        if len(waits) >= 3:
+        if len(waits) >= 6:
             stop.set()
         return stop.is_set()
 
     monkeypatch.setattr(stop, "wait", fake_wait)
-    with caplog.at_level(logging.WARNING, logger="pyvrcft"):
+    with caplog.at_level(logging.INFO, logger="pyvrcft"):
         client._discover_loop(stop)
-    assert len(queries) == 3  # three failed rounds
-    assert caplog.text.count("VRChat OSCQuery not found") == 1
+    assert len(queries) == 6
+    assert waits == [15, 30, 60, 120, 120, 120]
+    assert not caplog.records
 
 
 def test_vrchat_not_found_is_not_logged_once_an_avatar_is_known(monkeypatch, caplog):
@@ -531,9 +601,12 @@ def test_stop_does_not_wait_for_an_mdns_query_in_flight(monkeypatch):
 
 
 def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monkeypatch):
-    # ~1 s: with an endpoint known, the discovery loop re-checks it once a second
+    monkeypatch.setattr(pyclient, "HEARTBEAT_S", 0.05)
     queries = []
-    monkeypatch.setattr(pyclient, "fetch_avatar_oscquery", lambda host, port: None)
+    monkeypatch.setattr(
+        pyclient, "fetch_avatar_oscquery", lambda host, port: _avatar("avtr_back", EyeX=float) if port == 9101 else None
+    )
+    monkeypatch.setattr(pyclient, "fetch_avatar_id_oscquery", lambda host, port: "avtr_back")
 
     def found(timeout=3.0, **_):
         queries.append(1)
@@ -551,7 +624,8 @@ def test_failed_avatar_fetch_forgets_the_endpoint_and_discovery_runs_again(monke
     try:
         client._resolve_avatar("")  # e.g. /avatar/change after VRChat restarted
         assert client._oscquery_endpoint is None
-        assert wait_for(lambda: client._oscquery_endpoint == (LOCALHOST, 9101))
+        assert wait_for(lambda: client.avatar is not None and client.avatar.id == "avtr_back")
+        assert client._oscquery_endpoint == (LOCALHOST, 9101)
         assert len(queries) == 1  # endpoint known until then: no mDNS traffic
     finally:
         stop.set()

@@ -36,6 +36,7 @@ DOT_MAD_FLOOR = 0.04
 
 LID_NEUTRAL = 0.75
 BROW_NEUTRAL = 0.5
+LID_MIN_SPAN = 0.15  # shared with Smart Calib, whose closed end is zero
 LID_SURFACE_EPS = 0.03
 CLOSED_MAX = 0.35
 CLOSED_MIN_GAP = 0.25
@@ -211,9 +212,7 @@ def _loto_errors(groups, fit_predict, R):
     return float(np.mean(errs))
 
 
-def _fit_l1(
-    z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None, scale: bool = True
-) -> ResidualAdapter:
+def _fit_l1(z, R, f, rows, alpha, max_delta: float = MAX_GAZE_DZ, groups=None, scale: bool = True) -> ResidualAdapter:
     if scale:
         mu, sd = _standardize(f[rows])
     else:
@@ -805,8 +804,14 @@ class LidSurface:
             g = np.c_[np.clip(g[:, 0], x0, x1), np.clip(g[:, 1], y0, y1)]
         return np.clip(_lid_basis(g) @ self.o, self.closed + LID_SURFACE_EPS, 1.0)
 
+    def usable(self) -> bool:
+        # A mostly shut resting capture can pass the relative blink filter.
+        # Check the fitted centre as well as the samples, including on reload.
+        return 0.0 <= self.closed and float(self.open_at((0.0, 0.0))[0]) - self.closed >= LID_MIN_SPAN
+
     def apply(self, r, gaze) -> float:
-        o = float(self.open_at(gaze)[0])
+        # Looking down can bring a good fit close to the closed end at the edge.
+        o = max(float(self.open_at(gaze)[0]), self.closed + LID_MIN_SPAN)
         r = float(r)
         if r <= o:
             return LID_NEUTRAL * float(np.clip((r - self.closed) / max(o - self.closed, LID_SURFACE_EPS), 0.0, 1.0))
@@ -880,7 +885,15 @@ class ExpressionRefinement:
     def from_dict(cls, d: dict) -> "ExpressionRefinement":
         if int(d.get("format", 0)) != FORMAT:
             raise ValueError("unknown expression refinement format")
-        eyes = {k: EyeExpressionRefinement.from_dict(v) for k, v in (d.get("eyes") or {}).items() if k in ("l", "r")}
+        eyes = {}
+        for key, value in (d.get("eyes") or {}).items():
+            if key not in ("l", "r"):
+                continue
+            eye = EyeExpressionRefinement.from_dict(value)
+            if eye.surface is not None and not eye.surface.usable():
+                logger.warning("NEXT expression refinement (%s): ignoring a stored fit with too little lid range.", key)
+                continue
+            eyes[key] = eye
         return cls(model=d.get("model"), feat_dim=d.get("feat_dim"), eyes=eyes)
 
 
@@ -942,7 +955,9 @@ def trim_dot_frames(frames: list, cols: slice, eyes: tuple) -> list:
         return frames
     open_idx, vals = [], []
     for i, fr in enumerate(frames):
-        if fr.vec.shape[0] >= cols.stop and all((fr.valid_l, fr.valid_r)[e] and fr.lid(e) >= GAZE_MIN_LID for e in eyes):
+        if fr.vec.shape[0] >= cols.stop and all(
+            (fr.valid_l, fr.valid_r)[e] and fr.lid(e) >= GAZE_MIN_LID for e in eyes
+        ):
             v = np.asarray(fr.vec[cols], dtype=np.float64)
             if np.all(np.isfinite(v)):
                 open_idx.append(i)
@@ -1122,6 +1137,15 @@ def fit_expression_eye(step_frames: dict, eye: int):
         closed=0.0 if closed is None else closed,
         box=(float(low[0]), float(high[0]), float(low[1]), float(high[1])),
     )
+    if open_reading - result.surface.closed < LID_MIN_SPAN or not result.surface.usable():
+        logger.warning(
+            "NEXT expression refinement (%s): too little lid range (resting %.3f, closed %.3f). "
+            "Keep the eye open and relaxed during the dots.",
+            name,
+            open_reading,
+            result.surface.closed,
+        )
+        return None
 
     relaxed_brow = float(np.median(brow))
     if BROW_NEUTRAL_MIN <= relaxed_brow <= BROW_NEUTRAL_MAX:

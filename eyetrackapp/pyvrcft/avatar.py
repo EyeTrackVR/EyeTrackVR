@@ -6,6 +6,7 @@ import json
 import os
 import urllib.request
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from pathlib import Path
 
 
@@ -125,7 +126,7 @@ def fetch_avatar_oscquery(host: str, port: int, timeout: float = 3.0) -> AvatarI
     # GET /avatar from VRChat's OSCQuery server and flatten the tree
     try:
         tree = _get_avatar_tree(host, port, timeout)
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         return None
 
     info = AvatarInfo()
@@ -149,7 +150,7 @@ def fetch_avatar_id_oscquery(host: str, port: int, timeout: float = 1.0) -> str 
     # Just the current avatar id from GET /avatar
     try:
         tree = _get_avatar_tree(host, port, timeout)
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         return None
     values = _child(_child(tree, "CONTENTS"), "change").get("VALUE")
     if isinstance(values, list) and values and isinstance(values[0], str):

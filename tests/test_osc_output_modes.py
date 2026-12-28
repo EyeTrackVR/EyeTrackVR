@@ -445,7 +445,7 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
             )
             wait_until_sent(msg_queue)
             if mode == "pyvrcft":  # sent from pyVRCFT's own thread: wait for the second frame
-                received = receive_until(vrchat, lambda r: any(a == PITCH_YAW and v[1] > 0 for a, v in r))
+                received = receive_until(vrchat, lambda r: (V1 + "LeftEyeX", [0.25]) in r)
             else:  # already sent by the time the queue is drained
                 received = drain(vrchat, settle=0.1)
             assert manager.osc_sender_thread.is_alive()
@@ -469,6 +469,7 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
     elif mode == "native":
         assert values(VEC) == [[0.25, -0.5, 1.0, 0.25, -0.5, 1.0]]
     else:
-        pitch, yaw = values(PITCH_YAW)[-1][:2]
-        assert yaw > 0 and pitch > 0  # right and down
-        assert values(CLOSED)[-1] == [0.0]
+        assert values(V1 + "LeftEyeX")[-1] == [0.25]
+        assert values(V1 + "EyesY")[-1] == [-0.5]
+        assert values(V1 + "LeftEyeLidExpandedSqueeze")[-1] == [pytest.approx(0.8)]
+        assert not values(PITCH_YAW) and not values(CLOSED)

@@ -16,6 +16,7 @@ from .expressions import (
     compute_legacy_lid_bits,
     compute_legacy_outputs,
     compute_outputs,
+    eye_channel,
     is_eye_param,
     native_eyelids_relevant,
     native_gaze_relevant,
@@ -43,16 +44,25 @@ IDLE_TICK_S = 0.1
 
 # Without a receive socket there is no /avatar/change; poll OSCQuery's /avatar/change node this often instead
 AVATAR_POLL_S = 3.0
+HEARTBEAT_S = 30.0
+DISCOVERY_RETRY_S = 15.0
+DISCOVERY_MAX_S = 120.0
+
+# Only the legacy tracking table is safe to send without a VRChat avatar.
+_LEGACY_FLOATS = frozenset(compute_legacy_outputs(UnifiedTrackingData()))
+_LEGACY_BOOLS = frozenset(compute_legacy_lid_bits(UnifiedTrackingData())[1]) | {"EyeTrackingActive"}
+_NATIVE_EYES = ("/tracking/eye/LeftRightPitchYaw", "/tracking/eye/EyesClosedAmount")
 
 
 class _DirectSlot(OutputSlot):
     # Fixed-address, always-relevant message (VRChat native endpoints like /tracking/eye/LeftRightPitchYaw)
 
-    __slots__ = ("pending",)
+    __slots__ = ("pending", "tracking")
 
     def __init__(self, address: str):
         super().__init__(address)
         self.pending = None
+        self.tracking = False
 
     def encode(self, value):
         return value
@@ -120,6 +130,7 @@ class VRCFTClient:
         self._lock = threading.Lock()
         # Latest frame from update_tracking(), computed once per send tick (None = nothing new)
         self._pending_tracking: UnifiedTrackingData | None = None
+        self._last_tracking: UnifiedTrackingData | None = None
         self._wake = threading.Event()
         # start sets this when nothing receives /avatar/change here: the port could not be bound, or recv_port 0
         self._poll_avatar = False
@@ -179,11 +190,12 @@ class VRCFTClient:
         # Feed one frame of raw tracking data through VRCFT's full expression pipeline
         snapshot = data.snapshot()
         with self._lock:
-            self._pending_tracking = snapshot
+            self._pending_tracking = self._last_tracking = snapshot
         self._wake.set()
 
     def _compute_tracking(self, data: UnifiedTrackingData):
         # Run the expression pipeline for one frame (no lock held)
+        data.mask_eye_channels()
         params, native = compute_outputs(data, face_v1=self.native_face and self._native_face_ok)
         send_eyes, send_face = self.send_eyes, self.send_face
         if not (send_eyes and send_face):
@@ -203,9 +215,27 @@ class VRCFTClient:
             bools["LipTrackingActive"] = data.expression_tracking_active
         return params, legacy, lid_bits, native, bools
 
-    def _apply_tracking(self, frame) -> None:
+    def _apply_tracking(self, frame, channels) -> set[str]:
         # Store a computed frame (caller holds the lock)
         params, legacy, lid_bits, native, bools = frame
+        release = set()
+        if channels is not None:
+            # Send a final neutral value only for channels we already drove. Then forget their
+            # slots, so an avatar switch or another sender cannot revive a disabled parameter.
+            for outputs, held in (
+                (params, self._values),
+                (legacy, self._values),
+                (lid_bits, self._binary_values),
+                (bools, self._bool_values),
+                (native, self._direct),
+            ):
+                for key in tuple(outputs):
+                    channel = eye_channel(key)
+                    if channel and channel not in channels:
+                        if key in held and (held is not self._direct or held[key].tracking):
+                            release.add(key)
+                        else:
+                            del outputs[key]
         for key, value in params.items():
             self._store_value(key, float(value))
         for key, value in legacy.items():
@@ -215,13 +245,25 @@ class VRCFTClient:
             ("/tracking/eye/LeftRightPitchYaw", self._native_gaze_ok),
             ("/tracking/eye/EyesClosedAmount", self._native_lids_ok),
         ):
-            if relevant and address in native:
-                self._store_direct(address, native[address])
+            if relevant and address in native and (self.avatar is not None or self.force_relevant):
+                self._store_direct(address, native[address], tracking=True)
         # The gate may have opened since _compute_tracking skipped the payload
         if self.native_face and self._native_face_ok and FACE_V1_ADDRESS in native:
-            self._store_direct(FACE_V1_ADDRESS, native[FACE_V1_ADDRESS])
+            self._store_direct(FACE_V1_ADDRESS, native[FACE_V1_ADDRESS], tracking=True)
         for name, value in bools.items():
             self._store_bool(name, value)
+        return release
+
+    def _release_channels(self, names) -> None:
+        for name in names:
+            self._values.pop(name, None)
+            self._binary_values.pop(name, None)
+            self._slots.pop(name, None)
+            self._bool_values.pop(name, None)
+            self._bool_slots.pop(name, None)
+            self._force_slots.pop(name, None)
+            self._direct.pop(name, None)
+        self._active_dirty = True
 
     def send_direct(self, address: str, *values) -> None:
         # Queue a message to an absolute OSC address, always sent. e.g. ft.send_direct
@@ -229,13 +271,14 @@ class VRCFTClient:
             self._store_direct(address, tuple(values))
         self._wake.set()
 
-    def _store_direct(self, address: str, values: tuple) -> None:
+    def _store_direct(self, address: str, values: tuple, *, tracking=False) -> None:
         # Caller holds the lock
         if not is_finite_value(values):
             return  # keep the previous pending value; see set()
         slot = self._direct.get(address)
         if slot is None:
             slot = self._direct[address] = _DirectSlot(address)
+        slot.tracking = tracking
         slot.pending = values if len(values) != 1 else values[0]
 
     def start(self) -> None:
@@ -317,18 +360,68 @@ class VRCFTClient:
             self._avatar_generation += 1
             return self._avatar_generation
 
-    def _resolve_avatar(self, avatar_id: str = "", retry: bool = False, generation: int | None = None) -> None:
+    def _set_avatar(self, info: AvatarInfo | None) -> None:
+        # Rebuild both directions of the switch, including a return to v1 after VRChat exits.
+        # Caller holds the lock. The latest frame also supplies any newly relevant native endpoints.
+        self.avatar = info
+        if self._last_tracking is not None and self._last_tracking.eye_channels is not None:
+            # A preset may have changed since the last send tick. The new avatar never received
+            # those channels, so skip their final neutral message, too.
+            channels = self._last_tracking.eye_channels
+            self._release_channels(
+                name
+                for name in (*self._values, *self._bool_values)
+                if (channel := eye_channel(name)) and channel not in channels
+            )
+        self._slots.clear()
+        for name in self._values:
+            self._resolve_one(name)
+        self._bool_slots.clear()
+        for name in self._bool_values:
+            self._resolve_one_bool(name)
+        for address in (*_NATIVE_EYES, FACE_V1_ADDRESS):
+            slot = self._direct.get(address)
+            if slot is not None and slot.tracking:
+                del self._direct[address]
+        self._native_gaze_ok = info is None or native_gaze_relevant(info.parameters)
+        self._native_lids_ok = info is None or native_eyelids_relevant(info.parameters)
+        if info is None:
+            self._full_face_osc = None
+        self._set_full_face(
+            self._full_face_osc if self._full_face_osc is not None else bool(info and info.full_face_tracking)
+        )
+        self._pending_tracking = self._last_tracking
+        self._wake.set()
+
+    def _disconnect(self, endpoint, generation: int) -> None:
+        with self._lock:
+            if self._oscquery_endpoint != endpoint or self._avatar_generation != generation:
+                return
+            self._oscquery_endpoint = None
+            if self.avatar is not None:
+                self._set_avatar(None)
+                logger.info("VRChat OSCQuery disconnected. Sending VRCFT v1 parameters.")
+
+    def _resolve_avatar(
+        self, avatar_id: str = "", retry: bool = False, generation: int | None = None, *, candidate=None
+    ) -> None:
         # Fetch the current avatar's parameter list and rebuild all slots
         if generation is None:
             generation = self._avatar_generation
         info = None
-        endpoint = self._oscquery_endpoint
+        endpoint = candidate or self._oscquery_endpoint
         if endpoint is not None:
             info = fetch_avatar_oscquery(*endpoint)
-            if info is None and self._oscquery_endpoint == endpoint:
-                # VRChat quit or restarted on a new port: let discovery find it again
-                logger.info("VRChat OSCQuery at http://%s:%d stopped answering", *endpoint)
-                self._oscquery_endpoint = None
+            if info is not None and not (info.id or info.parameters or info.full_face_tracking is not None):
+                info = None  # A stale service advertisement or an unrelated HTTP response is not an avatar.
+            if info is None:
+                if candidate is not None:
+                    # A stale mDNS advertisement cannot displace an avatar resolved from live OSC and disk.
+                    return
+                self._disconnect(endpoint, generation)
+            elif avatar_id and info.id and avatar_id != info.id:
+                # A just-received /avatar/change can beat the OSCQuery tree update.
+                info = AvatarInfo(avatar_id)
         # The OSCQuery tree names the avatar even when it lists no parameters
         lookup_id = avatar_id or (info.id if info is not None else "")
         if (info is None or not info.parameters) and lookup_id:
@@ -338,11 +431,9 @@ class VRCFTClient:
                     disk.full_face_tracking = info.full_face_tracking
                 info = disk
         if info is None:
-            logger.warning(
-                "Could not resolve avatar config for %r (no OSCQuery endpoint "
-                "and no disk config). Parameters stay unresolved.",
-                avatar_id or "<unknown>",
-            )
+            # An unknown change must not keep driving the last avatar's addresses.
+            if avatar_id:
+                self._disconnect(None, generation)
             return
         if avatar_id and not info.id:
             info.id = avatar_id
@@ -354,20 +445,11 @@ class VRCFTClient:
         with self._lock:
             if generation != self._avatar_generation:
                 return
-            self.avatar = info
-            self._slots.clear()
-            for name in self._values:
-                self._resolve_one(name)
-            self._bool_slots.clear()
-            for name in self._bool_values:
-                self._resolve_one_bool(name)
-            self._native_gaze_ok = native_gaze_relevant(info.parameters)
-            self._native_lids_ok = native_eyelids_relevant(info.parameters)
-            if self._full_face_osc is None and info.full_face_tracking is not None:
-                self._set_full_face(info.full_face_tracking)
+            if candidate is not None:
+                self._oscquery_endpoint = candidate
+            self._set_avatar(info)
             resolved = sum(1 for s in self._slots.values() if s)
             native = [name for name, on in (("gaze", self._native_gaze_ok), ("eyelids", self._native_lids_ok)) if on]
-        self._wake.set()  # new slots: send the held values now
 
         # Which route the eyes take is the first thing to know when an avatar does not move: its own parameters
         logger.info(
@@ -395,6 +477,8 @@ class VRCFTClient:
             if name in LEGACY_NO_BINARY:
                 slots = [s for s in slots if not s.binary]
             self._slots[name] = slots
+        elif name in _LEGACY_FLOATS:
+            self._slots[name] = [FloatSlot(DEFAULT_PREFIX + name)]
         else:
             self._slots[name] = []
 
@@ -407,6 +491,8 @@ class VRCFTClient:
             slots = [
                 _RawBoolSlot(p.address) for p in self.avatar.parameters if p.type is bool and pattern.search(p.address)
             ]
+        elif name in _LEGACY_BOOLS:
+            slots = [_RawBoolSlot(DEFAULT_PREFIX + name)]
         self._bool_slots[name] = slots
 
     # ---------------------------------------------------------------- threads
@@ -441,8 +527,7 @@ class VRCFTClient:
         # The pipeline runs outside the lock
         frame = self._compute_tracking(data) if data is not None else None
         with self._lock:
-            if frame is not None:
-                self._apply_tracking(frame)
+            release = self._apply_tracking(frame, data.eye_channels) if frame is not None else None
             if self.force_relevant:
                 for name, value in self._values.items():
                     # VRCFT's forceRelevant: default address, raw float
@@ -475,6 +560,8 @@ class VRCFTClient:
                 if slot.pending is None:
                     continue
                 self._emit(messages, slot, slot.pending)
+            if release:
+                self._release_channels(release)
         return messages
 
     def _send_loop(self) -> None:
@@ -575,9 +662,14 @@ class VRCFTClient:
             self._resolve_avatar(args[0], generation=generation)
         elif address == FULL_FACE_ADDRESS and args and isinstance(args[0], bool):
             with self._lock:
+                if self._full_face_osc != args[0]:
+                    logger.info("Avatar native face tracking: %s", args[0])
                 self._full_face_osc = args[0]
-                self._set_full_face(args[0])
-            logger.info("Avatar native face tracking: %s", args[0])
+                if self.avatar is None:
+                    # This VRChat-specific OSC signal can arrive before avatar discovery.
+                    self._set_avatar(AvatarInfo())
+                else:
+                    self._set_full_face(args[0])
         elif address == "/vrcft/settings/forceRelevant" and args and isinstance(args[0], bool):
             self.force_relevant = args[0]
         if self.on_message:
@@ -589,7 +681,7 @@ class VRCFTClient:
     def _discover_loop(self, stop: threading.Event) -> None:
         # Find VRChat's OSCQuery server so we can resolve the avatar even if we started after it loaded
         polled_id = None  # last avatar id seen by polling
-        reported_missing = False  # the "not found" warning goes out once per start
+        retry = DISCOVERY_RETRY_S
         while not stop.is_set():
             endpoint = self._oscquery_endpoint
             if endpoint is not None:
@@ -597,45 +689,36 @@ class VRCFTClient:
                     # Nothing resolved yet, or VRChat listed the avatar without parameters
                     self._resolve_avatar(retry=True)
                     stop.wait(AVATAR_POLL_S)
-                elif self._poll_avatar:
-                    polled_id = self._poll_avatar_change(endpoint, polled_id, stop)
-                    stop.wait(AVATAR_POLL_S)
                 else:
-                    stop.wait(1.0)
+                    # With a fixed receive port, only check occasionally that VRChat is still there.
+                    if stop.wait(AVATAR_POLL_S if self._poll_avatar else HEARTBEAT_S):
+                        return
+                    if self._oscquery_endpoint == endpoint:
+                        polled_id = self._poll_avatar_change(endpoint, polled_id, stop)
                 continue
-            endpoint = mdns.discover_vrchat_oscquery(timeout=3.0)
+            endpoint = mdns.discover_vrchat_oscquery(timeout=1.0)
             if stop.is_set():
                 return
             if endpoint is not None:
-                self._oscquery_endpoint = endpoint
-                logger.info("Found VRChat OSCQuery at http://%s:%d", *endpoint)
-                if self.avatar is None:
-                    self._resolve_avatar()
+                self._resolve_avatar(candidate=endpoint)
+                if self._oscquery_endpoint is not None:
+                    polled_id = None
+                    retry = DISCOVERY_RETRY_S
             if self._oscquery_endpoint is None:
-                if not reported_missing and self.avatar is None:
-                    # Without an avatar no Unified Expressions param resolves
-                    reported_missing = True
-                    logger.warning(
-                        "VRChat OSCQuery not found over mDNS (VRChat not running yet, OSC off, "
-                        "or mDNS blocked). Avatar parameters stay unknown until it is found or "
-                        "VRChat reports an avatar change; until then only VRChat native eye "
-                        "tracking (/tracking/eye/*) is sent, no face tracking parameters."
-                    )
-                # VRChat may not be running yet; keep retrying
-                stop.wait(10.0)
+                # No VRChat is a normal use case. An incoming /avatar/change still works during backoff.
+                stop.wait(retry)
+                retry = min(retry * 2, DISCOVERY_MAX_S)
 
     def _poll_avatar_change(self, endpoint, polled_id, stop: threading.Event):
         # One OSCQuery avatar-id poll; re-resolves when the id changed
+        generation = self._avatar_generation
         avatar_id = fetch_avatar_id_oscquery(*endpoint)
-        if stop.is_set():
+        if stop.is_set() or generation != self._avatar_generation:
             return polled_id
         if avatar_id is None:
-            if self._oscquery_endpoint == endpoint:
-                # Same as a failed full fetch: let discovery find VRChat again
-                logger.info("VRChat OSCQuery at http://%s:%d stopped answering", *endpoint)
-                self._oscquery_endpoint = None
+            self._disconnect(endpoint, generation)
             return None
-        if not avatar_id or avatar_id == polled_id:
+        if not avatar_id or (avatar_id == polled_id and self.avatar is not None and self.avatar.id == avatar_id):
             return polled_id
         if avatar_id == self._pending_change_id:
             # A forwarded /avatar/change is resolving this one; look again next poll in case that fails

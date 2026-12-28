@@ -1,17 +1,20 @@
 # Recenter Eyes: the button, the request both eyes answer once
 
+import time
 from types import SimpleNamespace
 
 import pytest
 
 import calibration_state
 import osc_calibrate_filter
+import overlay_calibration
 import tracking_actions
 from calibration_state import var
 from camera_widget import CameraWidget
 from eye import EyeId
 from osc.osc_message import OSCMessage, OSCMessageType
 from quest_link import QUEST_SOURCE_PREFIX
+from tests import interactive_overlay
 from tests.next_stubs import next_processor
 from tests.tk_support import tk_module_root, tk_root  # noqa: F401
 
@@ -42,7 +45,7 @@ def state(monkeypatch):
     # Fresh recenter state, a clock the test moves and no real timers
     _Timer.made = []
     monkeypatch.setattr(calibration_state.threading, "Timer", _Timer)
-    for name, value in (("recenter_id", 0), ("recenter_gaze", None), ("overlay_run", None)):
+    for name, value in (("recenter_id", 0), ("recenter_gaze", None), ("recenter_target", None), ("overlay_run", None)):
         monkeypatch.setattr(var, name, value)
     calibration_state.recenter_armed.clear()
     calibration_state.recenter_done.clear()
@@ -80,6 +83,132 @@ def widget(settings, started=True, source="0", next_active=True, calibration_sta
 
 
 # -- one press, both eyes, once --
+
+
+def test_next_waits_for_one_center_dot_then_settles_both_eyes(monkeypatch, state, tmp_path):
+    left, right = eye_pair(gui_use_overlay_cal=True)
+    launches = []
+    worker = overlay_calibration.next_recenter_overlay
+    monkeypatch.setattr(overlay_calibration, "next_recenter_overlay", launches.append)
+    fake_overlay = interactive_overlay.install(monkeypatch, tmp_path, "")
+    commands = fake_overlay()
+    for eye in (widget(left.settings), widget(left.settings)):
+        eye.osc_recenter_eyes(OSCMessage(type=OSCMessageType.EYE_INFO, data=True))
+    assert frame(left, 0.7) == frame(right, 0.7) == pytest.approx((0.7, 0.0))
+    (target,) = launches
+    # Starting the runtime can outlast the original no-frames timer.
+    state[0] += 3
+    _Timer.made[0].fire()
+    widget(left.settings).recenter_eyes()
+    assert frame(right, 0.6) == frame(left, 0.6) == pytest.approx((0.6, 0.0))
+    assert launches == [target] and left.settings.gui_recenter_eyes
+    run = worker(target)
+    try:
+        deadline = time.monotonic() + 5
+        while target.shown_at is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert target.shown_at == state[0]
+        state[0] += 0.1
+        assert frame(left, 0.5) == frame(right, 0.5) == pytest.approx((0.5, 0.0))
+        state[0] += 0.15
+        assert frame(right, 0.2) == pytest.approx((0.0, 0.0))
+        assert left.settings.gui_recenter_eyes and run.thread.is_alive()
+        # Neither end-pass nor quit has hidden the dot before the slower eye samples.
+        assert commands.read_text().splitlines() == ["110", "98", "111 0.0000 0.0000"]
+        assert frame(left, 0.3) == pytest.approx((0.1, 0.0))  # same shared reference
+        assert not left.settings.gui_recenter_eyes
+    finally:
+        run.wait(timeout=5)
+    assert fake_overlay.launched == [("interactive",)]
+    assert commands.read_text().splitlines()[-1] == "200"
+    assert not var.overlay_active and var.recenter_target is None
+    assert not left.settings.gui_recenter_eyes and launches == [target]
+    assert frame(left, 0.5) == frame(right, 0.5) == pytest.approx((0.3, 0.0))
+    assert (left.dfr_x, right.dfr_x) == pytest.approx((0.3, 0.3))
+
+
+def test_recenter_repeated_while_the_dot_closes_is_coalesced(monkeypatch):
+    left, _ = eye_pair(gui_use_overlay_cal=True)
+    monkeypatch.setattr(var, "overlay_active", False)
+    assert calibration_state.begin_overlay_run(calibration_state.OVERLAY_RUN_RECENTER)
+    try:
+        # The eyes have cleared the request, but the previous overlay is still exiting.
+        calibration_state.request_recenter(left.settings)
+        assert not left.settings.gui_recenter_eyes and not _Timer.made
+    finally:
+        calibration_state.end_overlay_run()
+    calibration_state.request_recenter(left.settings)
+    assert left.settings.gui_recenter_eyes and len(_Timer.made) == 1
+
+
+def test_a_center_dot_cannot_arm_a_later_request_or_capture_after_a_dropout(monkeypatch, state):
+    left, _ = eye_pair(display=EyeId.LEFT, gui_use_overlay_cal=True)
+    targets = []
+    monkeypatch.setattr(overlay_calibration, "next_recenter_overlay", targets.append)
+    calibration_state.request_recenter(left.settings)
+    frame(left, 0.7)
+    targets[0].shown()
+    targets[0].close()  # no frames after the dot
+    state[0] += 2
+    assert not left.settings.gui_recenter_eyes
+    assert frame(left, 0.2) == pytest.approx((0.2, 0.0))
+    calibration_state.request_recenter(left.settings)
+    frame(left, 0.5)
+    targets[0].shown()
+    targets[0].close()
+    _Timer.made[0].fire()
+    state[0] += 0.3
+    assert frame(left, 0.3) == pytest.approx((0.3, 0.0))
+    assert left.settings.gui_recenter_eyes and len(targets) == 2
+    targets[1].shown()
+    state[0] += 0.3
+    assert frame(left, 0.2) == pytest.approx((0.0, 0.0))
+    assert not left.settings.gui_recenter_eyes
+
+
+@pytest.mark.parametrize("failure", ["missing", "timeout", "busy"])
+def test_no_center_dot_keeps_the_previous_center_and_allows_retry(monkeypatch, state, failure):
+    left, right = eye_pair(gui_use_overlay_cal=False)
+    recenter(state, left, right, x=0.1)
+    left.settings.gui_use_overlay_cal = True
+    launches = []
+    center_worker = overlay_calibration.next_recenter_overlay
+    monkeypatch.setattr(overlay_calibration, "next_recenter_overlay", launches.append)
+    calibration_state.request_recenter(left.settings)
+    frame(left, 0.7), frame(right, 0.7)
+    (target,) = launches
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError
+
+    if failure == "busy":
+        monkeypatch.setattr(var, "overlay_active", True)
+    elif failure == "missing":
+        monkeypatch.setattr(overlay_calibration, "OverlaySession", missing)
+    else:
+        from unittest.mock import MagicMock
+
+        session = MagicMock()
+        session.__enter__.return_value.wait_for.side_effect = TimeoutError
+        monkeypatch.setattr(overlay_calibration, "OverlaySession", lambda *a, **k: session)
+    center_worker(target).wait(timeout=5)
+    assert var.overlay_active == (failure == "busy")
+    assert not left.settings.gui_recenter_eyes
+    assert frame(left, 0.4) == frame(right, 0.4) == pytest.approx((0.3, 0.0))
+    calibration_state.request_recenter(left.settings)
+    frame(right, 0.6)
+    assert len(launches) == 2
+
+
+def test_a_worker_that_cannot_start_releases_the_request(monkeypatch):
+    def unavailable(target):
+        raise RuntimeError("cannot start new thread")
+
+    monkeypatch.setattr(overlay_calibration, "next_recenter_overlay", unavailable)
+    left, right = eye_pair(gui_use_overlay_cal=True)
+    calibration_state.request_recenter(left.settings)
+    assert frame(left, 0.4) == frame(right, 0.4) == pytest.approx((0.4, 0.0))
+    assert var.recenter_target is None and not left.settings.gui_recenter_eyes
 
 
 def test_one_request_centres_both_eyes_once_and_clears(state):

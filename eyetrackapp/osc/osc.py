@@ -493,6 +493,11 @@ class OSCSender:
                 try:
                     osc_message: OSCMessage = self.msg_queue.get(block=True, timeout=0.1)
                 except queue.Empty:
+                    # A preset can change while the cameras are paused. Release the old channels then, too.
+                    if use_pyvrcft:
+                        self.pyvrcft_sender.sync_output(self.config)
+                    else:
+                        self.vrc_sender.sync_output(vrc_osc_output_client, self.config)
                     continue
                 try:
                     match osc_message.type:
@@ -690,9 +695,8 @@ class OSCReceiver:
         value = args[0] if len(args) == 1 else (args or None)
         if address == AVATAR_CHANGE_ADDRESS:
             self._avatar_changed_at = time.monotonic()
+            logger.debug("Ignoring saved OSC toggles for %.1f s while the avatar loads", AVATAR_LOAD_S)
         elif address != FULL_FACE_ADDRESS and time.monotonic() - self._avatar_changed_at < AVATAR_LOAD_S:
-            if value:
-                logger.info("OSC %s ignored: sent by the avatar that just loaded", address)
             return
         for listener in self.listeners.get(address, []):
             listener(OSCMessage(type=OSCMessageType.EYE_INFO, data=value))

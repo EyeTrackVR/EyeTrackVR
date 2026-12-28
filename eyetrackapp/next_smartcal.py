@@ -7,6 +7,7 @@ import math
 import re
 import struct
 import time
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -15,6 +16,7 @@ from calibration_state import (
     OVERLAY_RUN_SMARTCAL,
     begin_overlay_run,
     end_overlay_run,
+    notify_user,
     overlay_keep_going,
     report_overlay_failure,
 )
@@ -23,6 +25,7 @@ from next_eye_gaze import GAZE_MODE_FUSED, dominant_eye_from_settings, gaze_mode
 from next_model import model_gaze_range_deg
 from next_refinement import (
     GAZE_MIN_LID,
+    LID_MIN_SPAN,
     LINEAR_GAZE_LIMIT,
     capture_windows,
     fit_gaze_refinement,
@@ -36,7 +39,6 @@ from utils.overlay_launch import (
     CMD_DOT,
     CMD_END_PASS,
     CMD_HIDE_TEXT,
-    CMD_QUIT,
     CMD_START_PASS,
     CMD_TEXT,
     SIG_DOT_HELD,
@@ -46,6 +48,7 @@ from utils.overlay_launch import (
     OverlaySession,
     OverlayStopped,
     announce,
+    can_launch_toast,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,7 +203,6 @@ _SMARTCAL_SANITY_CURVE_SLACK = 0.15
 
 NEXT_SMARTCAL_LID_TARGET = 0.75
 NEXT_SMARTCAL_BROW_TARGET = 0.5
-_SMARTCAL_LID_NEUTRAL_MIN = 0.15
 _SMARTCAL_LID_NEUTRAL_MAX = 0.98
 _SMARTCAL_BROW_NEUTRAL_MIN = 0.05
 _SMARTCAL_BROW_NEUTRAL_MAX = 0.95
@@ -244,14 +246,14 @@ def _fit_next_smartcal_neutrals(eye_processors: list) -> bool:
             NEXT_SMARTCAL_BROW_TARGET,
             len(pooled),
         )
-        if not _SMARTCAL_LID_NEUTRAL_MIN <= lid <= _SMARTCAL_LID_NEUTRAL_MAX:
+        if not LID_MIN_SPAN <= lid <= _SMARTCAL_LID_NEUTRAL_MAX:
             logger.warning(
                 "NEXT smart cal (eye %s): neutral eyelid %.3f is outside "
                 "[%.2f, %.2f] - were the eyes open and relaxed? Keeping the "
                 "previous lid calibration.",
                 eye,
                 lid,
-                _SMARTCAL_LID_NEUTRAL_MIN,
+                LID_MIN_SPAN,
                 _SMARTCAL_LID_NEUTRAL_MAX,
             )
         else:
@@ -1306,15 +1308,18 @@ def unrested_dots(events) -> list:
     return sorted({dot for _, kind, dot in events if kind == "unrested"})
 
 
-def _announce_result(results) -> None:
+def _announce_result(results, overlay, notify: bool) -> None:
     from smartcal_report import headset_report
 
     if results and overlay_keep_going():
-        announce(headset_report(results), gaze_fit_applied(results), overlay_keep_going)
+        applied = gaze_fit_applied(results)
+        shown = announce(headset_report(results), applied, overlay_keep_going, overlay)
+        if overlay is not None and not shown and notify and overlay_keep_going():
+            notify_user("smartcal.applied" if applied else "smartcal.failed")
 
 
-def _overlay_gaze_range(overlay):
-    gaze_range = parse_overlay_gaze_range(overlay.log_text())
+def _overlay_gaze_range(overlay_log):
+    gaze_range = parse_overlay_gaze_range(overlay_log)
     if gaze_range is None:
         logger.warning("NEXT smart cal: the overlay did not report where it drew the dots. Not fitting.")
     else:
@@ -1343,11 +1348,12 @@ def next_smartcal_overlay(
     gaze_range = None
     trace = None
     finished = False
-    passes = None
     started = time.monotonic()
     refinement = _active_refinement()
     try:
-        with OverlaySession("interactive", *calibration_range_args()) as overlay:
+        with ExitStack() as session:
+            overlay = session.enter_context(OverlaySession("interactive", *calibration_range_args()))
+            session.callback(overlay.quit_interactive)
             for ep in eye_processors:
                 ep._next_smartcal_samples = {}
                 ep._next_smartcal_unrested = []
@@ -1358,12 +1364,23 @@ def next_smartcal_overlay(
             try:
                 _show_dots(overlay, trace, eye_processors, layout, events)
                 passes = refinement.stop_recording() if refinement is not None else []
-                gaze_range = _overlay_gaze_range(overlay)
+                overlay_log = overlay.log_text()
+                gaze_range = _overlay_gaze_range(overlay_log)
             except OverlayStopped:
                 logger.info("NEXT smart calibration stopped.")
-            overlay.send(CMD_QUIT)
-            overlay.finish()
-        if passes is not None and gaze_range is not None:
+                return
+            if passes is None or gaze_range is None or not overlay_keep_going():
+                return
+            # On SteamVR release the backdrop before fitting, as usual. On
+            # other Linux runtimes keep the existing session for the result.
+            result_overlay = None
+            if can_launch_toast(overlay_log):
+                session.close()
+            else:
+                result_overlay = overlay
+                logger.info("NEXT smart cal: reusing the interactive overlay for results; skipping the OpenVR toast.")
+            if not overlay_keep_going():
+                return
             _fit_next_smartcal(eye_processors, baseconfig, settings, gaze_range, layout, results)
             try:
                 fit_session_gaze_refinement(
@@ -1379,12 +1396,12 @@ def next_smartcal_overlay(
             finished = True
             if refinement is not None:
                 refinement.suspend_gaze = False
-            _announce_result(results)
-    except TimeoutError:
-        logger.warning("NEXT smart calibration timed out before completion.")
+            _announce_result(results, result_overlay, notify)
+    except TimeoutError as e:
+        logger.warning("NEXT smart calibration timed out (%s). See calibration-overlay.log.", e)
     except (OSError, struct.error) as e:
         logger.warning(
-            "NEXT smart calibration overlay error (%s). Make sure SteamVR is running.",
+            "NEXT smart calibration overlay error (%s). Check the headset runtime and calibration-overlay.log.",
             e,
         )
         report_overlay_failure(e, overlay, notify)

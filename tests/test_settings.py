@@ -171,6 +171,32 @@ def test_tracker_selection_lives_in_advanced_and_defaults_to_next(tk_root):  # n
     assert module._next_options.winfo_manager()
 
 
+def test_next_output_dropdown_saves_keys_and_tracks_reset(tk_root):  # noqa: F811
+    from tkinter import ttk
+
+    from next_output import OUTPUT_PRESETS
+    from settings.modules.tracking_algorithm_module import TrackingAlgorithmModule
+
+    settings = EyeTrackSettingsConfig()
+    assert settings.gui_NEXT_output_preset == "all"
+    module = TrackingAlgorithmModule(config=settings, widget_id=0)
+    module.build(ttk.Frame(tk_root))
+    module.build_advanced(ttk.Frame(tk_root))
+    module.build_advanced_footer(ttk.Frame(tk_root))
+    (combo,) = module._next_options.grid_slaves(row=2, column=1)
+    assert combo.instate(["readonly"]) and combo.current() == 0
+    assert len(combo["values"]) == len(OUTPUT_PRESETS) == 6
+    for index, key in enumerate(OUTPUT_PRESETS[1:], 1):
+        combo.current(index)
+        combo.event_generate("<<ComboboxSelected>>")
+        result = module.validate(module.get_values_map(), raise_exception=True)
+        assert result.changes["gui_NEXT_output_preset"] == key
+        updated = settings.model_copy(update=result.changes)
+        assert EyeTrackSettingsConfig.model_validate_json(updated.model_dump_json()).gui_NEXT_output_preset == key
+    module.apply_external_changes({"gui_NEXT_output_preset": "all"})
+    assert combo.current() == 0
+
+
 def test_general_settings_controls_do_not_overlap(tk_root):  # noqa: F811
     from tkinter import ttk
 

@@ -80,7 +80,7 @@ import calibration_state
 from utils.logging_utils import setup_logging
 from utils.misc_utils import is_nt, is_macos, resource_path
 from utils.tooltips import attach_tooltip
-from utils import login_autostart, tray_icon
+from utils import login_autostart, tracking_health, tray_icon
 import background_mode
 
 
@@ -427,6 +427,8 @@ def main():
             self._grow_layout_key = None
             self._grow_checks_left = 0
             self._timer_high_res = False
+            self._restore_timing = None
+            self._health = tracking_health.TrackingHealth(eyes)
             self._nav_teardown_seq = 0
             # Maps the friendly display label shown in the camera dropdown to the actual capture_source string we
             # store/resolve
@@ -1196,11 +1198,15 @@ def main():
             active = any(e.started() for e in eyes)
             if active:
                 if not self._timer_high_res:
+                    self._restore_timing = tracking_health.request_tracking_timing()
                     set_timer_resolution(True)
                     self._timer_high_res = True
             else:
                 if self._timer_high_res:
                     set_timer_resolution(False)
+                    if self._restore_timing:
+                        self._restore_timing()
+                        self._restore_timing = None
                     self._timer_high_res = False
 
         def apply_camera_inputs(self):
@@ -1919,6 +1925,7 @@ def main():
                 has_focus = self.root.focus_displayof() is not None
             except KeyError:
                 has_focus = True
+            self._health.tick(has_focus if self._timer_high_res else None)
             interval = 33
             if has_focus:
                 if self.focus_paused:
@@ -1950,6 +1957,7 @@ def main():
             if getattr(self, "_shutting_down", False):
                 return
             self._shutting_down = True
+            self._health.stop()
             logger.info("Exiting EyeTrackApp")
             # Whatever fails below, the process must exit
             threading.Timer(8.0, lambda: os._exit(0)).start()
@@ -2012,6 +2020,8 @@ def main():
                     )
                 if getattr(self, "_timer_high_res", False):
                     set_timer_resolution(False)
+                    if self._restore_timing:
+                        self._restore_timing()
             except Exception:
                 logger.exception("Error during shutdown")
             finally:
@@ -2077,7 +2087,11 @@ def main():
     from setup_wizard import run_first_run_check
 
     run_first_run_check(app.root, config, app.open_setup_wizard)
-    app.root.mainloop()
+    app._health.start()
+    try:
+        app.root.mainloop()
+    finally:
+        app._health.stop()
 
 
 if __name__ == "__main__":

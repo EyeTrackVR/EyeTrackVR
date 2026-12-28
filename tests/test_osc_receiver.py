@@ -266,7 +266,7 @@ def test_receiving_is_on_for_new_configs_only():
     assert EyeTrackSettingsConfig(**{"gui_ROSC": False}).gui_ROSC is False  # saved before
 
 
-def test_toggles_saved_in_an_avatar_do_not_press_anything(receiver_config, monkeypatch):
+def test_toggles_saved_in_an_avatar_do_not_press_anything(receiver_config, monkeypatch, caplog):
     from osc import osc
 
     now = [100.0]
@@ -281,6 +281,10 @@ def test_toggles_saved_in_an_avatar_do_not_press_anything(receiver_config, monke
     receiver.handle_osc_message(osc.AVATAR_CHANGE_ADDRESS, "avtr_1")
     receiver.handle_osc_message(osc.FULL_FACE_ADDRESS, True)
     receiver.handle_osc_message("/recalibrate", True)  # the avatar's saved value
+    with caplog.at_level("INFO"):
+        for _ in range(1000):
+            receiver.handle_osc_message("/avatar/parameters/FT/v2/EyeY", 0.5)
+    assert not caplog.records
     now[0] += osc.AVATAR_LOAD_S
     receiver.handle_osc_message("/recalibrate", True)
     assert got == [

@@ -5,6 +5,7 @@ import math
 import threading
 
 from eye import EyeId
+from next_output import ALL_CHANNELS, output_channels
 from osc.osc_message import OSCMessage
 
 # The lid scale and its split into openness + EyeWide live with the classic sender
@@ -86,6 +87,7 @@ class PyVRCFTSender:
         self.data.gaze_yaw_max_deg = float(config.gui_gaze_yaw_max_deg)
         self.data.gaze_pitch_up_deg = float(config.gui_gaze_pitch_up_deg)
         self.data.gaze_pitch_down_deg = float(config.gui_gaze_pitch_down_deg)
+        self.sync_output(config)
 
         self.client.start()
         logger.info(
@@ -118,9 +120,25 @@ class PyVRCFTSender:
     def _set_shape(self, name: str, value) -> None:
         self.data.shapes[name] = _finite(value, self.data.shapes[name])
 
+    def sync_output(self, config):
+        channels = output_channels(config)
+        selection = None if channels == ALL_CHANNELS else channels
+        if self.data.eye_channels == selection:
+            return
+        with self._lock:
+            self.data.eye_channels = selection
+            if "eyebrow" not in channels:
+                # NEXT stops queueing brow samples while disabled. Never resurrect the old brow on re-enable.
+                for name in tuple(self.data.shapes):
+                    if name.startswith("Brow"):
+                        del self.data.shapes[name]
+            if self.client is not None and self.client.send_eyes:
+                self.client.update_tracking(self.data)
+
     def output_osc_info(self, osc_message: OSCMessage, main_config, config):
         if self.client is None:
             return
+        self.sync_output(config)
         eye_id, eye_info = osc_message.data
         self.is_single_eye = VRChatOSCSender.get_is_single_eye(main_config.eye_display_id)
 
@@ -156,6 +174,10 @@ class PyVRCFTSender:
 
     def output_eyebrow_info(self, eye_id, brow_val: float, main_config):
         if self.client is None:
+            return
+        if hasattr(main_config, "settings"):
+            self.sync_output(main_config.settings)
+        if self.data.eye_channels is not None and "eyebrow" not in self.data.eye_channels:
             return
         is_single = VRChatOSCSender.get_is_single_eye(main_config.eye_display_id) or self._mirror_eye(eye_id)
         # The other modes drive v2/BrowExpression directly

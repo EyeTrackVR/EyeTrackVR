@@ -21,6 +21,7 @@ import cv2
 from osc.osc_message import OSCMessage
 from utils.misc_utils import PlaySound, SND_FILENAME, SND_ASYNC, resource_path
 from utils.img_utils import tk_photo_from_rgb
+from utils.tooltips import attach_tooltip
 from localization import tr
 from output_viz import OutputVisualizer
 import numpy as np
@@ -207,6 +208,7 @@ class CameraWidget:
         self._mode_shown = True
         # Shown only while there is a reading
         self._fps_label = ttk.Label(status_row, textvariable=self.fps_var, width=8, anchor="w")
+        self._fps_tip = attach_tooltip(self._fps_label, "")
         self._latency_label = ttk.Label(status_row, textvariable=self.latency_var, width=11, anchor="w")
         self._rates_shown = False
 
@@ -901,6 +903,9 @@ class CameraWidget:
         else:
             mode_readout = ""  # tracking: the FPS and latency say it all
             fps_readout = self._format_fps(self.ransac.output_fps)
+            profile = self._effective_camera().usb_profile or fps_readout
+            if self._fps_tip.text != profile:
+                self._fps_tip.update_text(profile)
             latency_readout = self._format_latency(self.ransac.output_latency_ms)
 
         if mode_readout != self._last_mode_readout:

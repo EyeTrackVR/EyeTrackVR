@@ -69,6 +69,8 @@ _HTTP_FALLBACK_EVERY = 6
 # A USB camera "won't open next to the other one" only after this many failed opens in a row over this long
 _USB_CONFLICT_FAILURES = 3
 _USB_CONFLICT_SECONDS = 10.0
+# (requested FPS, format). A YUY2-only device may reject MJPG outright.
+_USB_RETRY_PROFILES = ((None, "MJPG"), (60, "MJPG"), (30, "MJPG"), (30, None))
 # A camera with no frame for this long does not count as streaming
 _USB_STREAM_FRESH_S = 2.0
 # Cameras delivering USB frames right now, by id(camera)
@@ -166,7 +168,9 @@ class Camera:
         self._uvc_failures = 0
         self._uvc_failing_since = 0.0
         self._uvc_frame_size: tuple[int, int] | None = None
-        self._uvc_try_mjpg = False
+        self._uvc_try_profile = False
+        self._uvc_retry_profile = 0
+        self.usb_profile = ""
         # Steam Frame built-in eye camera: which eye this thread is subscribed to on the shared frame_eye_service
         self._frame_eye: str | None = None
         self._frame_eye_seq = 0
@@ -204,6 +208,7 @@ class Camera:
         return v
 
     def _release_cv2_camera(self) -> None:
+        self.usb_profile = ""
         with _uvc_streams_lock:
             _uvc_streams.pop(id(self), None)
         cam = self.cv2_camera
@@ -302,29 +307,21 @@ class Camera:
             # Profile negotiation is an optimization
             logger.warning("Could not request MJPG from the USB camera: %s", exc)
 
-    def _open_uvc_as_mjpg(self, cam, index: int) -> None:
-        # Open a Windows camera in compressed MJPG from the start, so it asks for less USB bandwidth
+    def _open_uvc_retry(self, cam, index: int) -> None:
         width, height = self._uvc_frame_size or self._sibling_frame_size() or (640, 480)
-        cam.open(
-            index,
-            cv2.CAP_DSHOW,
-            [
-                cv2.CAP_PROP_FRAME_WIDTH,
-                width,
-                cv2.CAP_PROP_FRAME_HEIGHT,
-                height,
-                cv2.CAP_PROP_FOURCC,
-                cv2.VideoWriter_fourcc(*"MJPG"),
-            ],
+        # Keep the resolution for existing crops. Request lower rates only after
+        # the default MJPG open fails. Some drivers revert to YUY2 on a later set().
+        fps, fmt = _USB_RETRY_PROFILES[self._uvc_retry_profile]
+        self._uvc_retry_profile = (self._uvc_retry_profile + 1) % len(_USB_RETRY_PROFILES)
+        params = [cv2.CAP_PROP_FRAME_WIDTH, width, cv2.CAP_PROP_FRAME_HEIGHT, height]
+        if fps:
+            params.extend([cv2.CAP_PROP_FPS, fps])
+        if fmt:
+            params.extend([cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fmt)])
+        logger.info(
+            "Retrying USB camera %s at %sx%s, format=%s, fps=%s", index, width, height, fmt or "auto", fps or "default"
         )
-        if cam.isOpened():
-            logger.info(
-                "Opened USB camera %s beside the other one: %sx%s, format=%s",
-                index,
-                int(cam.get(cv2.CAP_PROP_FRAME_WIDTH)),
-                int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-                self._fourcc_name(cam.get(cv2.CAP_PROP_FOURCC)),
-            )
+        cam.open(index, cv2.CAP_DSHOW, params)
 
     def _streaming_siblings(self) -> "list[Camera]":
         now = time.monotonic()
@@ -343,7 +340,8 @@ class Camera:
         self.usb_conflict = False
         self._uvc_attempt_started = None
         self._uvc_failures = 0
-        self._uvc_try_mjpg = False
+        self._uvc_try_profile = False
+        self._uvc_retry_profile = 0
 
     def _track_uvc_attempt(self) -> None:
         # Judge the USB open made in this loop, once its first read is done
@@ -353,6 +351,15 @@ class Camera:
         self._uvc_attempt_started = None
         now = time.monotonic()
         if self.camera_status != CameraState.DISCONNECTED:
+            if self.cv2_camera is not None and self._uvc_frame_size:
+                width, height = self._uvc_frame_size
+                try:
+                    fmt = self._fourcc_name(self.cv2_camera.get(cv2.CAP_PROP_FOURCC))
+                    fps = self.cv2_camera.get(cv2.CAP_PROP_FPS)
+                    self.usb_profile = f"USB  {width}×{height}  {fmt}" + (f"  {fps:.0f} Hz" if fps > 0 else "")
+                    logger.info("USB camera %s streaming: %s", self._uvc_open_source, self.usb_profile)
+                except (cv2.error, TypeError, ValueError):
+                    logger.debug("USB profile unavailable", exc_info=True)
             self._reset_usb_conflict()
             self._uvc_stream_since = now
             with _uvc_streams_lock:
@@ -378,8 +385,8 @@ class Camera:
                     self._uvc_failures,
                 )
             self.usb_conflict = present
-        # Every other attempt asks for MJPG; the rest stay normal opens
-        self._uvc_try_mjpg = self.usb_conflict and not self._uvc_try_mjpg
+        # Alternate the lower bandwidth profiles with ordinary opens.
+        self._uvc_try_profile = self.usb_conflict and not self._uvc_try_profile
 
     def _try_http_fallback(self, source) -> bool:
         # Count a failed HTTP attempt
@@ -642,7 +649,7 @@ class Camera:
                             and isinstance(open_source, str)
                             and open_source.startswith("/dev/")
                         )
-                        use_mjpg = is_uvc and self._uvc_try_mjpg and _backend == cv2.CAP_DSHOW
+                        retry_profile = is_uvc and self._uvc_try_profile and _backend == cv2.CAP_DSHOW
                         if is_uvc:
                             self._uvc_open_source = open_source
                             self._uvc_attempt_started = time.monotonic()
@@ -653,8 +660,8 @@ class Camera:
                                 self._http_awaiting_first = True
                                 # Bounded connect and read: OpenCV's default is 30 s, during
                                 opened = cam.open(open_source, cv2.CAP_FFMPEG, _NETWORK_CAPTURE_TIMEOUTS)
-                            if use_mjpg:
-                                self._open_uvc_as_mjpg(cam, open_source)
+                            if retry_profile:
+                                self._open_uvc_retry(cam, open_source)
                             # Not for a network open that timed out: that would wait again
                             elif not opened and time.monotonic() - open_started < 1.0:
                                 cam.open(open_source, _backend)
@@ -662,11 +669,13 @@ class Camera:
                             logger.warning("Failed to open capture source %s: %s", new_source, e)
                             self.camera_status = CameraState.DISCONNECTED
                             self._release_cv2_camera()
+                            if is_uvc:
+                                self._track_uvc_attempt()
                             if _is_network_source:
                                 self._bump_network_reconnect_backoff()
                             self.cancellation_event.wait(WAIT_TIME)
                             continue
-                        if is_uvc and cam.isOpened() and not use_mjpg:
+                        if is_uvc and cam.isOpened() and not retry_profile:
                             self._negotiate_uvc_profile(cam)
                         # A network open can return without raising yet still not be connected
                         if _is_network_source and not cam.isOpened() and self._try_http_fallback(new_source):

@@ -12,6 +12,7 @@ from utils.tooltips import attach_tooltip
 from localization import tr
 from next_eye_coupling import DEFAULT_SYNC, SYNC_MAX
 from next_eye_gaze import DOMINANT_EYES, GAZE_MODES
+from next_output import OUTPUT_PRESETS
 from next_model import (
     DEFAULT_MODEL_SIZE,
     HMD_TYPES,
@@ -44,6 +45,7 @@ class TrackingAlgorithmValidationModel(BaseValidationModel):
     gui_NEXT_brow_sync: SyncStrength
     gui_NEXT_gaze_mode: Literal[GAZE_MODES]
     gui_NEXT_dominant_eye: Literal[DOMINANT_EYES]
+    gui_NEXT_output_preset: Literal[OUTPUT_PRESETS]
     gui_NEXT_squint_y_hold: bool
     gui_model_variant: str
     gui_model_size: str
@@ -78,6 +80,7 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         self.gui_NEXT_brow_sync = f"-NEXTBROWSYNC{widget_id}-"
         self.gui_NEXT_gaze_mode = f"-NEXTGAZEMODE{widget_id}-"
         self.gui_NEXT_dominant_eye = f"-NEXTDOMINANTEYE{widget_id}-"
+        self.gui_NEXT_output_preset = f"-NEXTOUTPUTPRESET{widget_id}-"
         self.gui_NEXT_squint_y_hold = f"-NEXTSQUINTYHOLD{widget_id}-"
         self.gui_model_variant = f"-MODELVARIANT{widget_id}-"
         self.gui_model_size = f"-MODELSIZE{widget_id}-"
@@ -119,10 +122,10 @@ class TrackingAlgorithmModule(BaseSettingsModule):
             tip=tr("algo_tracking.max_tracking_speed_tip"),
         )
 
-        # Share label and control columns across the two NEXT-only rows
+        # Share label and control columns across the NEXT-only rows
         self._next_options = ttk.Frame(parent)
         self._next_options.grid(row=1, column=0, sticky="w", padx=8, pady=(0, 4))
-        self._build_gaze_mode(self._next_options)
+        self._build_output_options(self._next_options)
         self._build_model_selector(self._next_options)
         self.selected_algo.trace_add("write", self._update_next_only_visibility)
         self._update_next_only_visibility()
@@ -137,24 +140,30 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         else:
             self._next_options.grid_remove()
 
-    def _build_gaze_mode(self, frame):
-        for column, field, label, keys, default in (
-            (0, "gui_NEXT_gaze_mode", "next_gaze_mode", GAZE_MODES, "fused"),
-            (2, "gui_NEXT_dominant_eye", "next_dominant_eye", DOMINANT_EYES, "left"),
+    def _build_output_options(self, frame):
+        for row, column, span, field, label, keys, default in (
+            (0, 0, 1, "gui_NEXT_gaze_mode", "next_gaze_mode", GAZE_MODES, "fused"),
+            (0, 2, 1, "gui_NEXT_dominant_eye", "next_dominant_eye", DOMINANT_EYES, "left"),
+            (2, 0, 3, "gui_NEXT_output_preset", "next_output", OUTPUT_PRESETS, "all"),
         ):
             stored = str(getattr(self.config, field, default) or default).lower()
             var = tk.StringVar(value=stored if stored in keys else default)
             self.tk_vars[getattr(self, field)] = var
             lbl = ttk.Label(frame, text=tr(f"algo_tracking.{label}"))
-            lbl.grid(row=0, column=column, sticky="w", padx=(0 if column == 0 else 24, 10), pady=(0, 8))
+            pady = (0, 8) if row == 0 else (8, 0)
+            lbl.grid(row=row, column=column, sticky="w", padx=(0 if column == 0 else 24, 10), pady=pady)
             attach_tooltip(lbl, tr(f"algo_tracking.{label}_tip"))
             # The combobox shows labels; var keeps the stored key
             labels = {key: tr(f"algo_tracking.{label}_{key}") for key in keys}
             label_var = tk.StringVar(value=labels[var.get()])
             combo = ttk.Combobox(
-                frame, textvariable=label_var, values=list(labels.values()), state="readonly", width=12
+                frame,
+                textvariable=label_var,
+                values=list(labels.values()),
+                state="readonly",
+                width=12 if span == 1 else 48,
             )
-            combo.grid(row=0, column=column + 1, sticky="w", pady=(0, 8))
+            combo.grid(row=row, column=column + 1, columnspan=span, sticky="w" if span == 1 else "ew", pady=pady)
             attach_tooltip(combo, tr(f"algo_tracking.{label}_tip"))
             by_label = {text: key for key, text in labels.items()}
             combo.bind("<<ComboboxSelected>>", lambda _e, v=var, lv=label_var, m=by_label: v.set(m[lv.get()]))

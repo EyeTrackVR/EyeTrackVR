@@ -346,6 +346,38 @@ def test_a_blink_or_a_closed_capture_that_was_not_closed_does_not_bend_the_fit()
     assert nr.closed_end(0.3, 0.8) == pytest.approx(0.3 + nr.CLOSED_MARGIN)
 
 
+def test_nearly_closed_resting_capture_cannot_turn_squints_into_blinks():
+    capture = _expression_capture(np.random.default_rng(13))
+    for fr in capture[nr.STEP_NEUTRAL]:
+        fr.vec[1] = 0.03
+    state = nr.fit_expression_refinement(capture)
+    assert set(state.eyes) == {"r"}
+    for fr in capture[nr.STEP_NEUTRAL]:
+        fr.vec[4] = 0.03
+    assert nr.fit_expression_refinement(capture) is None
+
+
+def test_bad_stored_resting_pose_is_ignored_only_for_the_affected_eye():
+    state = nr.fit_expression_refinement(_expression_capture(np.random.default_rng(13)), "m.onnx")
+    stored = state.to_dict()
+    stored["eyes"]["l"]["surface"].update(o=[0.03, 0, 0, 0, 0, 0], closed=0.0)
+    live = nr.NextRefinement("m.onnx")
+    live.sync(SimpleNamespace(next_refine_expression=stored))
+    assert not live.expression_active(0) and live.expression_active(1)
+    for lid in np.linspace(0.0, 0.75, 16):
+        raw = np.r_[0.4, lid, 0.0, 0.4, 0.5, 0.0, np.zeros(6)].astype(np.float32)
+        out, _ = live.process(raw, 1.0, None, {}, None)
+        assert out[1] == pytest.approx(lid)
+        assert out[4] != pytest.approx(raw[4])
+
+
+def test_downward_gaze_keeps_room_to_squint_near_the_closed_end():
+    surface = nr.LidSurface(np.r_[0.6, 0, 0, 0.55, 0, 0], closed=0.04)
+    assert surface.usable()
+    assert surface.apply(0.6, (0, 0)) == pytest.approx(nr.LID_NEUTRAL)
+    assert surface.apply(0.04 + nr.LID_MIN_SPAN / 2, (0, -1)) == pytest.approx(nr.LID_NEUTRAL / 2)
+
+
 def test_the_expression_refinement_needs_no_features_and_an_old_one_is_ignored():
     live = nr.NextRefinement("m.onnx", None)
     live.expression = nr.ExpressionRefinement(
@@ -1004,6 +1036,37 @@ def test_the_capture_run_speaks_every_prompt_once_and_keeps_one_beat(monkeypatch
     assert codes[-1] == next_refine_overlay.CMD_END_PASS
 
 
+@pytest.mark.parametrize("applied", [True, False])
+def test_xrizer_refinement_result_uses_the_capture_session(monkeypatch, tmp_path, applied):
+    from calibration_state import var
+    from tests import interactive_overlay
+    from utils import overlay_launch
+
+    run = interactive_overlay.install(monkeypatch, tmp_path, "xrizer")
+    commands = run()
+    refinement = Mock()
+    monkeypatch.setattr(next_refine_overlay, "active_refinement", lambda: refinement)
+    monkeypatch.setattr(next_refine_overlay, "fit_and_store", lambda *_: object() if applied else None)
+    monkeypatch.setattr(overlay_launch, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(overlay_launch, "RESULT_HOLD_S", 0.05)
+    monkeypatch.setattr(overlay_launch, "PlaySound", Mock())
+    monkeypatch.setattr(overlay_launch, "show_toast", lambda *a, **kw: pytest.fail("second OpenVR session"))
+
+    def capture(overlay, controller):
+        overlay.wait_for(overlay_launch.SIG_READY)
+        overlay.send(overlay_launch.CMD_START_PASS)
+        overlay.wait_for(overlay_launch.SIG_PASS_RUNNING)
+        overlay.send(overlay_launch.CMD_END_PASS)
+        overlay.wait_for(overlay_launch.SIG_PASS_ENDED)
+
+    monkeypatch.setattr(next_refine_overlay, "run_capture", capture)
+    next_refine_overlay.next_expression_refine_overlay(SimpleNamespace(), Mock()).wait(timeout=5)
+    expected = "Refinement Applied!" if applied else "Refinement not applied"
+    assert commands.read_text().splitlines() == ["110", "119", f"50 {expected}", "200"]
+    assert run.launched == [("interactive",)]
+    assert not var.overlay_active and not refinement.suspend_expression
+
+
 def test_a_prompt_that_could_not_be_spoken_stays_up_for_as_long_as_it_takes_to_read():
     overlay = _ScriptedOverlay()
     unspoken = SimpleNamespace(is_set=lambda: True)
@@ -1045,9 +1108,7 @@ def test_linear_tap_ridge_handles_out_of_unit_gaze_and_round_trips_v4():
         dot_frames[idx] = frames
         targets[idx] = np.array([tx, ty], dtype=np.float64)
 
-    state, reports = nr.fit_gaze_refinement(
-        dot_frames, targets, ("fused",), "m_lin.onnx", 8, (C, H, W), linear=True
-    )
+    state, reports = nr.fit_gaze_refinement(dot_frames, targets, ("fused",), "m_lin.onnx", 8, (C, H, W), linear=True)
     assert state is not None and state.linear is True
     assert reports["fused"].kind == "tap_l1" and "fused" in state.tap_slots and "fused" not in state.slots
     payload = state.to_payload()
@@ -1068,9 +1129,7 @@ def test_linear_tap_ridge_handles_out_of_unit_gaze_and_round_trips_v4():
 def test_invert_mapping_with_linear_limit_solves_beyond_unit_range():
     p_clipped = nr.invert_mapping(lambda x, y: (0.5 * x, 0.5 * y), (0.65, -0.6), (1.0, -1.0))
     assert p_clipped is None
-    p_linear = nr.invert_mapping(
-        lambda x, y: (0.5 * x, 0.5 * y), (0.65, -0.6), (1.0, -1.0), limit=nr.LINEAR_GAZE_LIMIT
-    )
+    p_linear = nr.invert_mapping(lambda x, y: (0.5 * x, 0.5 * y), (0.65, -0.6), (1.0, -1.0), limit=nr.LINEAR_GAZE_LIMIT)
     assert p_linear is not None
     np.testing.assert_allclose(p_linear, [1.3, -1.2], atol=1e-4)
 

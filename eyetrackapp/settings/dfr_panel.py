@@ -170,8 +170,9 @@ class DfrPanel:
 
         def work():
             error = tool_dir = None
+            warnings = []
             try:
-                tool_dir = dfr_setup.run(self.controller, progress)
+                tool_dir = dfr_setup.run(self.controller, progress, quad_warning=warnings.append)
             except dfr_setup.SetupError as e:
                 error = e.reason
             except Exception:
@@ -188,10 +189,13 @@ class DfrPanel:
                     self._turn_on_gaze()
                     if not quad_views.installed():
                         # PimaxMagic4All is ready either way; only OpenXR games miss out
-                        ui_dialog.show_warning(self.frame, tr("dfr.section"), tr("dfr.setup_quad_views_failed"))
+                        message = tr("dfr.setup_quad_views_failed")
+                        if warnings:
+                            message += "\n" + _setup_message(warnings[0])
+                        ui_dialog.show_warning(self.frame, tr("dfr.section"), message)
                 else:
                     self.controller.recheck_setup()
-                    ui_dialog.show_warning(self.frame, tr("dfr.section"), tr(f"dfr.setup_{error}"))
+                    ui_dialog.show_warning(self.frame, tr("dfr.section"), _setup_message(error))
                 self._refresh()
 
             try:
@@ -297,6 +301,10 @@ class DfrPanel:
 
 
 _UNSET = object()
+
+
+def _setup_message(error):
+    return tr(f"dfr.setup_{error}")
 
 
 def _bold_font(widget):

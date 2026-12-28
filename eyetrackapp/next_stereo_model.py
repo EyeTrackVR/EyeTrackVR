@@ -131,7 +131,9 @@ class NEXT_Stereo_cls:
         self.tap_shape = tap_shape(ort_session)
         self._output_names = [o.name for o in ort_session.get_outputs()]
         self.gaze_space = meta.get("gaze_space", "norm")
-        self.gaze_act = meta.get("gaze_act") or ("linear" if self.gaze_space == "norm" and self.supports_single_eye else "tanh")
+        self.gaze_act = meta.get("gaze_act") or (
+            "linear" if self.gaze_space == "norm" and self.supports_single_eye else "tanh"
+        )
         self.gaze_y_sign = SHARED_GAZE_Y_SIGN
 
         black = np.zeros((3, self.input_size, self.input_size), dtype=np.float32)
@@ -374,6 +376,7 @@ class StereoNextCoordinator:
         self._state_lock = threading.Lock()
         self._submitted = threading.Condition(self._state_lock)
         self._infer_lock = threading.Lock()
+        self.inference_count = 0
         self.paired = False
         keep = max(2, (self.runner.temporal_frames - 1) * self.runner.frame_stride + 2)
         self._hist = {
@@ -430,6 +433,7 @@ class StereoNextCoordinator:
             valid, skew, mode = self._policy(snapshot, time.perf_counter())
             x = self._build_input(snapshot, valid)
             raw = self.runner.forward(x)
+            self.inference_count += 1
             out = self.runner.postprocess(raw, valid, base_cutoff, base_beta)
             raw_gaze = getattr(self.runner, "last_raw_gaze", None)
             dfr_gaze = getattr(self.runner, "last_dfr_gaze", None)

@@ -285,7 +285,8 @@ class ReportWindow:
         description_scroll = ttk.Scrollbar(description_panel, orient="vertical", command=self.description.yview)
         description_scroll.grid(row=0, column=1, sticky="ns")
         self.description.configure(yscrollcommand=description_scroll.set)
-        self.description.insert("1.0", tr(DESCRIPTION_TEMPLATE))
+        self._description_template = tr(DESCRIPTION_TEMPLATE)
+        self.description.insert("1.0", self._description_template)
         self.description.bind("<<Modified>>", self._description_changed)
 
         # What to include
@@ -446,7 +447,7 @@ class ReportWindow:
         self.send_button.grid()
         self.description.configure(state="normal")
         self.description.delete("1.0", "end")
-        self.description.insert("1.0", tr(DESCRIPTION_TEMPLATE))
+        self.description.insert("1.0", self._description_template)
         self.progress.configure(value=0)
         self.sent_id.set("")
         self.status.set("")
@@ -465,17 +466,26 @@ class ReportWindow:
     def description_text(self):
         return self.description.get("1.0", "end-1c").strip()
 
+    def _has_description(self, text):
+        # Ignore prompts, blank lines and list markers, even after a language change.
+        for prompt in self._description_template.splitlines():
+            if prompt.strip():
+                text = text.replace(prompt.strip(), "")
+        return bool(re.search(r"\w", text, re.UNICODE))
+
     def update_buttons(self):
         text = self.description_text()
+        described = self._has_description(text)
         ready = (
             not self.busy
             and self.config is not None
             and self.config["enabled"]
             and self.consented()
-            and 0 < len(text) <= MAX_DESCRIPTION
+            and described
+            and len(text) <= MAX_DESCRIPTION
         )
         self.send_button.configure(state="normal" if ready else "disabled")
-        if not text:
+        if not described:
             hint = tr("bug_report.hint_describe")
         elif not self.consented():
             hint = tr("bug_report.hint_tick_both")
@@ -541,6 +551,8 @@ class ReportWindow:
             return
         # Snapshot every Tk value on the Tk thread
         description = self.description_text()
+        if not self._has_description(description) or len(description) > MAX_DESCRIPTION:
+            return
         if self.include_details.get() and self.details is not None:
             try:
                 description += "\n\n--- App details ---\n" + self.details()

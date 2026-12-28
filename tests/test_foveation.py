@@ -79,8 +79,11 @@ def test_sends_to_localhost_9020_alongside_vrchat(main_config_v2_params, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["gui_pyvrcft", "gui_vrc_native", "gui_osc_vrcft_v2"])
-def test_runs_with_every_output_mode(main_config, mode):
+@pytest.mark.parametrize("preset", ["all", "eyebrow"])
+def test_runs_with_every_output_mode(main_config, mode, preset):
     s = main_config.settings
+    s.gui_NEXT = True
+    s.gui_NEXT_output_preset = preset
     s.gui_pyvrcft = s.gui_vrc_native = s.gui_osc_vrcft_v1 = s.gui_osc_vrcft_v2 = False
     setattr(s, mode, True)
     s.gui_foveation_gaze = True

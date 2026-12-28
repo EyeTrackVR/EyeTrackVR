@@ -105,11 +105,15 @@ class OverlayStopped(Exception):
 # Overlay processes still running, so shutdown can end them: the app exits with os._exit
 _live: set = set()
 _live_lock = threading.Lock()
+_shutting_down = False
 
 
 def stop_live_overlays(timeout: float = 1.0) -> None:
-    # Terminate every running overlay, kill what is left after timeout in total
+    # App shutdown. A worker finishing a fit must not start another overlay
+    # after we have taken this snapshot (the app exits with os._exit).
+    global _shutting_down
     with _live_lock:
+        _shutting_down = True
         processes = list(_live)
     for process in processes:
         try:
@@ -163,17 +167,20 @@ class OverlaySession:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.sock.settimeout(self.POLL_S)
             self.sock.bind(("127.0.0.1", OVERLAY_SIGNAL_PORT))
-            self._log = _open_overlay_log()
-            self._started_wall = time.time()
-            self.process = subprocess.Popen(
-                command,
-                cwd=os.path.dirname(command[0]),
-                stdout=self._log if self._log is not None else subprocess.DEVNULL,
-                stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
             with _live_lock:
+                if _shutting_down:
+                    raise OverlayExited("app shutdown in progress")
+                self._log = _open_overlay_log()
+                self._started_wall = time.time()
+                self.process = subprocess.Popen(
+                    command,
+                    cwd=os.path.dirname(command[0]),
+                    stdout=self._log if self._log is not None else subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
                 _live.add(self.process)
+            logger.info("Overlay started (pid %d): %s", self.process.pid, " ".join(command[1:]))
             self._deadline = time.monotonic() + self.timeout
             return self
         except BaseException:
@@ -250,6 +257,15 @@ class OverlaySession:
         # The calibration completed; let the overlay close on its own
         self._finished = True
 
+    def quit_interactive(self) -> None:
+        # A runtime lost after the last dot should not invalidate a completed capture.
+        if self.signalled and self.process.poll() is None:
+            try:
+                self.send(CMD_QUIT)
+                self.finish()
+            except OSError as e:
+                logger.warning("Could not close the interactive overlay gracefully (%s).", e)
+
     def close(self) -> None:
         try:
             if self.process is not None and self.process.poll() is None:
@@ -257,8 +273,10 @@ class OverlaySession:
                     try:
                         self.process.wait(timeout=self.FINISH_GRACE_S)
                     except subprocess.TimeoutExpired:
-                        pass
+                        logger.warning("Overlay pid %d did not exit after finishing; terminating it.", self.process.pid)
                 _stop(self.process, self.TERMINATE_GRACE_S)
+            if self.process is not None:
+                logger.info("Overlay pid %d exited with code %s.", self.process.pid, self.process.returncode)
         finally:
             with _live_lock:
                 _live.discard(self.process)
@@ -302,15 +320,38 @@ def overlay_supports(mode: str) -> bool:
 
 
 TOAST_TIMEOUT_S = 8.0
+RESULT_HOLD_S = 2.6  # match the toast mode's display time
+
+
+def can_launch_toast(overlay_log: str = "") -> bool:
+    # The separate, transparent toast forces OpenVR. On Linux this can open
+    # xrizer instead of SteamVR and disturb a running Monado session. Check
+    # for SteamVR without connecting to a second runtime.
+    if not sys.platform.startswith("linux"):
+        return True
+    log = overlay_log.lower()
+    if any(marker in log for marker in ("openxr backend ready", "xrizer", "monado")):
+        return False
+    try:
+        from ovr.openvr_service import _linux_process_running
+
+        return _linux_process_running("vrserver")
+    except Exception:
+        logger.debug("Could not confirm a running SteamVR server; skipping the OpenVR toast.", exc_info=True)
+        return False
 
 
 def show_toast(text: str, success: bool = True, keep_going=lambda: True, on_shown=None) -> bool:
     # Show text for a few seconds as a small card over the running game and wait until it has gone
-    if not text or not overlay_supports("toast"):
+    if not text or _shutting_down or not keep_going() or not can_launch_toast() or not overlay_supports("toast"):
+        return False
+    if _shutting_down or not keep_going():  # the binary capability check may take a while
         return False
     try:
         with OverlaySession("toast", "--backend=openvr", timeout=TOAST_TIMEOUT_S) as overlay:
             overlay.wait_for(SIG_READY, keep_going)
+            if _shutting_down or not keep_going():
+                return False
             overlay.send_text(CMD_TEXT if success else CMD_TEXT_PLAIN, headset_text([text]))
             if on_shown is not None:
                 on_shown()
@@ -319,21 +360,44 @@ def show_toast(text: str, success: bool = True, keep_going=lambda: True, on_show
     except OverlayStopped:
         return False
     except (OSError, struct.error) as e:
-        logger.debug("Overlay notice not shown: %s", e)
+        logger.warning("OpenVR toast not shown (%s). See calibration-overlay.log.", e)
         return False
 
 
-def announce(text: str, success: bool = True, keep_going=lambda: True) -> None:
+def announce(text: str, success: bool = True, keep_going=lambda: True, overlay: OverlaySession | None = None) -> bool:
     # Tell the user in the headset how work that finished in the background ended, without taking them out of the game
-    played = []
+    played = False
 
     def chime():
-        if success and not played:
-            played.append(True)
-            PlaySound(resource_path("assets/audio/applied.wav"), SND_FILENAME | SND_ASYNC)
+        nonlocal played
+        if success and not played and not _shutting_down and keep_going():
+            played = True
+            try:
+                PlaySound(resource_path("assets/audio/applied.wav"), SND_FILENAME | SND_ASYNC)
+            except (OSError, RuntimeError) as e:
+                logger.warning("Could not play the applied sound (%s).", e)
 
-    show_toast(text, success, keep_going, on_shown=chime)
+    if _shutting_down or not keep_going():
+        return False
+    if overlay is None:
+        shown = show_toast(text, success, keep_going, on_shown=chime)
+    else:
+        # Interactive accepts CMD_TEXT between passes, including after CMD_END_PASS.
+        # Never retry a lost session by launching another runtime.
+        try:
+            if overlay.process.poll() is not None:
+                raise OverlayExited(f"overlay exited with code {overlay.process.returncode}")
+            overlay.send_text(CMD_TEXT, headset_text([text]))
+            chime()
+            overlay.pause(RESULT_HOLD_S, keep_going)
+            return True
+        except OverlayStopped:
+            return False
+        except (OSError, struct.error) as e:
+            logger.warning("Could not display the result in the calibration overlay (%s).", e)
+            shown = False
     chime()
+    return shown
 
 
 def _stop(process: subprocess.Popen, grace: float) -> None:
