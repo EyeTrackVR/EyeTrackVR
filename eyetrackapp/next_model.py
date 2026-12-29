@@ -131,7 +131,7 @@ class PupilFilter:
 HMD_TYPES = ("ETVR", "BSB", "PSVR")
 HMD_ALIASES = {"TOBII": "PSVR", "PSVR/TOBII": "PSVR"}
 DEFAULT_MODEL_VARIANT = "ETVR"
-MODEL_DATES = {"ETVR": "122826", "BSB": "122826", "PSVR": "122826"}
+MODEL_DATES = {"ETVR": "122926", "BSB": "122926", "PSVR": "122926"}
 # Eye rotation (yaw, up, down degrees) the models were trained to call +-1. Not the output limits in config.py
 MODEL_GAZE_RANGE_DEG = {"ETVR": (36.0, 20.0, 40.0), "BSB": (30.5, 20.0, 40.0), "PSVR": (35.6, 20.0, 40.0)}
 MODEL_SIZES = ("LITE", "NORMAL", "LARGE", "XL")
