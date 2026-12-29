@@ -125,7 +125,11 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         # Share label and control columns across the NEXT-only rows
         self._next_options = ttk.Frame(parent)
         self._next_options.grid(row=1, column=0, sticky="w", padx=8, pady=(0, 4))
-        self._build_output_options(self._next_options)
+        self._build_dropdowns(
+            self._next_options,
+            (0, 0, 12, "gui_NEXT_gaze_mode", "next_gaze_mode", GAZE_MODES, "fused"),
+            (0, 2, 12, "gui_NEXT_dominant_eye", "next_dominant_eye", DOMINANT_EYES, "left"),
+        )
         self._build_model_selector(self._next_options)
         self.selected_algo.trace_add("write", self._update_next_only_visibility)
         self._update_next_only_visibility()
@@ -140,18 +144,13 @@ class TrackingAlgorithmModule(BaseSettingsModule):
         else:
             self._next_options.grid_remove()
 
-    def _build_output_options(self, frame):
-        for row, column, span, field, label, keys, default in (
-            (0, 0, 1, "gui_NEXT_gaze_mode", "next_gaze_mode", GAZE_MODES, "fused"),
-            (0, 2, 1, "gui_NEXT_dominant_eye", "next_dominant_eye", DOMINANT_EYES, "left"),
-            (2, 0, 3, "gui_NEXT_output_preset", "next_output", OUTPUT_PRESETS, "all"),
-        ):
+    def _build_dropdowns(self, frame, *entries):
+        for row, column, width, field, label, keys, default in entries:
             stored = str(getattr(self.config, field, default) or default).lower()
             var = tk.StringVar(value=stored if stored in keys else default)
             self.tk_vars[getattr(self, field)] = var
             lbl = ttk.Label(frame, text=tr(f"algo_tracking.{label}"))
-            pady = (0, 8) if row == 0 else (8, 0)
-            lbl.grid(row=row, column=column, sticky="w", padx=(0 if column == 0 else 24, 10), pady=pady)
+            lbl.grid(row=row, column=column, sticky="w", padx=(0 if column == 0 else 24, 10), pady=(0, 8))
             attach_tooltip(lbl, tr(f"algo_tracking.{label}_tip"))
             # The combobox shows labels; var keeps the stored key
             labels = {key: tr(f"algo_tracking.{label}_{key}") for key in keys}
@@ -161,9 +160,9 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 textvariable=label_var,
                 values=list(labels.values()),
                 state="readonly",
-                width=12 if span == 1 else 48,
+                width=width,
             )
-            combo.grid(row=row, column=column + 1, columnspan=span, sticky="w" if span == 1 else "ew", pady=pady)
+            combo.grid(row=row, column=column + 1, sticky="w", pady=(0, 8))
             attach_tooltip(combo, tr(f"algo_tracking.{label}_tip"))
             by_label = {text: key for key, text in labels.items()}
             combo.bind("<<ComboboxSelected>>", lambda _e, v=var, lv=label_var, m=by_label: v.set(m[lv.get()]))
@@ -332,9 +331,17 @@ class TrackingAlgorithmModule(BaseSettingsModule):
                 zero_text=tr("algo_tracking.next_sync_off"),
             )
 
+        # Which NEXT channels reach the avatar
+        output_frame = ttk.Frame(parent)
+        output_frame.grid(row=2, column=0, sticky="w", padx=8, pady=(8, 0))
+        self._build_dropdowns(
+            output_frame,
+            (0, 0, 48, "gui_NEXT_output_preset", "next_output", OUTPUT_PRESETS, "all"),
+        )
+
         # NEXT options few people need, on one line
         next_row = ttk.Frame(parent)
-        next_row.grid(row=2, column=0, sticky="w", pady=(8, 2))
+        next_row.grid(row=3, column=0, sticky="w", pady=(8, 2))
         # On by default: opt out of having NEXT Smart Calib anchor this user's neutral eyelid / eyebrow readings
         lids_brows_var = tk.BooleanVar(value=bool(getattr(self.config, "gui_NEXT_calib_lids_brows", True)))
         self.tk_vars[self.gui_NEXT_calib_lids_brows] = lids_brows_var

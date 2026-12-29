@@ -181,9 +181,11 @@ def test_next_output_dropdown_saves_keys_and_tracks_reset(tk_root):  # noqa: F81
     assert settings.gui_NEXT_output_preset == "all"
     module = TrackingAlgorithmModule(config=settings, widget_id=0)
     module.build(ttk.Frame(tk_root))
-    module.build_advanced(ttk.Frame(tk_root))
+    advanced = ttk.Frame(tk_root)
+    module.build_advanced(advanced)
     module.build_advanced_footer(ttk.Frame(tk_root))
-    (combo,) = module._next_options.grid_slaves(row=2, column=1)
+    (output,) = advanced.grid_slaves(row=2, column=0)
+    (combo,) = output.grid_slaves(row=0, column=1)
     assert combo.instate(["readonly"]) and combo.current() == 0
     assert len(combo["values"]) == len(OUTPUT_PRESETS) == 6
     for index, key in enumerate(OUTPUT_PRESETS[1:], 1):
