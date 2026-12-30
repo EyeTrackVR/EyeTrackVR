@@ -131,21 +131,28 @@ class QuestPass(NamedTuple):
     valid: dict  # {EyeId: the eye had a fresh camera frame in this pass}
     ts: float  # perf_counter of the camera frames, as near as the PC can tell
     model: str  # file name of the model the Quest ran
+    squint: np.ndarray | None = None  # float32[2] raw squint head (left, right), None without one
 
 
 def parse_pass(data: bytes) -> QuestPass | None:
-    # A PASS_ADDRESS datagram: int seq, int valid, int frame age in ms, string model, 12 floats model output
+    # A PASS_ADDRESS datagram: int seq, int valid, int frame age in ms, string model, 12 floats model output,
+    # 2 pupil floats, and optionally 2 independent squint floats
     try:
         message = OscMessage(data)
     except Exception:  # python-osc raises its own ParseError types
         return None
     params = message.params
-    if message.address != PASS_ADDRESS or len(params) != 4 + PASS_OUTPUTS + 2:
+    if message.address != PASS_ADDRESS or len(params) not in (4 + PASS_OUTPUTS + 2, 4 + PASS_OUTPUTS + 4):
         return None
     try:
         seq, valid, age_ms, model = int(params[0]), int(params[1]), int(params[2]), str(params[3])
         raw = np.array([float(v) for v in params[4 : 4 + PASS_OUTPUTS]], dtype=np.float32)
-        pupil = np.array([float(v) for v in params[4 + PASS_OUTPUTS :]], dtype=np.float32)
+        pupil = np.array([float(v) for v in params[4 + PASS_OUTPUTS : 4 + PASS_OUTPUTS + 2]], dtype=np.float32)
+        squint = (
+            np.array([float(v) for v in params[4 + PASS_OUTPUTS + 2 : 4 + PASS_OUTPUTS + 4]], dtype=np.float32)
+            if len(params) >= 4 + PASS_OUTPUTS + 4
+            else None
+        )
     except (TypeError, ValueError):
         return None
     if not np.all(np.isfinite(raw)):
@@ -157,6 +164,7 @@ def parse_pass(data: bytes) -> QuestPass | None:
         {eye: bool(valid & (1 << bit)) for bit, eye in enumerate(_SIDES.values())},
         time.perf_counter() - max(0, min(age_ms, 1000)) / 1000.0,
         model[:80],
+        squint if (squint is not None and np.all(np.isfinite(squint))) else None,
     )
 
 

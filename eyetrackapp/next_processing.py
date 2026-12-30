@@ -94,6 +94,13 @@ def _served_pupil(served, eye_id) -> float | None:
     return pupil[0 if eye_id == EyeId.LEFT else 1]
 
 
+def _served_squint(served, eye_id) -> float | None:
+    squint = getattr(served, "squint", None)
+    if squint is None:
+        return None
+    return squint[0 if eye_id == EyeId.LEFT else 1]
+
+
 class NextProcessingMixin:
     _next_squint_hold: SquintYHold | None = None
     _next_gaze_space: str = "norm"
@@ -102,6 +109,7 @@ class NextProcessingMixin:
     _next_model: str | None = None
     _next_model_path = None
     next_pupil: float | None = None
+    next_squint: float = float("nan")
     _next_refinement = None
     _next_recenter_gaze: tuple[float, float] | None = None
     _next_recenter_fit: tuple | None = None
@@ -221,6 +229,9 @@ class NextProcessingMixin:
                     if served.dfr_eye_gaze is not None:
                         dfr_gaze = select_eye_gaze(served.dfr_eye_gaze, self.eye_id, mode, dominant)
                     extra["recenter_gaze"] = select_eye_gaze(eye_gaze, dominant, GAZE_MODE_DOMINANT, dominant)
+                sq = _served_squint(served, self.eye_id)
+                if sq is not None:
+                    extra["squint"] = sq
                 return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), dict(
                     raw_gaze=raw_gaze,
                     dfr_gaze=dfr_gaze,
@@ -236,10 +247,14 @@ class NextProcessingMixin:
         self._next_gaze_space = gaze_space if isinstance(gaze_space, str) else "norm"
         self._next_bind_smartcal(getattr(self.next_runner, "model_path", None))
         gaze_x, gaze_y, eyebrow, eyelid, squeeze = self.next_runner.run(next_frame, base_cutoff, base_beta)
-        return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), dict(
+        mono_extra = dict(
             raw_gaze=self.next_runner.raw_gaze,
             pupil=getattr(self.next_runner, "pupil", None),
         )
+        mono_sq = getattr(self.next_runner, "squint", None)
+        if isinstance(mono_sq, (int, float, np.floating)):
+            mono_extra["squint"] = float(mono_sq)
+        return (gaze_x, gaze_y, eyebrow, eyelid, squeeze), mono_extra
 
     def _next_coordinator(self, variant, use_gpu):
         source = getattr(self.config, "capture_source", None)
@@ -418,6 +433,7 @@ class NextProcessingMixin:
         recenter_gaze=None,
         dfr_gaze=None,
         pupil=None,
+        squint=None,
     ):
         model_gaze_x, model_gaze_y = gaze_x, gaze_y
 
@@ -492,6 +508,7 @@ class NextProcessingMixin:
         self.squeeze = squeeze
         self.next_eyebrow = eyebrow
         self.next_pupil = None if pupil is None else float(pupil)
+        self.next_squint = float("nan") if squint is None else float(squint)
         if "eyebrow" in output_channels(self.settings):
             self._enqueue_osc_message(
                 OSCMessage(

@@ -12,6 +12,7 @@ class EyeInfoMock:
     eyebrow: float = 0.0
     dfr_x: float | None = None
     dfr_y: float | None = None
+    squint: float = float("nan")
 
 
 class SimpleUDPClientMock:

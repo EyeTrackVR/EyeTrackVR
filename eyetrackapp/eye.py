@@ -41,3 +41,5 @@ class EyeInfo:
     # Calibrated gaze with no smoothing, for foveated rendering. x / y above stay the filtered gaze VRChat gets
     dfr_x: float | None = None
     dfr_y: float | None = None
+    # Independent lower-eyelid squint (open squinting + tight squeezes); NaN for models without a squint head
+    squint: float = float("nan")

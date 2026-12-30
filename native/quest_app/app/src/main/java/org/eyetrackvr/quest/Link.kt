@@ -137,9 +137,10 @@ class PcLink(
     }
 }
 
-// quest_link.parse_pass: sequence number, valid eyes, age of the camera pictures in ms, the model's file name, its 12 outputs and the two pupil values
+// quest_link.parse_pass: sequence number, valid eyes, age of the camera pictures in ms, the model's file name, its 12 outputs, 2 pupil values, and optionally 2 squint values
 fun passMessage(pass: NextPass, nowNs: Long): ByteArray {
-    val args = ArrayList<Any>(4 + NEXT_OUTPUTS + 2)
+    val hasSquint = !pass.squint[0].isNaN() && !pass.squint[1].isNaN()
+    val args = ArrayList<Any>(4 + NEXT_OUTPUTS + if (hasSquint) 4 else 2)
     args += pass.seq
     args += (if (pass.valid[LEFT]) 1 else 0) or (if (pass.valid[RIGHT]) 2 else 0)
     args += ((nowNs - pass.frameNs) / 1_000_000L).coerceIn(0L, 1000L).toInt()
@@ -147,6 +148,10 @@ fun passMessage(pass: NextPass, nowNs: Long): ByteArray {
     for (v in pass.raw) args += v
     args += pass.pupil[0]
     args += pass.pupil[1]
+    if (hasSquint) {
+        args += pass.squint[0]
+        args += pass.squint[1]
+    }
     return Osc.message(PASS_ADDRESS, *args.toTypedArray())
 }
 
@@ -179,6 +184,13 @@ class VrchatSender {
         send("/avatar/parameters/v2/EyeRightY", r.y)
         send("/avatar/parameters/v2/EyeLidLeft", l.lid)
         send("/avatar/parameters/v2/EyeLidRight", r.lid)
+        val lSquint = if (l.squint.isFinite()) maxOf(l.squint, l.squeeze) else l.squeeze
+        val rSquint = if (r.squint.isFinite()) maxOf(r.squint, r.squeeze) else r.squeeze
+        send("/avatar/parameters/v2/EyeSquintLeft", lSquint)
+        send("/avatar/parameters/v2/EyeSquintRight", rSquint)
+        send("/avatar/parameters/v2/EyeSquint", (lSquint + rSquint) / 2f)
+        send("/avatar/parameters/v2/CheekSquintLeft", l.squeeze)
+        send("/avatar/parameters/v2/CheekSquintRight", r.squeeze)
     }
 
     fun close() = socket.close()

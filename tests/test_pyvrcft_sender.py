@@ -325,3 +325,26 @@ def test_pupil_dilation_becomes_a_diameter_in_mm(sender):
     for eye in (EyeId.LEFT, EyeId.RIGHT):
         sender.output_osc_info(_eye(eye, 0.75, pupil_dilation=1.0), BOTH, NOT_INVERTED)
     assert compute_outputs(sender.data)[0]["v2/PupilDilation"] == pytest.approx(1.0)
+
+
+def test_independent_squint_drives_eye_squint_and_v1_squeeze_without_cheek_squint(sender):
+    # Open squint: eye_squint=0.72 while cheek squeeze=0.0 -> drives EyeSquint* & V1 *EyeSqueeze, keeps CheekSquint* at 0
+    sender.output_osc_info(_eye(EyeId.LEFT, 0.48, squeeze=0.0, squint=0.72), BOTH, NOT_INVERTED)
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.50, squeeze=0.0, squint=0.68), BOTH, NOT_INVERTED)
+    sent = wire(sender.client)
+    assert sent[V2 + "EyeSquintLeft"] == [pytest.approx(0.72)]
+    assert sent[V2 + "EyeSquintRight"] == [pytest.approx(0.68)]
+    assert sent[V2 + "EyeSquint"] == [pytest.approx(0.72)]
+    assert sent["/avatar/parameters/LeftEyeSqueeze"] == [pytest.approx(0.72)]
+    assert sent["/avatar/parameters/RightEyeSqueeze"] == [pytest.approx(0.68)]
+    assert sent["/avatar/parameters/EyesSqueeze"] == [pytest.approx(0.70)]
+    assert sender.data.shapes["CheekSquintLeft"] == 0.0
+    assert sender.data.shapes["CheekSquintRight"] == 0.0
+    # Tight squeeze: squeeze=0.90 > squint=0.40 -> EyeSquint uses max(squint, squeeze), CheekSquint uses squeeze
+    sender.output_osc_info(_eye(EyeId.LEFT, 0.0, squeeze=0.90, squint=0.40), BOTH, NOT_INVERTED)
+    assert sender.data.shapes["EyeSquintLeft"] == pytest.approx(0.90)
+    assert sender.data.shapes["CheekSquintLeft"] == pytest.approx(0.90)
+    # Legacy model (squint=nan): falls back to squeeze identically
+    sender.output_osc_info(_eye(EyeId.RIGHT, 0.0, squeeze=0.55, squint=float("nan")), BOTH, NOT_INVERTED)
+    assert sender.data.shapes["EyeSquintRight"] == pytest.approx(0.55)
+    assert sender.data.shapes["CheekSquintRight"] == pytest.approx(0.55)

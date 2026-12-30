@@ -9,6 +9,7 @@ class EyeOut {
     var lid = 0.75f
     var brow = 0.5f
     var squeeze = 0f
+    var squint = Float.NaN
     var pupil = Float.NaN
 }
 
@@ -115,6 +116,7 @@ class Calibration(private val prefs: SharedPreferences) {
         out.lid = if (lid < 0.08f) 0f else lid
         out.brow = SmartCal.neutralApply(raw.brow.toDouble(), browNeutral[side], SmartCal.BROW_TARGET).toFloat()
         out.squeeze = raw.squeeze
+        out.squint = raw.squint
         out.pupil = raw.pupil
     }
 

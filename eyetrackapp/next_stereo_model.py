@@ -18,12 +18,14 @@ from next_model import (
     PUPIL_LID_HOLD,
     SHARED_GAZE_Y_SIGN,
     PupilFilter,
+    SquintFilter,
     TimedMedian,
     calibration_model_name,
     feat_dim,
     feat_output_index,
     output_feat,
     pupil_output_index,
+    squint_output_index,
     tap_output_index,
     tap_shape,
     model_file_for_variant,
@@ -125,6 +127,7 @@ class NEXT_Stereo_cls:
             raise ValueError("NEXT shared model requires 6*T input channels and 8 or 12 outputs")
         self.supports_single_eye = meta.get("hybrid") == "per-eye-gaze" and output_size == 12
         self.pupil_index = pupil_output_index(ort_session)
+        self.squint_index = squint_output_index(ort_session)
         self.feat_index = feat_output_index(ort_session)
         self.feat_dim = feat_dim(ort_session)
         self.tap_index = tap_output_index(ort_session)
@@ -174,6 +177,9 @@ class NEXT_Stereo_cls:
         self._pupil_filters = {EyeId.LEFT: PupilFilter(), EyeId.RIGHT: PupilFilter()}
         self.last_raw_pupil = None
         self.last_pupil = None
+        self._squint_filters = {EyeId.LEFT: SquintFilter(), EyeId.RIGHT: SquintFilter()}
+        self.last_raw_squint = None
+        self.last_squint = None
 
     gaze_space = "norm"
 
@@ -241,6 +247,7 @@ class NEXT_Stereo_cls:
         refinement = getattr(self, "refinement", None)
         out_names = getattr(self, "_output_names", None)
         pupil_idx = getattr(self, "pupil_index", None)
+        squint_idx = getattr(self, "squint_index", None)
         feat_idx = getattr(self, "feat_index", None)
         tap_idx = getattr(self, "tap_index", None)
         fetch = None
@@ -248,6 +255,8 @@ class NEXT_Stereo_cls:
             fetch = [out_names[0]]
             if pupil_idx is not None and pupil_idx < len(out_names):
                 fetch.append(out_names[pupil_idx])
+            if squint_idx is not None and squint_idx < len(out_names):
+                fetch.append(out_names[squint_idx])
             if feat_idx is not None and feat_idx < len(out_names) and refinement.needs_feat:
                 fetch.append(out_names[feat_idx])
             if tap_idx is not None and tap_idx < len(out_names) and refinement.needs_tap:
@@ -261,6 +270,9 @@ class NEXT_Stereo_cls:
             self.last_raw_pupil = (
                 result[pupil_idx][0].astype(np.float32) if pupil_idx is not None and pupil_idx < len(result) else None
             )
+            self.last_raw_squint = (
+                result[squint_idx][0].astype(np.float32) if squint_idx is not None and squint_idx < len(result) else None
+            )
             self.last_raw_feat = output_feat(result, feat_idx)
             self.last_raw_tap = output_feat(result, tap_idx)
             return result[0][0].astype(np.float32)
@@ -268,6 +280,11 @@ class NEXT_Stereo_cls:
         self.last_raw_pupil = (
             by_name[out_names[pupil_idx]][0].astype(np.float32)
             if pupil_idx is not None and out_names[pupil_idx] in by_name
+            else None
+        )
+        self.last_raw_squint = (
+            by_name[out_names[squint_idx]][0].astype(np.float32)
+            if squint_idx is not None and out_names[squint_idx] in by_name
             else None
         )
         raw_feat = by_name.get(out_names[feat_idx]) if feat_idx is not None else None
@@ -303,6 +320,7 @@ class NEXT_Stereo_cls:
 
         now = time.perf_counter()
         self._filter_pupil(raw, valid, now)
+        self._filter_squint(valid, now)
         for eye, base in ((EyeId.LEFT, 0), (EyeId.RIGHT, 3)):
             if valid.get(eye, True):
                 self._last_expr[eye] = raw[base : base + 3].copy()
@@ -346,6 +364,20 @@ class NEXT_Stereo_cls:
             for i, eye in enumerate((EyeId.LEFT, EyeId.RIGHT))
         )
 
+    def _filter_squint(self, valid, now) -> None:
+        squint = getattr(self, "last_raw_squint", None)
+        self.last_raw_squint = None
+        if squint is None:
+            self.last_squint = None
+            return
+        filters = getattr(self, "_squint_filters", None)
+        if filters is None:
+            filters = self._squint_filters = {EyeId.LEFT: SquintFilter(), EyeId.RIGHT: SquintFilter()}
+        self.last_squint = tuple(
+            filters[eye](float(squint[i]), valid.get(eye, True), now)
+            for i, eye in enumerate((EyeId.LEFT, EyeId.RIGHT))
+        )
+
     def _filter_eye_gaze(self, eye_raw, valid, lid_l, lid_r, now) -> None:
         valid_l, valid_r = valid.get(EyeId.LEFT, True), valid.get(EyeId.RIGHT, True)
         eye = self._per_eye_gaze.update(eye_raw, valid_l, valid_r, lid_l, lid_r, now)
@@ -373,6 +405,7 @@ class SharedPass(NamedTuple):
     pupil: tuple | None = None
     raw_gaze: tuple | None = None
     dfr_gaze: tuple | None = None
+    squint: tuple | None = None
 
 
 def slice_stereo_result(result: np.ndarray, eye_id) -> tuple:
@@ -477,6 +510,7 @@ class StereoNextCoordinator:
                     getattr(self.runner, "last_pupil", None),
                     raw_gaze,
                     dfr_gaze,
+                    getattr(self.runner, "last_squint", None),
                 )
                 self._served[eye_id] = self._pass
                 self.last_mode = mode

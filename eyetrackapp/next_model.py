@@ -10,6 +10,7 @@ import numpy as np
 import cv2
 import onnxruntime
 from eye import EyeId
+from next_smooth import Snap
 from one_euro_filter import OneEuroFilter
 from utils.misc_utils import resource_path
 from utils.onnx_runtime import DML_INFERENCE_LOCK, create_inference_session
@@ -60,6 +61,32 @@ def pupil_output_index(session) -> int | None:
         if output.name == PUPIL_OUTPUT_NAME:
             return i
     return None
+
+
+SQUINT_OUTPUT_NAME = "squint"
+
+
+def squint_output_index(session) -> int | None:
+    for i, output in enumerate(session.get_outputs()):
+        if output.name == SQUINT_OUTPUT_NAME:
+            return i
+    return None
+
+
+class SquintFilter:
+    def __init__(self):
+        self._snap = Snap(0.07, 0.04, 0.14)
+        self._t: float | None = None
+        self.value: float | None = None
+
+    def __call__(self, raw, usable: bool, now: float) -> float | None:
+        if raw is None or not usable or not np.isfinite(raw):
+            return self.value
+        x = float(np.clip(raw, 0.0, 1.0))
+        dt = NEXT_FILTER_STEP_S if self._t is None else min(max(now - self._t, 1e-4), 0.25)
+        self._t = now
+        self.value = float(np.clip(self._snap(now, [x], dt)[0], 0.0, 1.0))
+        return self.value
 
 
 FEAT_OUTPUT_NAME = "feat"
@@ -231,6 +258,9 @@ class NEXT_cls:
         self._pupil_index = pupil_output_index(ort_session) if self.hybrid else None
         self._pupil_filter = PupilFilter()
         self.last_pupil = None
+        self._squint_index = squint_output_index(ort_session) if self.hybrid else None
+        self._squint_filter = SquintFilter()
+        self.last_squint = None
         self._feat_index = feat_output_index(ort_session)
         self.last_feat = None
         self._tap_index = tap_output_index(ort_session)
@@ -299,14 +329,18 @@ class NEXT_cls:
         if getattr(self, "hybrid", False):
             base = 0 if self.eye_id == EyeId.LEFT else 3
             raw = np.concatenate((raw[base : base + 3], [raw[6], raw[7] * SHARED_GAZE_Y_SIGN]))
+        now = time.perf_counter()
         pupil_index = getattr(self, "_pupil_index", None)
         if pupil_index is not None and pupil_index < len(result):
             pupil_raw = float(result[pupil_index][0][0 if self.eye_id == EyeId.LEFT else 1])
-            self.last_pupil = self._pupil_filter(pupil_raw, float(raw[1]) >= PUPIL_LID_HOLD, time.perf_counter())
+            self.last_pupil = self._pupil_filter(pupil_raw, float(raw[1]) >= PUPIL_LID_HOLD, now)
+        squint_index = getattr(self, "_squint_index", None)
+        if squint_index is not None and squint_index < len(result):
+            squint_raw = float(result[squint_index][0][0 if self.eye_id == EyeId.LEFT else 1])
+            self.last_squint = self._squint_filter(squint_raw, True, now)
 
         self.last_raw_gaze = (float(raw[3]), float(raw[4]))
 
-        now = time.perf_counter()
         raw[0] = self._brow_window(float(raw[0]), now)
         raw[3] = self._gaze_x_window(float(raw[3]), now)
         raw[4] = self._gaze_y_window(float(raw[4]), now)
@@ -336,6 +370,10 @@ class External_Run_NEXT:
     @property
     def pupil(self):
         return getattr(self.algo, "last_pupil", None)
+
+    @property
+    def squint(self):
+        return getattr(self.algo, "last_squint", None)
 
     @property
     def feat(self):

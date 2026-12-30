@@ -151,6 +151,8 @@ class PyVRCFTSender:
             openness, wide = lid_to_unified(lid)
             native_openness = lid_to_unified(raw_lid)[0]
         squeeze = eye_info.squeeze
+        raw_squint = _finite(getattr(eye_info, "squint", float("nan")), float("nan"))
+        eye_squint = max(raw_squint, _finite(squeeze, 0.0)) if math.isfinite(raw_squint) else squeeze
 
         if eye_id in (EyeId.LEFT, EyeId.RIGHT):
             self._eyes_seen.add(eye_id)
@@ -165,7 +167,7 @@ class PyVRCFTSender:
             for eye, side in sides:
                 self._apply_eye(eye, eye_info, openness, native_openness)
                 self._set_shape(f"EyeWide{side}", wide)
-                self._set_shape(f"EyeSquint{side}", squeeze)
+                self._set_shape(f"EyeSquint{side}", eye_squint)
                 self._set_shape(f"CheekSquint{side}", squeeze)
 
             # Marks the shared frame dirty; the port's send thread recomputes the full parameter set once per tick

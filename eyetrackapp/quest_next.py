@@ -28,6 +28,8 @@ class _RemoteRunner:
     def forward(self, quest_pass) -> np.ndarray:
         runner = self._runner
         runner.last_raw_pupil = None if quest_pass.pupil is None else quest_pass.pupil.copy()
+        sq = getattr(quest_pass, "squint", None)
+        runner.last_raw_squint = None if sq is None else sq.copy()
         runner.last_raw_feat = None
         runner.last_raw_tap = None
         return quest_pass.raw.copy()

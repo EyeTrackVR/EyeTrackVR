@@ -82,6 +82,8 @@ class VRChatOSCSender:
         self.l_dilation = 0
         self.r_squeeze = 0.0
         self.l_squeeze = 0.0
+        self.r_squint = 0.0
+        self.l_squint = 0.0
         self.l_brow = 0.0
         self.r_brow = 0.0
         self._channels = ALL_CHANNELS
@@ -150,6 +152,7 @@ class VRChatOSCSender:
                 eye_id=eye_id,
                 pupil_dilation=eye_info.pupil_dilation,
                 eye_squeeze=eye_info.squeeze,
+                eye_squint=getattr(eye_info, "squint", float("nan")),
             )
 
     @staticmethod
@@ -175,7 +178,18 @@ class VRChatOSCSender:
         setattr(self, attr, now)
         return True
 
-    def update_eye_state(self, eye_id, eye_x, eye_y, eye_blink, avg_velocity, pupil_dilation, eye_squeeze=0.0):
+    @staticmethod
+    def _effective_squint(eye_squint, eye_squeeze) -> float:
+        try:
+            sq = float(eye_squint)
+        except (TypeError, ValueError):
+            return eye_squeeze
+        return max(sq, float(eye_squeeze)) if math.isfinite(sq) else eye_squeeze
+
+    def update_eye_state(
+        self, eye_id, eye_x, eye_y, eye_blink, avg_velocity, pupil_dilation, eye_squeeze=0.0, eye_squint=float("nan")
+    ):
+        eff_squint = self._effective_squint(eye_squint, eye_squeeze)
         if eye_id == EyeId.LEFT:
             self.l_eye_x = eye_x
             self.l_eye_blink = eye_blink
@@ -183,6 +197,7 @@ class VRChatOSCSender:
             self.l_eye_velocity = avg_velocity
             self.l_dilation = pupil_dilation
             self.l_squeeze = eye_squeeze
+            self.l_squint = eff_squint
 
         if eye_id == EyeId.RIGHT:
             self.r_eye_x = eye_x
@@ -191,6 +206,7 @@ class VRChatOSCSender:
             self.r_eye_velocity = avg_velocity
             self.r_dilation = pupil_dilation
             self.r_squeeze = eye_squeeze
+            self.r_squint = eff_squint
 
     def output_native(
         self,
@@ -204,6 +220,7 @@ class VRChatOSCSender:
         eye_id,
         pupil_dilation,
         eye_squeeze=0.0,
+        eye_squint=float("nan"),
     ):
         default_eye_blink_params = {
             "eye_id": eye_id,
@@ -219,6 +236,7 @@ class VRChatOSCSender:
             avg_velocity=avg_velocity,
             pupil_dilation=pupil_dilation,
             eye_squeeze=eye_squeeze,
+            eye_squint=eye_squint,
         )
 
         mirror = self._mirror_eye(eye_id)
@@ -267,6 +285,7 @@ class VRChatOSCSender:
         eye_id,
         pupil_dilation,
         eye_squeeze=0.0,
+        eye_squint=float("nan"),
     ):
         default_eye_blink_params = {
             "eye_id": eye_id,
@@ -284,6 +303,7 @@ class VRChatOSCSender:
             avg_velocity=avg_velocity,
             pupil_dilation=pupil_dilation,
             eye_squeeze=eye_squeeze,
+            eye_squint=eye_squint,
         )
 
         mirror = self._mirror_eye(eye_id)
@@ -328,6 +348,7 @@ class VRChatOSCSender:
         eye_id,
         pupil_dilation,
         eye_squeeze=0.0,
+        eye_squint=float("nan"),
     ):
         default_eye_blink_params = {
             "eye_id": eye_id,
@@ -343,18 +364,20 @@ class VRChatOSCSender:
             avg_velocity=avg_velocity,
             pupil_dilation=pupil_dilation,
             eye_squeeze=eye_squeeze,
+            eye_squint=eye_squint,
         )
 
         mirror = self._mirror_eye(eye_id)
         if mirror:
+            eff_squint = self._effective_squint(eye_squint, eye_squeeze)
             self._send(client, "/avatar/parameters/v2/EyeX", eye_x)
             self._send(client, "/avatar/parameters/v2/EyeY", eye_y)
             self._send(client, "/avatar/parameters/v2/PupilDilation", pupil_dilation, neutral=0.5)
             self._send(client, "/avatar/parameters/v2/CheekSquintLeft", eye_squeeze, channel="squeeze")
             self._send(client, "/avatar/parameters/v2/CheekSquintRight", eye_squeeze, channel="squeeze")
-            self._send(client, "/avatar/parameters/v2/EyeSquintLeft", eye_squeeze, channel="squeeze")
-            self._send(client, "/avatar/parameters/v2/EyeSquintRight", eye_squeeze, channel="squeeze")
-            self._send(client, "/avatar/parameters/v2/EyeSquint", eye_squeeze, channel="squeeze")
+            self._send(client, "/avatar/parameters/v2/EyeSquintLeft", eff_squint, channel="squeeze")
+            self._send(client, "/avatar/parameters/v2/EyeSquintRight", eff_squint, channel="squeeze")
+            self._send(client, "/avatar/parameters/v2/EyeSquint", eff_squint, channel="squeeze")
 
             self.output_vrcft_blink_data(
                 **default_eye_blink_params,
@@ -387,7 +410,7 @@ class VRChatOSCSender:
                 if self.left_y != 621:
                     self._send(client, "/avatar/parameters/v2/EyeLeftY", eye_y)
                 self._send(client, "/avatar/parameters/v2/CheekSquintLeft", self.l_squeeze, channel="squeeze")
-                self._send(client, "/avatar/parameters/v2/EyeSquintLeft", self.l_squeeze, channel="squeeze")
+                self._send(client, "/avatar/parameters/v2/EyeSquintLeft", self.l_squint, channel="squeeze")
 
             if eye_id == EyeId.RIGHT:
                 self.r_dilation = pupil_dilation
@@ -395,12 +418,12 @@ class VRChatOSCSender:
                 if eye_y != 621:
                     self._send(client, "/avatar/parameters/v2/EyeRightY", eye_y)
                 self._send(client, "/avatar/parameters/v2/CheekSquintRight", self.r_squeeze, channel="squeeze")
-                self._send(client, "/avatar/parameters/v2/EyeSquintRight", self.r_squeeze, channel="squeeze")
+                self._send(client, "/avatar/parameters/v2/EyeSquintRight", self.r_squint, channel="squeeze")
 
             avg_pupil_dilation = (self.l_dilation + self.r_dilation) / 2
             self._send(client, "/avatar/parameters/v2/PupilDilation", avg_pupil_dilation, neutral=0.5)
-            avg_squeeze = (self.l_squeeze + self.r_squeeze) / 2
-            self._send(client, "/avatar/parameters/v2/EyeSquint", avg_squeeze, channel="squeeze")
+            avg_squint = (self.l_squint + self.r_squint) / 2
+            self._send(client, "/avatar/parameters/v2/EyeSquint", avg_squint, channel="squeeze")
 
     def output_vrcft_blink_data(
         self,

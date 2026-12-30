@@ -23,6 +23,8 @@ class NextPass {
     val raw = FloatArray(NEXT_OUTPUTS)
     // The pupil head (left, right); NaN for a model without one
     val pupil = floatArrayOf(Float.NaN, Float.NaN)
+    // Independent lower-lid squint head (left, right); NaN for a model without one
+    val squint = floatArrayOf(Float.NaN, Float.NaN)
     // Each eye's tower features, left then right; null for a model without them
     var feat: FloatArray? = null
     // Which eyes had a fresh camera picture; the other was fed black
@@ -39,6 +41,7 @@ class NextModel(context: Context) : AutoCloseable {
     private val requestedOutputs: Set<String>
     private val size: Int
     private val hasPupil: Boolean
+    private val hasSquint: Boolean
     private val featDim: Int
     private val input: FloatBuffer
     private val planes: Array<FloatArray>
@@ -58,6 +61,7 @@ class NextModel(context: Context) : AutoCloseable {
         inputName = session.inputNames.first()
         outputName = session.outputNames.first()
         hasPupil = session.outputNames.contains("pupil")
+        hasSquint = session.outputNames.contains("squint")
         // 'feat' is [1, 2, d]: what the gaze refinement reads
         val featShape = (session.outputInfo["feat"]?.info as? TensorInfo)?.shape
         featDim = if (featShape != null && featShape.size == 3 && featShape[1] == 2L && featShape[2] > 0) featShape[2].toInt() else 0
@@ -65,6 +69,7 @@ class NextModel(context: Context) : AutoCloseable {
         requestedOutputs = buildSet {
             add(outputName)
             if (hasPupil) add("pupil")
+            if (hasSquint) add("squint")
             if (featDim > 0) add("feat")
         }
         val shape = (session.inputInfo.getValue(inputName).info as TensorInfo).shape
@@ -123,6 +128,12 @@ class NextModel(context: Context) : AutoCloseable {
                     pass.pupil[0] = pupil[0]
                     pass.pupil[1] = pupil[1]
                 }
+                if (hasSquint) {
+                    @Suppress("UNCHECKED_CAST")
+                    val squint = (result.get("squint").get().value as Array<FloatArray>)[0]
+                    pass.squint[0] = squint[0]
+                    pass.squint[1] = squint[1]
+                }
                 if (featDim > 0) {
                     val feat = pass.feat?.takeIf { it.size == 2 * featDim } ?: FloatArray(2 * featDim).also { pass.feat = it }
                     (result.get("feat").get() as OnnxTensor).floatBuffer.get(feat)
@@ -172,6 +183,7 @@ class RawEye {
     var lid = 0f
     var brow = 0f
     var squeeze = 0f
+    var squint = Float.NaN
     var pupil = Float.NaN
 }
 
@@ -182,7 +194,10 @@ class NextPost(startNs: Long = System.nanoTime()) {
     private val vec = DoubleArray(NEXT_OUTPUTS)
     private val lastExpression = arrayOfNulls<FloatArray>(2)
     private val lastPupil = floatArrayOf(Float.NaN, Float.NaN)
+    private val lastSquint = floatArrayOf(Float.NaN, Float.NaN)
     private val filter = OneEuro(8, 1.0, 0.0, startNs)
+    private val squintFilters = arrayOf(OneEuro(1, BASE_CUTOFF * 5.0, BASE_BETA * 5.0, startNs), OneEuro(1, BASE_CUTOFF * 5.0, BASE_BETA * 5.0, startNs))
+    private val squintValue = FloatArray(1)
     private val pupilMedians = arrayOf(TimedMedian(9), TimedMedian(9))
     private val pupilFilters = arrayOf(OneEuro(1, 1.0, 2.0), OneEuro(1, 1.0, 2.0))
     private val pupilValue = FloatArray(1)
@@ -212,6 +227,12 @@ class NextPost(startNs: Long = System.nanoTime()) {
                     lastPupil[side] = pupilValue[0].coerceIn(0f, 1f)
                 }
             }
+            // Independent lower-lid squint: hold last value on blacked-out eye
+            if (!pass.squint[side].isNaN() && pass.valid[side]) {
+                squintValue[0] = pass.squint[side].coerceIn(0f, 1f)
+                squintFilters[side].filter(squintValue, nowNs)
+                lastSquint[side] = squintValue[0].coerceIn(0f, 1f)
+            }
             // A blacked-out eye reads as shut with a dropped brow: hold its last real values
             if (pass.valid[side]) {
                 lastExpression[side] = floatArrayOf(values[base], values[base + 1], values[base + 2])
@@ -240,6 +261,7 @@ class NextPost(startNs: Long = System.nanoTime()) {
             eye.brow = values[base]
             eye.lid = values[base + 1]
             eye.squeeze = values[base + 2]
+            eye.squint = lastSquint[side]
             eye.gazeX = gaze[0].toFloat()
             eye.gazeY = gaze[1].toFloat()
             eye.rawGazeX = rawGazeX

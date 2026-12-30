@@ -473,3 +473,23 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
         assert values(V1 + "EyesY")[-1] == [-0.5]
         assert values(V1 + "LeftEyeLidExpandedSqueeze")[-1] == [pytest.approx(0.8)]
         assert not values(PITCH_YAW) and not values(CLOSED)
+
+
+def test_v2_independent_squint_separates_eye_squint_from_cheek_squint(main_config):
+    sent = _sent(
+        main_config,
+        "v2",
+        EyeId.BOTH,
+        [
+            eye_msg(EyeId.LEFT, blink=0.5, squeeze=0.0, squint=0.75),
+            eye_msg(EyeId.RIGHT, blink=0.5, squeeze=0.1, squint=0.55),
+        ],
+    )
+    by_addr = {}
+    for addr, val in sent:
+        by_addr[addr] = val
+    assert by_addr[V2 + "EyeSquintLeft"] == pytest.approx(0.75)
+    assert by_addr[V2 + "EyeSquintRight"] == pytest.approx(0.55)
+    assert by_addr[V2 + "EyeSquint"] == pytest.approx(0.65)
+    assert by_addr[V2 + "CheekSquintLeft"] == pytest.approx(0.0)
+    assert by_addr[V2 + "CheekSquintRight"] == pytest.approx(0.1)

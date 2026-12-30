@@ -171,6 +171,7 @@ class EyeProcessor(NextProcessingMixin):
         self.current_raw_frame: np.ndarray | None = None
         self.next_eyebrow: float = float("nan")
         self.next_pupil: float | None = None
+        self.next_squint: float = float("nan")
         self.ebpd = EllipseBasedPupilDilation(self.eye_id)
         self.roi_include_set = {"rotation_angle", "roi_window_x", "roi_window_y"}
         self.failed = 0
@@ -509,6 +510,7 @@ class EyeProcessor(NextProcessingMixin):
         self.prev_y = self.out_y
 
         _brow = self._current_eyebrow()
+        _squint = self.next_squint if self.current_algo == EyeInfoOrigin.NEXT else float("nan")
         # User gaze multipliers (Advanced). dfr_x / dfr_y stay unscaled
         out_x = _scale_gaze(self.out_x, self.settings.gui_gaze_scale_x)
         out_y = _scale_gaze(self.out_y, self.settings.gui_gaze_scale_y)
@@ -523,6 +525,7 @@ class EyeProcessor(NextProcessingMixin):
                 self.avg_velocity,
                 _brow,
                 self.squeeze,
+                squint=_squint,
             ),
         )
 
@@ -542,6 +545,7 @@ class EyeProcessor(NextProcessingMixin):
                     self.current_capture_ts,
                     dfr_x=self.dfr_x,
                     dfr_y=self.dfr_y,
+                    squint=_squint,
                 ),
             ),
         )
