@@ -188,17 +188,37 @@ class NEXT_Stereo_cls:
 
     def chw(self, frame: _Frame) -> np.ndarray:
         if frame.chw is None:
-            img = cv2.resize(
-                frame.bgr,
-                (self.input_size, self.input_size),
-                interpolation=cv2.INTER_AREA,
-            )
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)
+            bgr = frame.bgr
             dtype = getattr(self, "input_dtype", np.float32)
-            if self.raw_input:
-                img = img.astype(dtype)
+            # Fast 1-channel path for grayscale IR frames (avoids 3x resize + BGR2RGB traffic).
+            is_gray = bgr.ndim == 2 or (bgr.ndim == 3 and bgr.shape[2] == 1)
+            if not is_gray and bgr.ndim == 3 and bgr.shape[2] == 3:
+                if (
+                    bgr[0, 0, 0] == bgr[0, 0, 1]
+                    and bgr[0, 0, 0] == bgr[0, 0, 2]
+                    and np.array_equal(bgr[:, :, 0], bgr[:, :, 1])
+                    and np.array_equal(bgr[:, :, 0], bgr[:, :, 2])
+                ):
+                    is_gray = True
+            if is_gray:
+                g = bgr if bgr.ndim == 2 else bgr[:, :, 0]
+                g = cv2.resize(g, (self.input_size, self.input_size), interpolation=cv2.INTER_AREA)
+                if self.raw_input:
+                    g = g.astype(dtype, copy=False)
+                else:
+                    g = ((g.astype(np.float32) / 255.0 - _MEAN) / _STD).astype(dtype, copy=False)
+                img = np.broadcast_to(g[np.newaxis, :, :], (3, self.input_size, self.input_size)).copy()
             else:
-                img = ((img.astype(np.float32) / 255.0 - _MEAN) / _STD).astype(dtype, copy=False)
+                img = cv2.resize(
+                    bgr,
+                    (self.input_size, self.input_size),
+                    interpolation=cv2.INTER_AREA,
+                )
+                img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)
+                if self.raw_input:
+                    img = img.astype(dtype)
+                else:
+                    img = ((img.astype(np.float32) / 255.0 - _MEAN) / _STD).astype(dtype, copy=False)
             frame.chw = img
         return frame.chw
 

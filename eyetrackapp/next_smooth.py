@@ -55,7 +55,27 @@ class Snap:
         self.s = self.s + self.lead * self.v * dt * (1 - u) + a * (x - self.s - self.lead * self.v * dt * (1 - u))
         av = 1 - math.exp(-dt / 0.15)
         self.v = (1 - u) * (self.v + av * ((self.s - prev) / max(dt, 1e-4) - self.v))
+        hist = getattr(self, "_hist", None)
+        if hist is None:
+            self._hist = [(t, self.s.copy())]
+        else:
+            hist.append((t, self.s.copy()))
+            if len(hist) > 4:
+                del hist[0]
         return self.s
+
+    def rollback(self, t, window_s=0.035):
+        """Rewind state to the cleanest pre-droop sample within window_s before blink hold."""
+        hist = getattr(self, "_hist", None)
+        if not hist or len(hist) < 2:
+            return
+        chosen = hist[0][1]
+        for ts, val in reversed(hist[:-1]):
+            if t - ts >= 0.015 and t - ts <= window_s:
+                chosen = val
+                break
+        self.s = chosen.copy()
+        self.v = np.zeros_like(self.s)
 
 
 class BlinkGate:
@@ -71,10 +91,14 @@ class BlinkGate:
         if self.lid is None:
             self.lid = self.ref = lid
             return 1.0
-        rate = (lid - self.lid) / max(dt, 1e-4)
+        prev_lid = self.lid
+        rate = (lid - prev_lid) / max(dt, 1e-4)
         self.lid = lid
         if not self.held:
-            if rate < -self.drop_rate or lid < self.closed:
+            # Require a meaningful lid drop alongside drop_rate so 120fps tiny jitter
+            # (e.g. -0.029 over 8.3ms) does not falsely latch a 50ms blink hold.
+            meaningful_drop = (prev_lid - lid >= 0.04) or (lid < self.ref - 0.05)
+            if (rate < -self.drop_rate and meaningful_drop) or lid < self.closed:
                 self.held, self.t_still, self.t_held = True, None, t
             else:
                 self.ref += (1 - math.exp(-dt / 0.5)) * (lid - self.ref)
@@ -137,9 +161,15 @@ class Smoother:
         out = np.zeros(12) if self.out is None else self.out.copy()
         valid = (valid_l, valid_r)
         tr = [1.0, 1.0]
+        newly_held = False
         for e, lid_i in enumerate((LID_L, LID_R)):
             if valid[e] and self.blink_hold:
+                was_held = self.gate[e].held
                 tr[e] = self.gate[e](t, raw[lid_i], dt)
+                if not was_held and self.gate[e].held:
+                    newly_held = True
+        if newly_held and not (valid_l and tr[0] > 0) and not (valid_r and tr[1] > 0):
+            self.g["both"].rollback(t)
         self.trust = tuple(tr)
         for e, (b, ld, s) in enumerate(((BROW_L, LID_L, SQ_L), (BROW_R, LID_R, SQ_R))):
             if gaze_only or not valid[e]:

@@ -657,6 +657,19 @@ class GazeRefinement:
             if d is not None:
                 refined = refined + d
             step = np.clip(refined - z, -MAX_GAZE_DZ, MAX_GAZE_DZ)
+            # Fade ridge adapter smoothly during half-blinks/blinks (lid < 0.35) to kill
+            # blink-edge gaze jumps; skip when expression channels are unpopulated (synthetic zeros).
+            has_expr = float(np.max(np.abs(out[:6]))) > 1e-6
+            if has_expr:
+                if slot == "fused":
+                    open_lid = min(float(out[1]), float(out[4]))
+                elif slot == "mono_l":
+                    open_lid = float(out[1])
+                else:
+                    open_lid = float(out[4])
+                u_lid = min(max((open_lid - 0.18) / (0.35 - 0.18), 0.0), 1.0)
+                fade = u_lid * u_lid * (3.0 - 2.0 * u_lid)
+                step = step * fade
             if self.linear:
                 out[cols] = np.clip(z + step, -LINEAR_GAZE_LIMIT, LINEAR_GAZE_LIMIT)
             else:

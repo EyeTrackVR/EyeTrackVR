@@ -843,7 +843,11 @@ def _fit_basic(medians: dict, tangents, layout, settings, result) -> tuple | Non
         result.reason = "too_few_dots"
         return None
     limits = _model_range_tan(settings)
-    U = np.asarray([model_gaze_to_tangents(*medians[d], settings) for d in dots], dtype=np.float64)
+    is_tan = getattr(settings, "next_smartcal_gaze_space", None) == "tan"
+    if is_tan:
+        U = np.asarray([medians[d] for d in dots], dtype=np.float64)
+    else:
+        U = np.asarray([model_gaze_to_tangents(*medians[d], settings) for d in dots], dtype=np.float64)
     T = np.asarray([tangents[d] for d in dots], dtype=np.float64)
     keep, dropped = _basic_drop_outliers(U, T, dots, layout, limits)
     dots = [dots[i] for i in keep]

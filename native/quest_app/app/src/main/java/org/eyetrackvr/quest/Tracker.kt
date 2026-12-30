@@ -35,6 +35,8 @@ class NextPass {
 class NextModel(context: Context) : AutoCloseable {
     private val session: OrtSession
     private val inputName: String
+    private val outputName: String
+    private val requestedOutputs: Set<String>
     private val size: Int
     private val hasPupil: Boolean
     private val featDim: Int
@@ -54,10 +56,17 @@ class NextModel(context: Context) : AutoCloseable {
         val bytes = context.assets.open("models/$NEXT_MODEL").use { it.readBytes() }
         session = OrtEnvironment.getEnvironment().createSession(bytes, options)
         inputName = session.inputNames.first()
+        outputName = session.outputNames.first()
         hasPupil = session.outputNames.contains("pupil")
         // 'feat' is [1, 2, d]: what the gaze refinement reads
         val featShape = (session.outputInfo["feat"]?.info as? TensorInfo)?.shape
         featDim = if (featShape != null && featShape.size == 3 && featShape[1] == 2L && featShape[2] > 0) featShape[2].toInt() else 0
+        // Fetch only the outputs Quest actually consumes (skip large unused spatial 'tap' map).
+        requestedOutputs = buildSet {
+            add(outputName)
+            if (hasPupil) add("pupil")
+            if (featDim > 0) add("feat")
+        }
         val shape = (session.inputInfo.getValue(inputName).info as TensorInfo).shape
         require(shape.size == 4 && shape[1] == 6L) { "NEXT model must take [1, 6, S, S], got ${shape.toList()}" }
         size = shape[3].toInt()
@@ -103,9 +112,9 @@ class NextModel(context: Context) : AutoCloseable {
         input.rewind()
         val shape = longArrayOf(1, 6, size.toLong(), size.toLong())
         OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), input, shape).use { tensor ->
-            session.run(mapOf(inputName to tensor)).use { result ->
+            session.run(mapOf(inputName to tensor), requestedOutputs).use { result ->
                 @Suppress("UNCHECKED_CAST")
-                val row = (result.get(0).value as Array<FloatArray>)[0]
+                val row = (result.get(outputName).get().value as Array<FloatArray>)[0]
                 require(row.size >= NEXT_OUTPUTS) { "NEXT model must give $NEXT_OUTPUTS outputs, got ${row.size}" }
                 System.arraycopy(row, 0, pass.raw, 0, NEXT_OUTPUTS)
                 if (hasPupil) {
