@@ -180,8 +180,6 @@ class NEXT_Stereo_cls:
         self._squint_filters = {EyeId.LEFT: SquintFilter(), EyeId.RIGHT: SquintFilter()}
         self.last_raw_squint = None
         self.last_squint = None
-        self._brow_open_hist = (deque(maxlen=4), deque(maxlen=4))
-        self._brow_hold_val = [None, None]
 
     gaze_space = "norm"
 
@@ -330,60 +328,25 @@ class NEXT_Stereo_cls:
                 raw[base : base + 3] = self._last_expr[eye]
 
         model_gaze = raw[6:8].copy()
-        valid_l, valid_r = valid.get(EyeId.LEFT, True), valid.get(EyeId.RIGHT, True)
-        if eye_raw is not None:
-            eye_raw[1] *= self.gaze_y_sign
-            eye_raw[3] *= self.gaze_y_sign
-        vec = np.zeros(12, dtype=np.float64)
-        vec[:6] = raw[:6]
-        vec[6:8] = model_gaze
-        vec[8:12] = eye_raw if eye_raw is not None else np.tile(model_gaze, 2)
-        smoothed_gaze = self._gaze_smoother(now, vec, valid_l, valid_r, gaze_only=True)[6:8]
-        self._hold_brow_during_blink(raw, (valid_l, valid_r), self._gaze_smoother.trust, now)
-
         raw[0] = self._brow_l_window(float(raw[0]), now)
         raw[3] = self._brow_r_window(float(raw[3]), now)
         raw[6] = self._gaze_x_window(float(raw[6]), now)
         raw[7] = self._gaze_y_window(float(raw[7]), now)
 
         out = self.one_euro_filter(raw).astype(np.float32)
+        valid_l, valid_r = valid.get(EyeId.LEFT, True), valid.get(EyeId.RIGHT, True)
+        if eye_raw is not None:
+            eye_raw[1] *= self.gaze_y_sign
+            eye_raw[3] *= self.gaze_y_sign
         self.last_dfr_gaze = (float(out[6]), float(out[7]))
-        out[6:8] = smoothed_gaze
+        vec = np.zeros(12, dtype=np.float64)
+        vec[:6] = raw[:6]
+        vec[6:8] = model_gaze
+        vec[8:12] = eye_raw if eye_raw is not None else np.tile(model_gaze, 2)
+        out[6:8] = self._gaze_smoother(now, vec, valid_l, valid_r, gaze_only=True)[6:8]
         if eye_raw is not None:
             self._filter_eye_gaze(eye_raw, valid, float(raw[1]), float(raw[4]), now)
         return out
-
-    def _hold_brow_during_blink(self, raw, valid_pair, trust_pair, now) -> None:
-        # Hold pre-blink brow across rapid blink closures (<0.55s) so upper-lid drop
-        # cannot cause downward eyebrow jitter; release on prolonged intentional eye closure.
-        hist = getattr(self, "_brow_open_hist", None)
-        hold = getattr(self, "_brow_hold_val", None)
-        if hist is None or hold is None:
-            return
-        gates = getattr(self._gaze_smoother, "gate", (None, None))
-        for e, brow_i in ((0, 0), (1, 3)):
-            if not valid_pair[e]:
-                continue
-            if trust_pair[e] > 0.0:
-                hold[e] = None
-                hist[e].append((now, float(raw[brow_i])))
-                continue
-            gate = gates[e] if e < len(gates) else None
-            held_s = 0.0 if (gate is None or gate.t_held is None) else (now - gate.t_held)
-            if held_s > 0.55:
-                hold[e] = None
-                continue
-            if hold[e] is None and hist[e]:
-                chosen = hist[e][0][1]
-                for ts, val in reversed(hist[e]):
-                    if 0.015 <= now - ts <= 0.05:
-                        chosen = val
-                        break
-                else:
-                    chosen = hist[e][-1][1]
-                hold[e] = chosen
-            if hold[e] is not None:
-                raw[brow_i] = hold[e]
 
     def _filter_pupil(self, raw, valid, now) -> None:
         pupil = getattr(self, "last_raw_pupil", None)

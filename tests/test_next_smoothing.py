@@ -214,23 +214,3 @@ def test_timed_median_spans_time_but_keeps_three_samples():
     for v in (1.0, 2.0, 3.0, 4.0):
         frozen(v, 5.0)
     assert [v for _, v in frozen._items] == list(deque([2.0, 3.0, 4.0]))
-
-
-def test_blink_holds_eyebrow_steady_without_downward_jitter(monkeypatch):
-    clock = [0.0]
-    model = stereo_runner(monkeypatch, clock)
-    brows = []
-    for i in range(120):
-        clock[0] = i / FPS
-        blink = 50 <= i < 58
-        lids = (0.05, 0.05) if blink else (0.45, 0.45) if i in (49, 58, 59) else (0.75, 0.75)
-        raw = _raw((0.0, 0.0), lids).astype(np.float32)
-        # Simulate model brow dipping sharply (-0.25) during the blink & droop transition
-        brow_val = 0.25 if 49 <= i < 60 else 0.52
-        raw[0] = raw[3] = brow_val
-        out = model.postprocess(raw, BOTH, BASE_CUTOFF, BASE_BETA)
-        brows.append((float(out[0]), float(out[3])))
-    brows = np.array(brows)
-    # Pre-blink steady at ~0.52; during blink frames 48..65 neither brow dips significantly
-    assert brows[48:65, 0].min() > 0.47
-    assert brows[48:65, 1].min() > 0.47
