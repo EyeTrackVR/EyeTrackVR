@@ -493,6 +493,6 @@ def test_v2_independent_squint_separates_eye_squint_from_cheek_squint(main_confi
         by_addr[addr] = val
     assert by_addr[V2 + "EyeSquintLeft"] == pytest.approx(0.75)
     assert by_addr[V2 + "EyeSquintRight"] == pytest.approx(0.55)
-    assert by_addr[V2 + "EyeSquint"] == pytest.approx(0.65)
+    assert by_addr[V2 + "EyeSquint"] == pytest.approx(0.75)
     assert by_addr[V2 + "CheekSquintLeft"] == pytest.approx(0.0)
     assert by_addr[V2 + "CheekSquintRight"] == pytest.approx(0.1)

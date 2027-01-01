@@ -345,6 +345,6 @@ def test_coordinator_refinement_normalizes_fp16_model_name():
     assert lite and normal
     coord_lite = StereoNextCoordinator(lite)
     coord_normal = StereoNextCoordinator(normal)
-    assert coord_lite.refinement.model == "NEXT_LITE_ETVR_123026.onnx"
-    assert coord_normal.refinement.model == "NEXT_ETVR_123026.onnx"
+    assert coord_lite.refinement.model == "NEXT_LITE_ETVR_010127.onnx"
+    assert coord_normal.refinement.model == "NEXT_ETVR_010127.onnx"
     assert not coord_lite.refinement.model.endswith(".fp16.onnx")

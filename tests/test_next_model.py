@@ -78,7 +78,7 @@ def test_setup_auto_variants_exclude_psvr():
     assert 'default_variant = "PSVR"' not in source
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "123026"), ("BSB", "123026"), ("PSVR", "123026")])
+@pytest.mark.parametrize("base, date", [("ETVR", "010127"), ("BSB", "010127"), ("PSVR", "010127")])
 def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
     for variant, name in (
         (base, f"NEXT_{base}_{date}.onnx"),
@@ -89,22 +89,22 @@ def test_hardware_selects_one_artifact_for_both_camera_modes(base, date):
         expected = f"assets/models/{name}"
         assert model_file_for_variant(variant) == expected
         assert stereo_model_file(variant) == expected
-    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_123026.onnx"
+    assert model_file_for_variant("TOBII") == "assets/models/NEXT_PSVR_010127.onnx"
 
 
 def test_a_calibration_is_named_after_the_model_file():
     names = {
         size: calibration_model_name(model_file_for_variant(compose_variant("ETVR", size))) for size in MODEL_SIZES
     }
-    assert names["NORMAL"] == "NEXT_ETVR_123026.onnx"
-    assert names["LITE"] == "NEXT_LITE_ETVR_123026.onnx"
+    assert names["NORMAL"] == "NEXT_ETVR_010127.onnx"
+    assert names["LITE"] == "NEXT_LITE_ETVR_010127.onnx"
     assert len(set(names.values())) == 4
-    assert calibration_model_name("assets/models/NEXT_ETVR_123026.fp16.onnx") == "NEXT_ETVR_123026.onnx"
-    assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_123026.onnx") == "NEXT_XL_BSB_123026.onnx"
+    assert calibration_model_name("assets/models/NEXT_ETVR_010127.fp16.onnx") == "NEXT_ETVR_010127.onnx"
+    assert calibration_model_name(r"C:\app\assets\models\NEXT_XL_BSB_010127.onnx") == "NEXT_XL_BSB_010127.onnx"
     assert calibration_model_name(None) is None and calibration_model_name("") is None
 
 
-@pytest.mark.parametrize("base, date", [("ETVR", "123026"), ("BSB", "123026")])
+@pytest.mark.parametrize("base, date", [("ETVR", "010127"), ("BSB", "010127")])
 def test_xl_uses_the_xl_export(base, date):
     assert model_file_for_variant(f"{base} XL") == f"assets/models/NEXT_XL_{base}_{date}.onnx"
 

@@ -182,9 +182,13 @@ class NextProcessingMixin:
         if result is None:
             return
         _gaze_x, _gaze_y, _eyebrow, eyelid, squeeze = result[0]
+        extra = result[1] if len(result) > 1 and isinstance(result[1], dict) else {}
         eyeopen_raw, eyeopen = self._next_expression_transform().openness(eyelid, squeeze)
         _set_runtime_value(f"raw_lid_{int(self.eye_id)}", float(eyeopen_raw))
         self.eyeopen = 0.0 if eyeopen < 0.08 else eyeopen
+        self.squeeze = 0.0 if float(squeeze) < 0.05 else float(squeeze)
+        squint = extra.get("squint")
+        self.next_squint = float("nan") if squint is None else (0.0 if float(squint) < 0.05 else float(squint))
 
     def _next_infer(self):
         base_cutoff = float(self.settings.gui_min_cutoff)
@@ -508,10 +512,10 @@ class NextProcessingMixin:
         self.out_x = gaze_x
         self.out_y = gaze_y
 
-        self.squeeze = squeeze
+        self.squeeze = 0.0 if float(squeeze) < 0.05 else float(squeeze)
         self.next_eyebrow = eyebrow
         self.next_pupil = None if pupil is None else float(pupil)
-        self.next_squint = float("nan") if squint is None else float(squint)
+        self.next_squint = float("nan") if squint is None else (0.0 if float(squint) < 0.05 else float(squint))
         if "eyebrow" in output_channels(self.settings):
             self._enqueue_osc_message(
                 OSCMessage(

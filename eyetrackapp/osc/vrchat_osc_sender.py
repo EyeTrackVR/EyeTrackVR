@@ -422,8 +422,8 @@ class VRChatOSCSender:
 
             avg_pupil_dilation = (self.l_dilation + self.r_dilation) / 2
             self._send(client, "/avatar/parameters/v2/PupilDilation", avg_pupil_dilation, neutral=0.5)
-            avg_squint = (self.l_squint + self.r_squint) / 2
-            self._send(client, "/avatar/parameters/v2/EyeSquint", avg_squint, channel="squeeze")
+            combined_squint = max(self.l_squint, self.r_squint)
+            self._send(client, "/avatar/parameters/v2/EyeSquint", combined_squint, channel="squeeze")
 
     def output_vrcft_blink_data(
         self,

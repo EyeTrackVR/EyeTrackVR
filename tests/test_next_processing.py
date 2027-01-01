@@ -259,7 +259,7 @@ def test_a_fit_from_the_other_kind_of_model_is_ignored(model, fit_space, caplog)
     assert first == unfitted
 
 
-MADE_ON = "NEXT_ETVR_123026.onnx"
+MADE_ON = "NEXT_ETVR_010127.onnx"
 
 
 class _Calibrated(NextProcessingMixin):
@@ -294,7 +294,7 @@ FULL = (FIT_W, FIT_B, "angle", "tan", 0.6, 0.4)
 OFF = (None,) * 6
 
 
-@pytest.mark.parametrize("path", [f"assets/models/{MADE_ON}", "assets/models/NEXT_ETVR_123026.fp16.onnx"])
+@pytest.mark.parametrize("path", [f"assets/models/{MADE_ON}", "assets/models/NEXT_ETVR_010127.fp16.onnx"])
 def test_a_calibration_stays_on_the_model_it_was_made_on(path, caplog):
     p = _Calibrated()
     with caplog.at_level("WARNING"):
@@ -308,11 +308,11 @@ def test_a_calibration_is_off_on_another_model_and_back_on_its_own(caplog):
     stored = dict(vars(p.config))
     with caplog.at_level("WARNING"):
         for _frame in range(3):
-            p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_123026.onnx")
+            p._next_bind_smartcal("assets/models/NEXT_XL_ETVR_010127.onnx")
     assert p.in_effect() == OFF
     assert p._next_gaze_out(0.2, 0.1) == _GazeOut(model="tan")._next_gaze_out(0.2, 0.1)
     said = [r.getMessage() for r in caplog.records]
-    assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_123026.onnx" in said[0]
+    assert len(said) == 1 and MADE_ON in said[0] and "NEXT_XL_ETVR_010127.onnx" in said[0]
     assert vars(p.config) == stored
     p._next_bind_smartcal(f"assets/models/{MADE_ON}")
     assert p.in_effect() == FULL
@@ -621,3 +621,24 @@ def test_switch_from_quest_to_camera_while_binding_does_not_cache_remote_for_cam
     monkeypatch.setattr("next_processing.remote_coordinator", switch_source)
     assert p._next_coordinator("ETVR", False) is remote
     assert p._next_coordinator("ETVR", False) is local
+
+
+def test_squint_and_squeeze_floor_snap_and_lid_mode_forwarding():
+    processor = next_processor()
+    # Residual sigmoid floor (< 0.05) snaps to 0.0 so closed plain blinks never trip V1 squeeze toggles
+    processor._next_apply(0.0, 0.0, 0.5, 0.05, 0.03, squint=0.04)
+    assert processor.eyeopen == 0.0
+    assert processor.squeeze == 0.0
+    assert processor.next_squint == 0.0
+
+    # Active squint/squeeze values pass through unchanged
+    processor._next_apply(0.0, 0.0, 0.5, 0.50, 0.12, squint=0.45)
+    assert processor.squeeze == pytest.approx(0.12)
+    assert processor.next_squint == pytest.approx(0.45)
+
+    # gui_NEXT_lid hybrid mode forwards squeeze and squint as well
+    processor.current_raw_frame = np.zeros((16, 16, 3), dtype=np.uint8)
+    processor._next_infer = lambda: ((0.0, 0.0, 0.5, 0.45, 0.02), {"squint": 0.62})
+    processor._next_lid_update()
+    assert processor.squeeze == 0.0
+    assert processor.next_squint == pytest.approx(0.62)

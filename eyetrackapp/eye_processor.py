@@ -510,7 +510,11 @@ class EyeProcessor(NextProcessingMixin):
         self.prev_y = self.out_y
 
         _brow = self._current_eyebrow()
-        _squint = self.next_squint if self.current_algo == EyeInfoOrigin.NEXT else float("nan")
+        _squint = (
+            self.next_squint
+            if (self.current_algo == EyeInfoOrigin.NEXT or self._next_lid_wanted())
+            else float("nan")
+        )
         # User gaze multipliers (Advanced). dfr_x / dfr_y stay unscaled
         out_x = _scale_gaze(self.out_x, self.settings.gui_gaze_scale_x)
         out_y = _scale_gaze(self.out_y, self.settings.gui_gaze_scale_y)
