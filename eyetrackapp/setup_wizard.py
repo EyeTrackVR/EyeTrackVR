@@ -848,7 +848,21 @@ class SetupWizard:
         icon, icon_on = (ui_icons.drawn(self.frame, "flip_h", round(20 * scale), c) for c in (ink, color("bg")))
         for side, text in (("left", tr("wizard.check_left_eye")), ("right", tr("wizard.check_right_eye"))):
             column = ttk.Frame(self.rotate_row)
-            ttk.Label(column, text=text, font=self._bold_font).pack(anchor="w")
+            header = ttk.Frame(column)
+            header.pack(fill="x")
+            nose = tr("wizard.rotate_nose")
+            guide = self._nose_guide(side, scale)
+            marker = ttk.Label(
+                header,
+                text=f"← {nose}" if side == "left" else f"{nose} →",
+                image=guide,
+                compound="right" if side == "left" else "left",
+                foreground=color("accent"),
+                font=self._small_font,
+            )
+            marker.image = guide
+            marker.pack(side=side)
+            ttk.Label(header, text=text, font=self._bold_font).pack(side="right" if side == "left" else "left")
             # A fixed square, so the buttons below don't move as pictures come and go
             holder = tk.Frame(column, width=box, height=box, background=color("surface"))
             holder.pack_propagate(False)
@@ -910,6 +924,60 @@ class SetupWizard:
             holder.configure(width=box, height=box)
             self.rotate_previews[side].configure(wraplength=max(1, box - 24))
 
+    @staticmethod
+    def _draw_guide_eye(draw, cx, cy, unit, tilt, *, show_axis=False):
+        # Both guides use the same eye, rotated about the pupil.
+        angle = math.radians(tilt)
+        cos, sin = math.cos(angle) * unit, math.sin(angle) * unit
+
+        def at(x, y):
+            return cx + x * cos - y * sin, cy + x * sin + y * cos
+
+        if show_axis:
+            draw.line([at(-23, 0), at(23, 0)], fill=color("border"), width=round(1.4 * unit))
+
+        # The upper lid arches more than the lower one.
+        upper = [at(x, -8 * (1 - (x / 16) ** 2)) for x in range(-16, 17)]
+        lower = [at(x, 6.5 * (1 - (x / 16) ** 2)) for x in range(16, -17, -1)]
+        outline = upper + lower
+        draw.polygon(outline, fill=color("bg"))
+        draw.line(outline, fill=color("fg"), width=round(1.6 * unit), joint="curve")
+        radius = 4.4 * unit
+        draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=color("accent"))
+
+    def _nose_guide(self, side, scale):
+        # Draw the left preview, then reflect the whole guide for the right eye.
+        from PIL import Image, ImageDraw, ImageTk
+
+        width, height = round(70 * scale), round(42 * scale)
+        unit = 4 * scale
+        image = Image.new("RGBA", (width * 4, height * 4))
+        draw = ImageDraw.Draw(image)
+
+        def curve(start, control, end, ink):
+            points = []
+            for step in range(25):
+                t = step / 24
+                point = tuple(
+                    unit * ((1 - t) ** 2 * a + 2 * (1 - t) * t * b + t ** 2 * c)
+                    for a, b, c in zip(start, control, end)
+                )
+                points.append(point)
+            draw.line(points, fill=ink, width=round(1.6 * unit), joint="curve")
+            for x, y in (points[0], points[-1]):
+                r = 0.8 * unit
+                draw.ellipse((x - r, y - r, x + r, y + r), fill=ink)
+
+        # Bridge, tip and nostril, then the brow above the eye.
+        curve((21, 6), (18, 19), (10, 29), color("accent"))
+        curve((10, 29), (6, 35), (17, 35), color("accent"))
+        curve((17, 35), (25, 35), (22, 29), color("accent"))
+        curve((28, 15), (44, 3), (61, 9), color("fg"))
+        self._draw_guide_eye(draw, 44 * unit, 23 * unit, unit, -12)
+        if side == "right":
+            image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        return ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS), master=self.frame)
+
     def _turn_icon(self, clockwise: bool):
         # A circular arrow, clockwise or counter-clockwise, in the buttons' text colour
         from PIL import Image, ImageDraw, ImageTk
@@ -950,56 +1018,32 @@ class SetupWizard:
         return ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS), master=self.frame)
 
     def _tilt_example(self, parent):
-        # Two eyes with their outer corners low and high, as a camera picture shows them
+        # The correct pair rises toward the centre, with the nose sides lower.
         from PIL import Image, ImageDraw, ImageTk
 
         scale = getattr(self.adapter, "dpi_scale", 1.0) or 1.0
         k = 4  # supersampling
-        u = lambda v: v * scale * k  # noqa: E731
+        unit = scale * k
         width, height = round(250 * scale), round(52 * scale)
         image = Image.new("RGB", (width * k, height * k), color("bg"))
         draw = ImageDraw.Draw(image)
-        stroke = max(1, round(u(1.6)))
-
-        def eye(cx, cy, tilt_deg):
-            a, b = u(16), u(7.5)  # half width, half height of the upper lid
-            t = math.radians(tilt_deg)
-
-            def at(x, y):
-                return (cx + x * math.cos(t) - y * math.sin(t), cy + x * math.sin(t) + y * math.cos(t))
-
-            # The corners' line, a little past each corner
-            draw.line([at(-a - u(7), 0), at(a + u(7), 0)], fill=color("border"), width=max(1, round(u(1.4))))
-            # An almond: a full upper lid and a flatter lower one, meeting at the corners
-            steps = 40
-            upper = [at(x, -b * (1 - (x / a) ** 2) ** 0.75) for x in (-a + 2 * a * i / steps for i in range(steps + 1))]
-            lower = [
-                at(x, b * 0.75 * (1 - (x / a) ** 2) ** 0.85) for x in (a - 2 * a * i / steps for i in range(steps + 1))
-            ]
-            outline = upper + lower
-            draw.polygon(outline, fill=color("bg"))
-            r = u(4.6)
-            draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=color("accent"))
-            draw.line(outline + [outline[0]], fill=color("fg"), width=stroke, joint="curve")
-
         cy = height * k / 2
-        marks = []
-        for left, tilt, mark, mark_colour in (
-            (0, 22, "✓", color("wide_point")),
-            (u(132), -22, "✗", color("blink_point")),
-        ):
-            # 22: left eye "/" and right eye "\\" (outer corners low); -22: the reverse
-            eye(left + u(24), cy, -tilt)
-            eye(left + u(70), cy, tilt)
-            marks.append((left + u(106), mark, mark_colour))
-        photo = ImageTk.PhotoImage(image.resize((width, height), Image.LANCZOS))
-        # The marks are text: drawn by Tk in the theme's font, over the picture
-        canvas = tk.Canvas(parent, width=width, height=height, background=color("bg"), highlightthickness=0, bd=0)
-        canvas.create_image(0, 0, image=photo, anchor="nw")
-        canvas.image = photo  # Tk keeps no reference of its own
-        for x, mark, mark_colour in marks:
-            canvas.create_text(x / k, height / 2, text=mark, fill=mark_colour, font=self._bold_font)
-        return canvas
+        for left, tilt in ((0, -22), (132, 22)):
+            self._draw_guide_eye(draw, (left + 24) * unit, cy, unit, tilt, show_axis=True)
+            self._draw_guide_eye(draw, (left + 70) * unit, cy, unit, -tilt, show_axis=True)
+
+        # Scale the marks with the eyes, independently of the UI font.
+        stroke = round(2.2 * unit)
+        check = [(x * unit, cy + y * unit) for x, y in ((100, 0), (105, 5), (113, -5))]
+        draw.line(check, fill=color("wide_point"), width=stroke, joint="curve")
+        for offset in (-5 * unit, 5 * unit):
+            cross = [(233 * unit, cy + offset), (243 * unit, cy - offset)]
+            draw.line(cross, fill=color("blink_point"), width=stroke)
+
+        photo = ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS), master=parent)
+        example = ttk.Label(parent, image=photo)
+        example.image = photo
+        return example
 
     def _build_foveation(self, parent):
         page = ttk.Frame(parent)
