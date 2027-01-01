@@ -399,6 +399,55 @@ def test_the_centre_follows_a_flip_and_a_gaze_limit_changed_later(state):
     assert frame(left, 0.1) == pytest.approx((0.0, 0.0))
 
 
+@pytest.mark.parametrize("use_smartcal", [False, True])
+def test_vertical_recenter_has_no_kink_across_raw_zero(state, use_smartcal):
+    import math
+
+    # 15 deg up / 40 deg down has a 3.13x tangent ratio; recentering must subtract in tangent space
+    # BEFORE dividing by the asymmetric pitch limits so looking past raw y=0 has no slope jump.
+    left, right = eye_pair()
+    if use_smartcal:
+        calibrate(left, right)
+    tan_up = math.tan(math.radians(15.0))
+    tan_dn = math.tan(math.radians(40.0))
+    # Case 1: recenter while looking slightly above raw zero (tan_y0 = +0.10)
+    raw_y0 = 0.10 / tan_up if not use_smartcal else 0.10
+    calibration_state.request_recenter(left.settings)
+    for _ in range(3):
+        frame(left, 0.0, raw_y0), frame(right, 0.0, raw_y0)
+        state[0] += 0.15
+    assert not left.settings.gui_recenter_eyes
+    assert frame(left, 0.0, raw_y0) == pytest.approx((0.0, 0.0))
+    # Two equal downward tangent steps (-0.10 to raw 0, then -0.10 below raw 0) must scale equally by tan_dn.
+    raw_zero = 0.0
+    raw_neg = -0.10 / tan_dn if not use_smartcal else -0.10
+    y_at_raw_zero = frame(left, 0.0, raw_zero)[1]
+    dfr_at_raw_zero = left.dfr_y
+    y_below_zero = frame(left, 0.0, raw_neg)[1]
+    dfr_below_zero = left.dfr_y
+    assert y_at_raw_zero == pytest.approx(-0.10 / tan_dn)
+    assert y_below_zero == pytest.approx(-0.20 / tan_dn)
+    assert dfr_at_raw_zero == pytest.approx(-0.10 / tan_dn)
+    assert dfr_below_zero == pytest.approx(-0.20 / tan_dn)
+    # Upward step (+0.10 above recentered zero) uses tan_up cleanly.
+    raw_above = 0.20 / tan_up if not use_smartcal else 0.20
+    assert frame(left, 0.0, raw_above)[1] == pytest.approx(0.10 / tan_up)
+    # Case 2: recenter while looking slightly below raw zero (tan_y0 = -0.10) -> upward steps across raw 0 use tan_up.
+    raw_y0_neg = -0.10 / tan_dn if not use_smartcal else -0.10
+    calibration_state.request_recenter(left.settings)
+    for _ in range(3):
+        frame(left, 0.0, raw_y0_neg), frame(right, 0.0, raw_y0_neg)
+        state[0] += 0.15
+    assert frame(left, 0.0, raw_y0_neg)[1] == pytest.approx(0.0)
+    assert frame(left, 0.0, 0.0)[1] == pytest.approx(0.10 / tan_up)
+    raw_pos = 0.10 / tan_up if not use_smartcal else 0.10
+    assert frame(left, 0.0, raw_pos)[1] == pytest.approx(0.20 / tan_up)
+    # Flipping Y after recenter keeps zero at zero and negates cleanly.
+    left.settings.gui_flip_y_axis = True
+    assert frame(left, 0.0, raw_y0_neg)[1] == pytest.approx(0.0)
+    assert frame(left, 0.0, 0.0)[1] == pytest.approx(-0.10 / tan_up)
+
+
 @pytest.mark.parametrize("run", ["smartcal", "range_check", "refine"])
 def test_pressing_during_a_calibration_does_nothing(monkeypatch, run):
     left, _ = eye_pair()

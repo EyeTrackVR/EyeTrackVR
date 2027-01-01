@@ -25,11 +25,12 @@ from next_model import External_Run_NEXT, calibration_model_name, variant_from_s
 from next_smartcal import (
     NEXT_SMARTCAL_BROW_TARGET,
     NEXT_SMARTCAL_LID_TARGET,
+    SMARTCAL_SPACE_ANGLE,
     bind_smartcal_to_model,
     model_gaze_to_tangents,
-    next_smartcal_gaze,
-    smartcal_tangents_to_gaze,
+    next_smartcal_apply,
     next_smartcal_neutral_apply,
+    smartcal_tangents_to_gaze,
 )
 from next_stereo_model import coordinator_generation, get_stereo_coordinator
 from quest_link import is_quest_source
@@ -126,7 +127,7 @@ class NextProcessingMixin:
         self._next_model = model
         bind_smartcal_to_model(self, model)
 
-    def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
+    def _next_gaze_pre_limit(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
         fitted = self._next_smartcal_w is not None and self._next_smartcal_b is not None
         if fitted and (self._next_smartcal_gaze_space or "norm") != self._next_gaze_space:
             if not self._next_fit_mismatch_logged:
@@ -140,13 +141,18 @@ class NextProcessingMixin:
                 )
             fitted = False
         if fitted:
-            x, y = next_smartcal_gaze(
-                self._next_smartcal_w, self._next_smartcal_b, self._next_smartcal_warp, raw_x, raw_y, self.settings
+            x, y = next_smartcal_apply(
+                self._next_smartcal_w, self._next_smartcal_b, self._next_smartcal_warp, raw_x, raw_y
             )
-            return x, y, True
+            return float(x), float(y), self._next_smartcal_warp == SMARTCAL_SPACE_ANGLE
         if self._next_gaze_space != "tan":
             raw_x, raw_y = model_gaze_to_tangents(raw_x, raw_y, self.settings)
-        x, y = smartcal_tangents_to_gaze(raw_x, raw_y, self.settings)
+        return float(raw_x), float(raw_y), True
+
+    def _next_gaze_out(self, raw_x: float, raw_y: float) -> tuple[float, float, bool]:
+        x, y, is_tan = self._next_gaze_pre_limit(raw_x, raw_y)
+        if is_tan:
+            x, y = smartcal_tangents_to_gaze(x, y, self.settings)
         return x, y, True
 
     def NEXTM(self):
@@ -296,8 +302,7 @@ class NextProcessingMixin:
         )
 
     def _next_dfr_gaze(self, raw_x: float, raw_y: float) -> tuple[float, float]:
-        x, y = self._next_calibrate_flip(raw_x, raw_y, limit=NEXT_DFR_GAZE_LIMIT)
-        return x - self._next_recenter_offset_x, y - self._next_recenter_offset_y
+        return self._next_gaze_recentered(raw_x, raw_y, limit=NEXT_DFR_GAZE_LIMIT)
 
     def _next_recenter_mapping(self) -> tuple:
         return (
@@ -369,11 +374,7 @@ class NextProcessingMixin:
             *self._next_recenter_gaze, limit=NEXT_DFR_GAZE_LIMIT
         )
 
-    def _next_calibrate_flip(self, raw_x: float, raw_y: float, limit: float = 1.0) -> tuple[float, float]:
-        x, y, scaled = self._next_gaze_out(raw_x, raw_y)
-        if scaled:
-            x = float(np.clip(x, -limit, limit))
-            y = float(np.clip(y, -limit, limit))
+    def _next_apply_flips(self, x: float, y: float) -> tuple[float, float]:
         if self.eye_id == EyeId.RIGHT:
             if self.settings.gui_flip_x_axis_right:
                 x = -x
@@ -382,6 +383,33 @@ class NextProcessingMixin:
         if self.settings.gui_flip_y_axis:
             y = -y
         return x, y
+
+    def _next_calibrate_flip(self, raw_x: float, raw_y: float, limit: float = 1.0) -> tuple[float, float]:
+        x, y, scaled = self._next_gaze_out(raw_x, raw_y)
+        if scaled:
+            x = float(np.clip(x, -limit, limit))
+            y = float(np.clip(y, -limit, limit))
+        return self._next_apply_flips(x, y)
+
+    def _next_gaze_recentered(self, raw_x: float, raw_y: float, limit: float = 1.0) -> tuple[float, float]:
+        x, y, is_tan = self._next_gaze_pre_limit(raw_x, raw_y)
+        if is_tan and self._next_recenter_gaze is not None:
+            # Subtract recenter in tangent space BEFORE the asymmetric up/down pitch_limit
+            # division so the 15 deg / 40 deg slope change sits at the recentered zero instead
+            # of introducing a 3.13x kink at raw y=0.
+            rx0, ry0, _ = self._next_gaze_pre_limit(*self._next_recenter_gaze)
+            x, y = smartcal_tangents_to_gaze(x - rx0, y - ry0, self.settings)
+            x = float(np.clip(x, -limit, limit))
+            y = float(np.clip(y, -limit, limit))
+            return self._next_apply_flips(x, y)
+        if is_tan:
+            x, y = smartcal_tangents_to_gaze(x, y, self.settings)
+        x = float(np.clip(x, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
+        y = float(np.clip(y, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
+        x, y = self._next_apply_flips(x, y)
+        x -= self._next_recenter_offset_x
+        y -= self._next_recenter_offset_y
+        return float(np.clip(x, -limit, limit)), float(np.clip(y, -limit, limit))
 
     def _next_expression_transform(self) -> NextExpressionTransform:
         calibrate = self.settings.gui_NEXT_calib_lids_brows
@@ -446,28 +474,7 @@ class NextProcessingMixin:
             cap_x, cap_y = raw_gaze if raw_gaze is not None else (sc_gaze_x, sc_gaze_y)
             _sc_trace.append((time.monotonic(), cap_x, cap_y, eyeopen_raw, eyebrow))
 
-        _cal_x, _cal_y, _scaled = self._next_gaze_out(sc_gaze_x, sc_gaze_y)
-        if _scaled:
-            gaze_x, gaze_y = float(_cal_x), float(_cal_y)
-
-        if self.eye_id == EyeId.RIGHT:
-            if self.settings.gui_flip_x_axis_right:
-                gaze_x = -gaze_x
-        else:
-            if self.settings.gui_flip_x_axis_left:
-                gaze_x = -gaze_x
-        if self.settings.gui_flip_y_axis:
-            gaze_y = -gaze_y
-
-        unclipped_x, unclipped_y = gaze_x, gaze_y
-        if _scaled:
-            unclipped_x = float(np.clip(gaze_x, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
-            unclipped_y = float(np.clip(gaze_y, -NEXT_DFR_GAZE_LIMIT, NEXT_DFR_GAZE_LIMIT))
-            gaze_x = float(np.clip(gaze_x, -1.0, 1.0))
-            gaze_y = float(np.clip(gaze_y, -1.0, 1.0))
-
-        self.rawx = gaze_x
-        self.rawy = gaze_y
+        self.rawx, self.rawy = self._next_calibrate_flip(sc_gaze_x, sc_gaze_y, limit=1.0)
 
         transform = self._next_expression_transform()
         eyeopen_raw, eyeopen = transform.openness(eyelid, squeeze)
@@ -478,11 +485,7 @@ class NextProcessingMixin:
         self._next_recenter(
             recenter_gaze if recenter_gaze is not None else (model_gaze_x, model_gaze_y), shared is not None
         )
-        gaze_x = unclipped_x - self._next_recenter_offset_x
-        gaze_y = unclipped_y - self._next_recenter_offset_y
-        if _scaled:
-            gaze_x = float(np.clip(gaze_x, -1.0, 1.0))
-            gaze_y = float(np.clip(gaze_y, -1.0, 1.0))
+        gaze_x, gaze_y = self._next_gaze_recentered(sc_gaze_x, sc_gaze_y, limit=1.0)
 
         dfr_source = dfr_gaze if dfr_gaze is not None else raw_gaze
         if dfr_source is not None:
