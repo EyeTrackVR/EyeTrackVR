@@ -48,9 +48,19 @@ HEARTBEAT_S = 30.0
 DISCOVERY_RETRY_S = 15.0
 DISCOVERY_MAX_S = 120.0
 
-# Only the legacy tracking table is safe to send without a VRChat avatar.
+# Without a VRChat avatar, both tracking tables go to default addresses for ChilloutVR and Resonite.
+# Head pose is left out: nothing here tracks it, and zeros would hold the head still.
 _LEGACY_FLOATS = frozenset(compute_legacy_outputs(UnifiedTrackingData()))
-_LEGACY_BOOLS = frozenset(compute_legacy_lid_bits(UnifiedTrackingData())[1]) | {"EyeTrackingActive"}
+_V2_FLOATS = frozenset(
+    name for name in compute_outputs(UnifiedTrackingData(), face_v1=False)[0] if not name.startswith("v2/Head/")
+)
+# ChilloutVR reads v2/<name>, Resonite's EyeTrackVR mod FT/v2/<name>
+_V2_PREFIXES = (DEFAULT_PREFIX, DEFAULT_PREFIX + "FT/")
+_DEFAULT_BOOLS = frozenset(compute_legacy_lid_bits(UnifiedTrackingData())[1]) | {
+    "EyeTrackingActive",
+    "ExpressionTrackingActive",
+    "LipTrackingActive",
+}
 _NATIVE_EYES = ("/tracking/eye/LeftRightPitchYaw", "/tracking/eye/EyesClosedAmount")
 
 
@@ -242,10 +252,14 @@ class VRCFTClient:
             self._store_value(key, float(value))
         self._binary_values.update(lid_bits)
         for address, relevant in (
+            # Resonite's EyeTrackVR mod takes its gaze from this one, so it is sent without an avatar too
             ("/tracking/eye/LeftRightPitchYaw", self._native_gaze_ok),
-            ("/tracking/eye/EyesClosedAmount", self._native_lids_ok),
+            (
+                "/tracking/eye/EyesClosedAmount",
+                self._native_lids_ok and (self.avatar is not None or self.force_relevant),
+            ),
         ):
-            if relevant and address in native and (self.avatar is not None or self.force_relevant):
+            if relevant and address in native:
                 self._store_direct(address, native[address], tracking=True)
         # The gate may have opened since _compute_tracking skipped the payload
         if self.native_face and self._native_face_ok and FACE_V1_ADDRESS in native:
@@ -361,7 +375,7 @@ class VRCFTClient:
             return self._avatar_generation
 
     def _set_avatar(self, info: AvatarInfo | None) -> None:
-        # Rebuild both directions of the switch, including a return to v1 after VRChat exits.
+        # Rebuild both directions of the switch, including a return to the default addresses after VRChat exits.
         # Caller holds the lock. The latest frame also supplies any newly relevant native endpoints.
         self.avatar = info
         if self._last_tracking is not None and self._last_tracking.eye_channels is not None:
@@ -400,7 +414,7 @@ class VRCFTClient:
             self._oscquery_endpoint = None
             if self.avatar is not None:
                 self._set_avatar(None)
-                logger.info("VRChat OSCQuery disconnected. Sending VRCFT v1 parameters.")
+                logger.info("VRChat OSCQuery disconnected. Sending VRCFT v1 and v2 parameters.")
 
     def _resolve_avatar(
         self, avatar_id: str = "", retry: bool = False, generation: int | None = None, *, candidate=None
@@ -479,6 +493,8 @@ class VRCFTClient:
             self._slots[name] = slots
         elif name in _LEGACY_FLOATS:
             self._slots[name] = [FloatSlot(DEFAULT_PREFIX + name)]
+        elif name in _V2_FLOATS:
+            self._slots[name] = [FloatSlot(prefix + name) for prefix in _V2_PREFIXES]
         else:
             self._slots[name] = []
 
@@ -491,7 +507,7 @@ class VRCFTClient:
             slots = [
                 _RawBoolSlot(p.address) for p in self.avatar.parameters if p.type is bool and pattern.search(p.address)
             ]
-        elif name in _LEGACY_BOOLS:
+        elif name in _DEFAULT_BOOLS:
             slots = [_RawBoolSlot(DEFAULT_PREFIX + name)]
         self._bool_slots[name] = slots
 

@@ -472,7 +472,10 @@ def test_every_mode_sends_plain_finite_values_and_survives_bad_frames(main_confi
         assert values(V1 + "LeftEyeX")[-1] == [0.25]
         assert values(V1 + "EyesY")[-1] == [-0.5]
         assert values(V1 + "LeftEyeLidExpandedSqueeze")[-1] == [pytest.approx(0.8)]
-        assert not values(PITCH_YAW) and not values(CLOSED)
+        for v2 in (V2, V1 + "FT/v2/"):
+            assert values(v2 + "EyeLeftX")[-1] == [0.25]
+            assert values(v2 + "EyeSquint")[-1] == [0.5]
+        assert values(PITCH_YAW) and not values(CLOSED)
 
 
 def test_v2_independent_squint_separates_eye_squint_from_cheek_squint(main_config):

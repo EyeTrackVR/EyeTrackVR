@@ -31,6 +31,8 @@ from tests.osc_helpers import (
 FACE = "/tracking/face/v1"
 FT = "/avatar/parameters/FT/v2/"
 CLOSED = "/tracking/eye/EyesClosedAmount"
+PITCH_YAW = "/tracking/eye/LeftRightPitchYaw"
+V1 = "/avatar/parameters/"
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -66,10 +68,13 @@ def client(avatars):
 # ------------------------------------------------------------ what is sent
 
 
-def test_values_wait_for_an_avatar_and_go_to_its_addresses(client, avatars):
+def test_held_values_move_to_the_avatars_addresses(client, avatars):
     client.set("JawOpen", 0.4)
     client.set("MouthClosed", 0.1)
-    assert wire(client) == {}  # no avatar yet: nothing resolves
+    client.set("NotAVrcftParam", 0.1)
+    default = {"v2/JawOpen": [pytest.approx(0.4)], "v2/MouthClosed": [pytest.approx(0.1)]}
+    # No avatar yet: known params go to both default addresses, others wait
+    assert wire(client) == {p + k: v for p in (V1, V1 + "FT/") for k, v in default.items()}
     avatars["avtr_jaw"] = _avatar("avtr_jaw", JawOpen=float)
     changes = []
     client.on_avatar_change = changes.append
@@ -311,11 +316,11 @@ def test_idle_tick_sends_values_that_became_sendable_without_an_update():
     with udp_listener() as vrchat:
         client = VRCFTClient(send_port=vrchat.getsockname()[1], recv_port=0, use_oscquery=False)
         with client:
-            client.set("JawOpen", 0.3)  # no avatar: nothing to send yet
+            client.set("Head/Yaw", 0.3)  # no avatar, and head pose has no default address
             assert drain(vrchat, settle=0.15) == []
             client._dispatch("/vrcft/settings/forceRelevant", [True])  # does not wake the loop
             received = receive_until(vrchat, lambda r: r)
-    assert received == [("/avatar/parameters/v2/JawOpen", [pytest.approx(0.3)])]
+    assert received == [("/avatar/parameters/v2/Head/Yaw", [pytest.approx(0.3)])]
 
 
 def test_send_loop_survives_nan_in_binary_params():
@@ -467,9 +472,11 @@ def test_stop_returns_promptly_during_discovery_backoff(monkeypatch):
     assert time.monotonic() - started < 0.5
 
 
-def test_no_vrchat_sends_legacy_v1_only(client):
+def test_no_vrchat_sends_v1_and_v2(client):
     data = _frame()
     data.eye.left.gaze = (0.25, -0.5)
+    data.shapes["EyeSquintLeft"] = 0.5
+    data.shapes["BrowInnerUpLeft"] = 1.0
     data.eye_tracking_active = True
     data.expression_tracking_active = True
     client.update_tracking(data)
@@ -480,8 +487,14 @@ def test_no_vrchat_sends_legacy_v1_only(client):
     assert sent[prefix + "LeftEyeLidExpandedSqueeze"] == [pytest.approx(0.8)]
     assert sent[prefix + "EyeTrackingActive"] == [True]
     assert sent[prefix + "EyesSqueezeToggle"] == [False]
-    assert all(address.startswith(prefix) and "/" not in address[len(prefix) :] for address in sent)
-    assert prefix + "ExpressionTrackingActive" not in sent and prefix + "LipTrackingActive" not in sent
+    for v2 in (prefix + "v2/", FT):
+        assert sent[v2 + "EyeLeftX"] == [0.25] and sent[v2 + "EyeLidLeft"] == [0.75]
+        assert sent[v2 + "EyeSquintLeft"] == [0.5] and sent[v2 + "BrowInnerUpLeft"] == [1.0]
+        assert sent[v2 + "JawOpen"] == [1.0]
+    assert sent[prefix + "ExpressionTrackingActive"] == sent[prefix + "LipTrackingActive"] == [True]
+    # Nothing tracks the head, and VRChat's other native endpoints wait for an avatar
+    assert not any("/Head/" in address for address in sent)
+    assert {address for address in sent if not address.startswith(prefix)} == {PITCH_YAW}
     assert wire(client) == {}
 
 
