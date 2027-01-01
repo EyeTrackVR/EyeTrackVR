@@ -14,6 +14,8 @@ class Snap(
         private set
     private var v = DoubleArray(2)
     private val hist = ArrayDeque<Pair<Double, DoubleArray>>()
+    // The last few outputs, for rollback()
+    private val outputs = ArrayDeque<Pair<Double, DoubleArray>>()
     private var tMove = -1e9
 
     fun step(t: Double, x: DoubleArray, dt: Double, trust: Double = 1.0): DoubleArray {
@@ -58,7 +60,17 @@ class Snap(
             v[i] = (1 - u) * (v[i] + av * ((next[i] - state[i]) / max(dt, 1e-4) - v[i]))
         }
         s = next
+        outputs.addLast(Pair(t, next.copyOf()))
+        if (outputs.size > 4) outputs.removeFirst()
         return next
+    }
+
+    // Rewind to the output from just before the lid started to drop, when a blink hold begins
+    fun rollback(t: Double) {
+        if (outputs.size < 2) return
+        val before = outputs.dropLast(1).lastOrNull { t - it.first >= ROLLBACK_MIN_S && t - it.first <= ROLLBACK_MAX_S }
+        s = (before ?: outputs.first()).second.copyOf()
+        v = DoubleArray(2)
     }
 
     private fun push(t: Double, x: DoubleArray) {
@@ -70,13 +82,16 @@ class Snap(
         const val PERSIST_S = 0.02
         const val FOLLOW_S = 0.08
         const val TAU_FAST = 0.012
+        const val ROLLBACK_MIN_S = 0.015
+        const val ROLLBACK_MAX_S = 0.035
     }
 }
 
 class BlinkGate {
     private var lid = Double.NaN
     private var ref = 0.0
-    private var held = false
+    var held = false
+        private set
     private var tStill = Double.NaN
 
     fun step(t: Double, lidNow: Double, dt: Double): Double {
@@ -85,10 +100,13 @@ class BlinkGate {
             ref = lidNow
             return 1.0
         }
-        val rate = (lidNow - lid) / max(dt, 1e-4)
+        val before = lid
+        val rate = (lidNow - before) / max(dt, 1e-4)
         lid = lidNow
         if (!held) {
-            if (rate < -DROP_RATE || lidNow < CLOSED) {
+            // At high frame rates a tiny jitter is fast enough for DROP_RATE, so the lid must really have dropped too
+            val dropped = before - lidNow >= 0.04 || lidNow < ref - 0.05
+            if ((rate < -DROP_RATE && dropped) || lidNow < CLOSED) {
                 held = true
                 tStill = Double.NaN
             } else {
@@ -137,8 +155,14 @@ class GazeSmoother {
         t = now
         val valid = booleanArrayOf(validLeft, validRight)
         val trust = doubleArrayOf(1.0, 1.0)
-        for (e in 0..1) if (valid[e]) trust[e] = gates[e].step(now, raw[1 + 3 * e], dt)
+        var newlyHeld = false
+        for (e in 0..1) if (valid[e]) {
+            val wasHeld = gates[e].held
+            trust[e] = gates[e].step(now, raw[1 + 3 * e], dt)
+            if (!wasHeld && gates[e].held) newlyHeld = true
+        }
         val open = BooleanArray(2) { valid[it] && trust[it] > 0 }
+        if (newlyHeld && !open[0] && !open[1]) both.rollback(now)
         for (e in 0..1) {
             if (open[e] || !valid[e]) tShut[e] = Double.NaN else if (tShut[e].isNaN()) tShut[e] = now
         }

@@ -271,7 +271,9 @@ class NEXT_Stereo_cls:
                 result[pupil_idx][0].astype(np.float32) if pupil_idx is not None and pupil_idx < len(result) else None
             )
             self.last_raw_squint = (
-                result[squint_idx][0].astype(np.float32) if squint_idx is not None and squint_idx < len(result) else None
+                result[squint_idx][0].astype(np.float32)
+                if squint_idx is not None and squint_idx < len(result)
+                else None
             )
             self.last_raw_feat = output_feat(result, feat_idx)
             self.last_raw_tap = output_feat(result, tap_idx)
@@ -374,8 +376,7 @@ class NEXT_Stereo_cls:
         if filters is None:
             filters = self._squint_filters = {EyeId.LEFT: SquintFilter(), EyeId.RIGHT: SquintFilter()}
         self.last_squint = tuple(
-            filters[eye](float(squint[i]), valid.get(eye, True), now)
-            for i, eye in enumerate((EyeId.LEFT, EyeId.RIGHT))
+            filters[eye](float(squint[i]), valid.get(eye, True), now) for i, eye in enumerate((EyeId.LEFT, EyeId.RIGHT))
         )
 
     def _filter_eye_gaze(self, eye_raw, valid, lid_l, lid_r, now) -> None:
